@@ -1,8 +1,8 @@
 //! The role grant endpoint for an individual user.
 
-use laravel::{container::Inject, db, routing::Params, str::Ulid, validation::Valid};
+use laravel::{auth::Authenticatable, container::Inject, db, str::Ulid, validation::Valid};
 
-use crate::{GrantRolePermit, Role, RolesService, http::responses::RoleGrantResponse};
+use crate::{Authorized, GrantRoles, Role, RolesService, http::responses::RoleGrantResponse};
 
 /// A single role to assign to the account identified by the route.
 #[laravel::input]
@@ -19,14 +19,13 @@ pub struct GrantRole {
 /// # Errors
 ///
 /// Returns an authorization, validation, missing-recipient, or database error.
-pub async fn store(
-    manager: GrantRolePermit,
-    Params(user_id): Params<Ulid>,
+pub async fn store<U: Authenticatable<Id = Ulid>>(
+    manager: Authorized<U, GrantRoles>,
     service: Inject<RolesService>,
     Valid(input): Valid<GrantRole>,
 ) -> laravel::Result<RoleGrantResponse> {
     db::transaction(async |tx| {
-        let grant = service.grant_role(&manager, tx, user_id, input.role).await?;
+        let grant = service.grant_role(manager.permit(), tx, input.role).await?;
 
         Ok(RoleGrantResponse::from(grant))
     })

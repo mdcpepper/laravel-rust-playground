@@ -1,5 +1,7 @@
 //! The authenticatable user model and its factory.
 
+use roles::{All, CanListUsers, IsStaff, RequestUser, Requirement};
+
 use laravel::{
     auth::{Authenticatable, RememberToken},
     hash::PasswordHash,
@@ -37,6 +39,18 @@ pub struct User {
 
     /// When the account was last updated.
     pub updated_at: Timestamp,
+}
+
+/// Policies for user accounts and the directory.
+#[derive(Debug)]
+pub struct UserPolicy;
+
+#[laravel::auth::policy]
+impl UserPolicy {
+    /// Directory readers need staff membership and permission to list accounts.
+    pub fn view_any(actor: &RequestUser<User>) -> bool {
+        All::<IsStaff, CanListUsers>::is_satisfied_by(actor.roles())
+    }
 }
 
 /// Creates test users with verified email addresses by default.

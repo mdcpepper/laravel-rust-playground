@@ -5,10 +5,12 @@ use laravel::{
     auth::Authenticatable,
     db,
     hash::PasswordHash,
+    http::{IntoResponse, Json},
     str::{self, Ulid},
+    testing::prelude::json,
 };
 
-use crate::RolesServiceProvider;
+use crate::{Authorized, CanListUsers, IsStaff, RolesServiceProvider, load_user_roles};
 
 /// An account that can own a role assignment and authenticate a test request.
 #[derive(Clone, Debug)]
@@ -50,6 +52,25 @@ pub(crate) fn roles_app() -> Application {
         .with_providers(|providers| {
             providers.add(RolesServiceProvider::for_user::<TestAccount>());
         })
+        .with_routing(|routes, _| {
+            routes.api(|route| {
+                route
+                    .get("/staff-directory-reader", staff_directory_reader)
+                    .middleware(load_user_roles::<TestAccount>());
+            });
+        })
         .refresh_database()
         .create()
+}
+
+/// Reports the account and roles seen by each permission argument.
+async fn staff_directory_reader(
+    staff: Authorized<TestAccount, IsStaff>,
+    reader: Authorized<TestAccount, CanListUsers>,
+) -> impl IntoResponse {
+    Json(json!({
+        "staff": staff.user().id,
+        "reader": reader.user().id,
+        "roles": reader.roles(),
+    }))
 }

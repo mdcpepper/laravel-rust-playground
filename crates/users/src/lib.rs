@@ -17,10 +17,10 @@ use std::sync::Arc;
 
 use laravel::{container::Registrar, cookie::EncryptCookies, foundation::ServiceProvider, session::StartSession};
 
-pub use authorization::ListUsersPermit;
+pub use authorization::{ListUsers, ListUsersPermit};
 pub use data::{UserData, UserEmail, UserName, UsersPage};
 pub use service::UsersService;
-pub use user::{User, UserFactory};
+pub use user::{User, UserFactory, UserPolicy};
 
 /// Registers the directory service, its read endpoint, and the user and session tables.
 #[derive(Debug, Default)]
@@ -37,7 +37,8 @@ impl ServiceProvider for UsersServiceProvider {
             route
                 .get("/users", http::handlers::index)
                 .middleware(EncryptCookies::default())
-                .middleware(StartSession);
+                .middleware(StartSession)
+                .middleware(roles::load_user_roles::<User>());
         });
     }
 }

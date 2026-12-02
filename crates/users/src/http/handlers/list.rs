@@ -2,16 +2,23 @@
 
 use laravel::{container::Inject, db, pagination};
 
-use crate::{ListUsersPermit, UsersService, http::responses::UserListPageResponse};
+use roles::Authorized;
+
+use crate::{ListUsers, User, UsersService, http::responses::UserListPageResponse};
 
 /// Lists users in ascending ID order, 15 per page.
 ///
 /// # Errors
 ///
 /// Returns a database error if counting or loading the users fails.
-pub async fn index(permit: ListUsersPermit, service: Inject<UsersService>) -> laravel::Result<UserListPageResponse> {
+pub async fn index(
+    reader: Authorized<User, ListUsers>,
+    service: Inject<UsersService>,
+) -> laravel::Result<UserListPageResponse> {
     db::transaction(async |tx| {
-        let page = service.list_users(&permit, tx, pagination::current_page()).await?;
+        let page = service
+            .list_users(reader.permit(), tx, pagination::current_page())
+            .await?;
 
         UserListPageResponse::from_page(page).await
     })

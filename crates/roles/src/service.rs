@@ -1,17 +1,19 @@
 //! Role authorization and assignments.
 
-use laravel::{db::AnyTransaction, str::Ulid};
+use laravel::{
+    db::{self, AnyTransaction},
+    str::Ulid,
+};
 
 use super::{
-    GrantRolePermit, Permit, Requirement, Role, RoleGrantData,
-    authorization::check_permit,
+    GrantRolePermit, Role, RoleGrantData,
     repository::{Repository, RolesRepository},
 };
 
 #[cfg(any(test, feature = "testing"))]
 use super::repository::MockRolesRepository;
 
-/// Issues role-based permits and grants roles to other accounts.
+/// Reads account roles and grants roles to authorized recipients.
 #[derive(Debug, Default)]
 pub struct RolesService {
     /// Storage for account role assignments.
@@ -19,49 +21,30 @@ pub struct RolesService {
 }
 
 impl RolesService {
-    /// Checks a requirement against the authenticated actor's stored roles.
+    /// Reads the authenticated account's roles once for this request.
     ///
     /// # Errors
     ///
-    /// Returns a database error if the roles cannot be read, or HTTP 403 for a missing requirement.
-    pub(super) async fn authorize<R: Requirement>(
-        &self,
-        tx: &mut AnyTransaction<'_>,
-        actor_id: Ulid,
-    ) -> laravel::Result<Permit<R>> {
-        check_permit(actor_id, &self.repository.roles(tx, actor_id).await?)
+    /// Returns the database error if the role lookup fails.
+    pub(crate) async fn roles(&self, actor_id: Ulid) -> laravel::Result<Vec<Role>> {
+        db::transaction(async |tx| self.repository.roles(tx, actor_id).await).await
     }
 
     /// Grants a role to another account in the caller's transaction.
     ///
-    /// A directory permit cannot authorize a role grant.
-    ///
-    /// ```compile_fail,E0308
-    /// # use laravel::db::AnyTransaction;
-    /// # use roles::{All, CanListUsers, IsStaff, Permit, Role, RolesService};
-    /// # type ListUsersPermit = Permit<All<IsStaff, CanListUsers>>;
-    /// # async fn grant(service: &RolesService, reader: &ListUsersPermit, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-    /// service.grant_role(reader, tx, laravel::str::ulid(), Role::Staff).await?;
-    /// # Ok(())
-    /// # }
-    /// ```
-    ///
     /// # Errors
     ///
-    /// Returns HTTP 403 for a self-grant or expired manager authority, HTTP 404 for a missing
+    /// Returns HTTP 403 for expired manager authority, HTTP 404 for a missing
     /// recipient, or a database error if the assignment cannot be stored.
     pub async fn grant_role(
         &self,
         manager: &GrantRolePermit,
         tx: &mut AnyTransaction<'_>,
-        user_id: Ulid,
         role: Role,
     ) -> laravel::Result<RoleGrantData> {
-        if manager.actor_id == user_id {
-            return Err(laravel::abort(403));
-        }
-
-        self.repository.grant_role(tx, manager.actor_id, user_id, role).await
+        self.repository
+            .grant_role(tx, manager.actor_id, *manager.target(), role)
+            .await
     }
 
     /// Builds a roles service backed by a mock repository.
@@ -80,7 +63,7 @@ mod tests {
         GrantRolePermit, Role,
         testing::fixtures::{TestAccount, roles_app},
     };
-    use laravel::{db, testing::prelude::*};
+    use laravel::{db, routing::Params, testing::prelude::*};
 
     /// Removing the manager role invalidates a previously issued grant permit for future writes.
     #[laravel::test(app = roles_app)]
@@ -91,13 +74,16 @@ mod tests {
         db::table("user_roles")
             .insert(db::values! { user_id: manager.id, role: Role::Manager })
             .await?;
-        let permit: GrantRolePermit = db::transaction(async |tx| service.authorize(tx, manager.id).await).await?;
+        let roles = service.roles(manager.id).await?;
+        let permit: GrantRolePermit = crate::testing::request_user(manager.clone(), roles)
+            .permit(Ok(Params(target.id)))
+            .await?;
         db::table("user_roles")
             .filter(db::col("user_id").eq(manager.id))
             .delete()
             .await?;
 
-        let result = db::transaction(async |tx| service.grant_role(&permit, tx, target.id, Role::Manager).await).await;
+        let result = db::transaction(async |tx| service.grant_role(&permit, tx, Role::Manager).await).await;
         assert_eq!(
             result.err().map(|error| error.status()),
             Some(laravel::http::StatusCode::FORBIDDEN)

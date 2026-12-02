@@ -79,7 +79,7 @@ impl UsersService {
 #[cfg(test)]
 mod tests {
     use laravel::{db, stream::TryStreamExt, testing::prelude::*};
-    use roles::{Role, testing::check_permit};
+    use roles::{Role, testing::request_user};
 
     use crate::{User, testing::users_app};
 
@@ -89,7 +89,9 @@ mod tests {
     #[laravel::test(app = users_app)]
     async fn the_users_service_lists_accounts_without_an_http_request(app: Application) -> laravel::Result<()> {
         let reader = User::factory().create().await?;
-        let permit = check_permit(reader.id, &[Role::Staff, Role::Manager])?;
+        let permit = request_user(reader.clone(), vec![Role::Staff, Role::Manager])
+            .permit(())
+            .await?;
         let mut users = User::factory().count(16).create().await?;
         users.push(reader);
         users.sort_by_key(|user| user.id);
@@ -127,7 +129,9 @@ mod tests {
 
         let user = tx.scope(async |_| User::factory().create().await).await?;
 
-        let permit = check_permit(user.id, &[Role::Staff, Role::Manager])?;
+        let permit = request_user(user.clone(), vec![Role::Staff, Role::Manager])
+            .permit(())
+            .await?;
 
         let page = service.list_users(&permit, &mut tx, 1).await?;
         assert_eq!(page.total(), 1);
@@ -146,7 +150,9 @@ mod tests {
     #[laravel::test(app = users_app)]
     async fn directory_rows_are_read_when_the_page_is_polled(app: Application) -> laravel::Result<()> {
         let original = User::factory().create().await?;
-        let permit = check_permit(original.id, &[Role::Staff, Role::Manager])?;
+        let permit = request_user(original.clone(), vec![Role::Staff, Role::Manager])
+            .permit(())
+            .await?;
         let service = app.resolve::<UsersService>().await;
 
         db::transaction(async |tx| {
@@ -169,7 +175,9 @@ mod tests {
     #[laravel::test(app = users_app)]
     async fn out_of_range_page_numbers_keep_the_directory_pagination_bounds(app: Application) -> laravel::Result<()> {
         let user = User::factory().create().await?;
-        let permit = check_permit(user.id, &[Role::Staff, Role::Manager])?;
+        let permit = request_user(user.clone(), vec![Role::Staff, Role::Manager])
+            .permit(())
+            .await?;
         let service = app.resolve::<UsersService>().await;
 
         let mut tx = db::begin().await?;

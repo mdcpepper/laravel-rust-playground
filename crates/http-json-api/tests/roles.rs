@@ -17,6 +17,11 @@ async fn granting_roles_requires_a_manager(app: Application) -> laravel::Result<
 
     let actor = User::factory().create().await?;
     app.post(&url).acting_as(&actor).json(&body).await.assert_forbidden();
+    app.post("/api/users/42/roles")
+        .acting_as(&actor)
+        .json(&body)
+        .await
+        .assert_forbidden();
     with_roles(&actor, &[Role::Staff]).await?;
     app.post(&url).acting_as(&actor).json(&body).await.assert_forbidden();
     app.assert_database_missing("user_roles", json!({ "user_id": target.id }))
@@ -68,7 +73,13 @@ async fn a_manager_can_grant_any_role_to_another_user(app: Application) -> larav
 async fn managers_cannot_grant_roles_to_themselves(app: Application) -> laravel::Result<()> {
     let manager = User::factory().create().await?;
     with_roles(&manager, &[Role::Manager]).await?;
-    app.post(format!("/api/users/{}/roles", manager.id))
+    let url = format!("/api/users/{}/roles", manager.id);
+    app.post(&url)
+        .acting_as(&manager)
+        .json(json!({}))
+        .await
+        .assert_forbidden();
+    app.post(&url)
         .acting_as(&manager)
         .json(json!({ "role": "staff" }))
         .await

@@ -10,22 +10,24 @@ mod service;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 
-use http::permit::AccountGuard;
+pub use http::permit::{Authorized, load_user_roles};
 use laravel::{
     auth::Authenticatable, container::Registrar, cookie::EncryptCookies, foundation::ServiceProvider,
-    http::middleware::PreventRequestForgery, session::StartSession, str::Ulid,
+    http::middleware::PreventRequestForgery, routing::Router, session::StartSession, str::Ulid,
 };
 
-pub use authorization::{All, CanListUsers, GrantRolePermit, IsManager, IsStaff, Permit, Requirement};
+pub use authorization::{
+    AccountRoles, All, CanListUsers, IsManager, IsStaff, Permit, Policy, RequestUser, Requirement,
+};
 pub(crate) use data::Permission;
-pub use data::{Role, RoleGrantData};
+pub use data::{GrantRolePermit, GrantRoles, Role, RoleGrantData, RolePolicy};
 pub use service::RolesService;
 
 /// Registers the roles service, its grant endpoint, and the role assignments table.
 #[derive(Debug)]
 pub struct RolesServiceProvider {
-    /// Identifies the account whose roles the permit extractor should check.
-    guard: AccountGuard,
+    /// Registers the role grant route with the application's account model.
+    routes: fn(&mut Router),
 }
 
 impl RolesServiceProvider {
@@ -33,22 +35,22 @@ impl RolesServiceProvider {
     #[must_use]
     pub fn for_user<U: Authenticatable<Id = Ulid>>() -> Self {
         Self {
-            guard: AccountGuard::for_user::<U>(),
+            routes: |route| {
+                route
+                    .post("/users/{user}/roles", http::handlers::store::<U>)
+                    .middleware(EncryptCookies::default())
+                    .middleware(StartSession)
+                    .middleware(PreventRequestForgery::new())
+                    .middleware(load_user_roles::<U>());
+            },
         }
     }
 }
 
 impl ServiceProvider for RolesServiceProvider {
     fn register(&self, app: &mut Registrar) {
-        app.instance(self.guard);
         app.instance(RolesService::default());
         app.migrations().add(laravel::db::migrations!("database/migrations"));
-        app.routing().api(|route| {
-            route
-                .post("/users/{user}/roles", http::handlers::store)
-                .middleware(EncryptCookies::default())
-                .middleware(StartSession)
-                .middleware(PreventRequestForgery::new());
-        });
+        app.routing().api(self.routes);
     }
 }
