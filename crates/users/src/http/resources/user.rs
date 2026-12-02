@@ -1,5 +1,6 @@
 //! JSON fields exposed for an individual directory entry.
 
+use laravel::str::Ulid;
 use serde::Serialize;
 
 use crate::{User, UserData};
@@ -8,7 +9,7 @@ use crate::{User, UserData};
 #[derive(Debug, Serialize)]
 pub struct UserResource {
     /// Database ID of the listed account.
-    id: i64,
+    id: Ulid,
 
     /// Display name shown in the directory.
     name: String,

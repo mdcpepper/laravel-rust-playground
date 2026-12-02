@@ -50,12 +50,12 @@ mod tests {
 
         let users = vec![
             Ok(UserData {
-                id: 21,
+                id: "01ARZ3NDEKTSV4RRFFQ69G5FAV".parse()?,
                 name: "Ada".into(),
                 email: "ada@example.com".into(),
             }),
             Ok(UserData {
-                id: 24,
+                id: "01ARZ3NDEKTSV4RRFFQ69G5FAW".parse()?,
                 name: "Lin".into(),
                 email: "lin@example.com".into(),
             }),
@@ -85,8 +85,8 @@ mod tests {
             .assert_json_path(
                 "data",
                 json!([
-                    { "id": 21, "name": "Ada", "email": "ada@example.com" },
-                    { "id": 24, "name": "Lin", "email": "lin@example.com" }
+                    { "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV", "name": "Ada", "email": "ada@example.com" },
+                    { "id": "01ARZ3NDEKTSV4RRFFQ69G5FAW", "name": "Lin", "email": "lin@example.com" }
                 ]),
             );
         Ok(())

@@ -13,7 +13,7 @@ pub mod testing;
 use http::permit::AccountGuard;
 use laravel::{
     auth::Authenticatable, container::Registrar, cookie::EncryptCookies, foundation::ServiceProvider,
-    http::middleware::PreventRequestForgery, session::StartSession,
+    http::middleware::PreventRequestForgery, session::StartSession, str::Ulid,
 };
 
 pub use authorization::{All, CanListUsers, GrantRolePermit, IsManager, IsStaff, Permit, Requirement};
@@ -31,7 +31,7 @@ pub struct RolesServiceProvider {
 impl RolesServiceProvider {
     /// Uses the application's authenticated account model for role checks.
     #[must_use]
-    pub fn for_user<U: Authenticatable<Id = i64>>() -> Self {
+    pub fn for_user<U: Authenticatable<Id = Ulid>>() -> Self {
         Self {
             guard: AccountGuard::for_user::<U>(),
         }

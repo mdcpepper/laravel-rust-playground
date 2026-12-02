@@ -1,16 +1,19 @@
 //! The authenticatable user model and its factory.
 
-use laravel::auth::{Authenticatable, RememberToken};
-use laravel::hash::PasswordHash;
-use laravel::model::{Faker, IntoCreate, create, factory, model};
-use laravel::time::Timestamp;
+use laravel::{
+    auth::{Authenticatable, RememberToken},
+    hash::PasswordHash,
+    model::{Faker, IntoCreate, create, factory, model},
+    str::Ulid,
+    time::Timestamp,
+};
 
 /// A user account that can authenticate with the application.
 #[model]
 #[derive(Authenticatable)]
 pub struct User {
-    /// Database-assigned primary key.
-    pub id: i64,
+    /// ULID generated when the account is created.
+    pub id: Ulid,
 
     /// The user's display name.
     pub name: String,

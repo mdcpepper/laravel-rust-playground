@@ -2,6 +2,8 @@
 
 use std::marker::PhantomData;
 
+use laravel::str::Ulid;
+
 use super::{Permission, Role};
 
 /// A condition evaluated against the roles of one authenticated account.
@@ -73,7 +75,7 @@ impl<A: Requirement, B: Requirement> Requirement for All<A, B> {
 #[derive(Debug)]
 pub struct Permit<R> {
     /// The authenticated account whose roles satisfied the requirement.
-    pub(super) actor_id: i64,
+    pub(super) actor_id: Ulid,
 
     /// Invariance keeps the proof tied to the exact requirement that issued it.
     requirement: PhantomData<fn(R) -> R>,
@@ -84,7 +86,7 @@ pub struct Permit<R> {
 /// # Errors
 ///
 /// Returns HTTP 403 if the requirement is unsatisfied.
-pub fn check_permit<R: Requirement>(actor_id: i64, roles: &[Role]) -> laravel::Result<Permit<R>> {
+pub fn check_permit<R: Requirement>(actor_id: Ulid, roles: &[Role]) -> laravel::Result<Permit<R>> {
     if R::is_satisfied_by(roles) {
         Ok(Permit {
             actor_id,

@@ -1,6 +1,12 @@
 //! Account identities and application setup for the roles crate's own tests.
 
-use laravel::{Application, auth::Authenticatable, db, hash::PasswordHash};
+use laravel::{
+    Application,
+    auth::Authenticatable,
+    db,
+    hash::PasswordHash,
+    str::{self, Ulid},
+};
 
 use crate::RolesServiceProvider;
 
@@ -8,19 +14,20 @@ use crate::RolesServiceProvider;
 #[derive(Clone, Debug)]
 pub(crate) struct TestAccount {
     /// Primary key referenced by the role assignment.
-    pub(crate) id: i64,
+    pub(crate) id: Ulid,
 }
 
 impl TestAccount {
     /// Inserts an account in the isolated test database.
     pub(crate) async fn create() -> laravel::Result<Self> {
-        let id = db::table("users").insert_get_id(db::Values::new(), "id").await?;
+        let id = str::ulid();
+        db::table("users").insert(db::values! { id: id }).await?;
         Ok(Self { id })
     }
 }
 
 impl Authenticatable for TestAccount {
-    type Id = i64;
+    type Id = Ulid;
 
     fn auth_id(&self) -> Self::Id {
         self.id

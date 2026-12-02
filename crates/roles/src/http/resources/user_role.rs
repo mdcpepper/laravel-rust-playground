@@ -1,5 +1,6 @@
 //! JSON representation of an account's role assignment.
 
+use laravel::str::Ulid;
 use serde::Serialize;
 
 use crate::{Role, RoleGrantData};
@@ -8,7 +9,7 @@ use crate::{Role, RoleGrantData};
 #[derive(Debug, Serialize)]
 pub struct UserRoleResource {
     /// Account receiving the role.
-    user_id: i64,
+    user_id: Ulid,
 
     /// Role assigned to the account.
     role: Role,

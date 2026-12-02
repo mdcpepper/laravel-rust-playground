@@ -16,3 +16,4 @@
 # Local environment
 .env
 /.cargo/config.local.toml
+/.scratch

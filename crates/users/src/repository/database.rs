@@ -37,11 +37,15 @@ impl UsersRepository for DatabaseUsersRepository {
             UserRows::Cursor(Box::pin(try_stream! {
                 let mut connection = tx.native().await?;
 
-                let mut rows = sqlx::query_file_as!(UserData, "database/queries/list_users.sql", limit, offset)
+                let mut rows = sqlx::query_file!("database/queries/list_users.sql", limit, offset)
                     .fetch(&mut *connection);
 
                 while let Some(user) = rows.try_next().await? {
-                    yield user;
+                    yield UserData {
+                        id: user.id.parse()?,
+                        name: user.name.into(),
+                        email: user.email.into(),
+                    };
                 }
             }))
         } else {

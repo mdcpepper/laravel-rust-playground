@@ -79,8 +79,14 @@ async fn managers_without_staff_membership_cannot_list_users(app: Application) -
 async fn staff_managers_can_page_through_the_directory(app: Application) -> laravel::Result<()> {
     let reader = User::factory().create().email("reader@example.com").await?;
     with_roles(&reader, &[Role::Staff, Role::Manager]).await?;
-    User::factory().count(14).create().await?;
-    let last = User::factory().create().await?;
+    let mut accounts = User::factory().count(15).create().await?;
+    accounts.push(reader);
+    accounts.sort_by_key(|account| account.id);
+    let directory: Vec<_> = accounts
+        .iter()
+        .map(|user| json!({ "id": user.id.to_string(), "name": user.name, "email": user.email }))
+        .collect();
+    let (first_page, second_page) = directory.split_at(15);
 
     let login = app.post("/test/login").await;
     login.assert_ok();
@@ -90,21 +96,14 @@ async fn staff_managers_can_page_through_the_directory(app: Application) -> lara
         .await
         .assert_ok()
         .assert_json_path("total", 16)
-        .assert_json_count_at("data", 15)
-        .assert_json_path(
-            "data.0",
-            json!({ "id": reader.id, "name": reader.name, "email": reader.email }),
-        );
+        .assert_json_path("data", json!(first_page));
 
     app.get("/api/users?page=2")
         .with_cookies_from(&login)
         .await
         .assert_ok()
         .assert_json_path("current_page", 2)
-        .assert_json_path(
-            "data",
-            json!([{ "id": last.id, "name": last.name, "email": last.email }]),
-        );
+        .assert_json_path("data", json!(second_page));
 
     Ok(())
 }

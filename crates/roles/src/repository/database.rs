@@ -1,6 +1,9 @@
 //! Checked PostgreSQL queries for account role assignments.
 
-use laravel::db::{AnyTransaction, Transaction};
+use laravel::{
+    db::{AnyTransaction, Transaction},
+    str::Ulid,
+};
 
 use crate::{Role, RoleGrantData};
 
@@ -11,35 +14,36 @@ use super::RolesRepository;
 pub(super) struct DatabaseRolesRepository;
 
 impl RolesRepository for DatabaseRolesRepository {
-    async fn roles(&self, tx: &mut AnyTransaction<'_>, user_id: i64) -> laravel::Result<Vec<Role>> {
+    async fn roles(&self, tx: &mut AnyTransaction<'_>, user_id: Ulid) -> laravel::Result<Vec<Role>> {
         let tx = postgres(tx)?;
 
-        Ok(sqlx::query_file_scalar!("database/queries/user_roles.sql", user_id)
-            .fetch_all(&mut *tx.native().await?)
-            .await?)
+        Ok(
+            sqlx::query_file_scalar!("database/queries/user_roles.sql", user_id.to_string())
+                .fetch_all(&mut *tx.native().await?)
+                .await?,
+        )
     }
 
     async fn grant_role(
         &self,
         tx: &mut AnyTransaction<'_>,
-        manager_id: i64,
-        user_id: i64,
+        manager_id: Ulid,
+        user_id: Ulid,
         role: Role,
     ) -> laravel::Result<RoleGrantData> {
         let tx = postgres(tx)?;
 
-        let result = sqlx::query_file_as!(
-            RoleGrantData,
+        let result = sqlx::query_file_scalar!(
             "database/queries/grant_role.sql",
-            manager_id,
-            user_id,
+            manager_id.to_string(),
+            user_id.to_string(),
             role as Role
         )
         .fetch_optional(&mut *tx.native().await?)
         .await;
 
         match result {
-            Ok(Some(grant)) => Ok(grant),
+            Ok(Some(created)) => Ok(RoleGrantData { user_id, role, created }),
             Ok(None) => Err(laravel::abort(403)),
             Err(sqlx::Error::Database(error)) if error.is_foreign_key_violation() => Err(laravel::abort(404)),
             Err(error) => Err(error.into()),

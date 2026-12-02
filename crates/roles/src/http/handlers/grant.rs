@@ -1,6 +1,6 @@
 //! The role grant endpoint for an individual user.
 
-use laravel::{container::Inject, db, routing::Params, validation::Valid};
+use laravel::{container::Inject, db, routing::Params, str::Ulid, validation::Valid};
 
 use crate::{GrantRolePermit, Role, RolesService, http::responses::RoleGrantResponse};
 
@@ -21,7 +21,7 @@ pub struct GrantRole {
 /// Returns an authorization, validation, missing-recipient, or database error.
 pub async fn store(
     manager: GrantRolePermit,
-    Params(user_id): Params<i64>,
+    Params(user_id): Params<Ulid>,
     service: Inject<RolesService>,
     Valid(input): Valid<GrantRole>,
 ) -> laravel::Result<RoleGrantResponse> {

@@ -95,11 +95,13 @@ async fn grants_require_a_known_role_and_existing_recipient(app: Application) ->
     }
 
     target.delete().await?;
-    app.post(&url)
-        .acting_as(&manager)
-        .json(json!({ "role": "staff" }))
-        .await
-        .assert_not_found();
+    for missing_recipient in [url.as_str(), "/api/users/42/roles"] {
+        app.post(missing_recipient)
+            .acting_as(&manager)
+            .json(json!({ "role": "staff" }))
+            .await
+            .assert_not_found();
+    }
     app.assert_database_count("user_roles", 1).await;
     Ok(())
 }

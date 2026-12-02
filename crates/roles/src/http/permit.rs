@@ -7,12 +7,13 @@ use laravel::{
     axum::{extract::FromRequestParts, http::request::Parts},
     container::Inject,
     db,
+    str::Ulid,
 };
 
 use crate::{Permit, Requirement, RolesService};
 
 /// The result of authenticating the account on the current request.
-type AccountIdFuture<'a> = Pin<Box<dyn Future<Output = laravel::Result<i64>> + Send + 'a>>;
+type AccountIdFuture<'a> = Pin<Box<dyn Future<Output = laravel::Result<Ulid>> + Send + 'a>>;
 
 /// Resolves account IDs through the application's selected authentication guard.
 #[derive(Clone, Copy, Debug)]
@@ -23,7 +24,7 @@ pub(crate) struct AccountGuard {
 
 impl AccountGuard {
     /// Binds role lookups to the same account type as the application's login.
-    pub(crate) fn for_user<U: Authenticatable<Id = i64>>() -> Self {
+    pub(crate) fn for_user<U: Authenticatable<Id = Ulid>>() -> Self {
         Self {
             identify: |parts| {
                 Box::pin(async {

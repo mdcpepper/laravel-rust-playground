@@ -1,6 +1,6 @@
 //! Role authorization and assignments.
 
-use laravel::db::AnyTransaction;
+use laravel::{db::AnyTransaction, str::Ulid};
 
 use super::{
     GrantRolePermit, Permit, Requirement, Role, RoleGrantData,
@@ -27,7 +27,7 @@ impl RolesService {
     pub(super) async fn authorize<R: Requirement>(
         &self,
         tx: &mut AnyTransaction<'_>,
-        actor_id: i64,
+        actor_id: Ulid,
     ) -> laravel::Result<Permit<R>> {
         check_permit(actor_id, &self.repository.roles(tx, actor_id).await?)
     }
@@ -41,7 +41,7 @@ impl RolesService {
     /// # use roles::{All, CanListUsers, IsStaff, Permit, Role, RolesService};
     /// # type ListUsersPermit = Permit<All<IsStaff, CanListUsers>>;
     /// # async fn grant(service: &RolesService, reader: &ListUsersPermit, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-    /// service.grant_role(reader, tx, 42, Role::Staff).await?;
+    /// service.grant_role(reader, tx, laravel::str::ulid(), Role::Staff).await?;
     /// # Ok(())
     /// # }
     /// ```
@@ -54,7 +54,7 @@ impl RolesService {
         &self,
         manager: &GrantRolePermit,
         tx: &mut AnyTransaction<'_>,
-        user_id: i64,
+        user_id: Ulid,
         role: Role,
     ) -> laravel::Result<RoleGrantData> {
         if manager.actor_id == user_id {

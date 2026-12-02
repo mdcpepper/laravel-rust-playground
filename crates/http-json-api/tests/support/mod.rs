@@ -22,6 +22,7 @@ pub(super) async fn with_roles(user: &User, roles: &[Role]) -> laravel::Result<(
 /// Adds a session login route for exercising API requests with real cookies.
 pub(super) fn app_with_login() -> Application {
     app::testing::configure()
+        .with_env("SESSION_DRIVER", "database")
         .with_routing(|routing, _| {
             routing.web(|route| {
                 route.post("/test/login", async |auth: Auth<User>| -> laravel::Result<()> {

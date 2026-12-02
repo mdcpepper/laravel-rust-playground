@@ -88,11 +88,11 @@ mod tests {
     /// Reads the second page directly from the service after filling the first page.
     #[laravel::test(app = users_app)]
     async fn the_users_service_lists_accounts_without_an_http_request(app: Application) -> laravel::Result<()> {
-        User::factory().count(15).create().await?;
-
-        let first = User::factory().create().await?;
-        let second = User::factory().create().await?;
-        let permit = check_permit(first.id, &[Role::Staff, Role::Manager])?;
+        let reader = User::factory().create().await?;
+        let permit = check_permit(reader.id, &[Role::Staff, Role::Manager])?;
+        let mut users = User::factory().count(16).create().await?;
+        users.push(reader);
+        users.sort_by_key(|user| user.id);
         let service = app.resolve::<UsersService>().await;
 
         let mut tx = db::begin().await?;
@@ -108,13 +108,12 @@ mod tests {
             accounts.push((user.id, String::from(user.name), String::from(user.email)));
         }
 
-        assert_eq!(
-            accounts,
-            [
-                (first.id, first.name, first.email),
-                (second.id, second.name, second.email)
-            ]
-        );
+        let expected: Vec<_> = users
+            .into_iter()
+            .skip(15)
+            .map(|user| (user.id, user.name, user.email))
+            .collect();
+        assert_eq!(accounts, expected);
 
         Ok(())
     }
@@ -123,9 +122,13 @@ mod tests {
     #[laravel::test(app = users_app)]
     async fn directory_count_and_rows_use_the_callers_transaction(app: Application) -> laravel::Result<()> {
         let service = app.resolve::<UsersService>().await;
+
         let mut tx = db::default_connection()?.outside_transaction().begin().await?;
+
         let user = tx.scope(async |_| User::factory().create().await).await?;
+
         let permit = check_permit(user.id, &[Role::Staff, Role::Manager])?;
+
         let page = service.list_users(&permit, &mut tx, 1).await?;
         assert_eq!(page.total(), 1);
 
