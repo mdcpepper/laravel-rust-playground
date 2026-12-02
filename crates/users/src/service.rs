@@ -79,7 +79,7 @@ impl UsersService {
 #[cfg(test)]
 mod tests {
     use laravel::{db, stream::TryStreamExt, testing::prelude::*};
-    use roles::{Role, testing::request_user};
+    use roles::{All, CanListUsers, IsStaff, Role, testing::request_user};
 
     use crate::{User, testing::users_app};
 
@@ -90,7 +90,7 @@ mod tests {
     async fn the_users_service_lists_accounts_without_an_http_request(app: Application) -> laravel::Result<()> {
         let reader = User::factory().create().await?;
         let permit = request_user(reader.clone(), vec![Role::Staff, Role::Manager])
-            .permit(())
+            .permit::<All<IsStaff, CanListUsers>>(())
             .await?;
         let mut users = User::factory().count(16).create().await?;
         users.push(reader);

@@ -1,25 +1,11 @@
-//! Policy selection for the user directory.
+//! Authorization requirements for the user directory.
 
-use laravel::auth::Authorizable;
-use roles::{Permit, Policy, RequestUser};
+use roles::{All, CanListUsers, IsStaff, Permit};
 
-use crate::{User, UserPolicy};
+/// Listing accounts requires staff membership and directory listing permission.
+pub type ListUsers = All<IsStaff, CanListUsers>;
 
-/// The ability to list user accounts.
-#[derive(Debug)]
-pub struct ListUsers;
-
-impl Policy for ListUsers {
-    type Actor = RequestUser<User>;
-    type Input = ();
-    type Target = ();
-
-    async fn authorize(actor: &Self::Actor, (): ()) -> laravel::Result<()> {
-        actor.authorize(UserPolicy::view_any, ()).await
-    }
-}
-
-/// Proof that the directory policy allowed this read.
+/// Proof that one account satisfies the directory requirements.
 ///
 /// A directory read never authorizes a role grant.
 ///

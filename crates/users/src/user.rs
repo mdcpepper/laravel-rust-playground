@@ -1,7 +1,5 @@
 //! The authenticatable user model and its factory.
 
-use roles::{All, CanListUsers, IsStaff, RequestUser, Requirement};
-
 use laravel::{
     auth::{Authenticatable, RememberToken},
     hash::PasswordHash,
@@ -9,6 +7,9 @@ use laravel::{
     str::Ulid,
     time::Timestamp,
 };
+use roles::{RequestUser, Requirement};
+
+use crate::ListUsers;
 
 /// A user account that can authenticate with the application.
 #[model]
@@ -49,7 +50,7 @@ pub struct UserPolicy;
 impl UserPolicy {
     /// Directory readers need staff membership and permission to list accounts.
     pub fn view_any(actor: &RequestUser<User>) -> bool {
-        All::<IsStaff, CanListUsers>::is_satisfied_by(actor.roles())
+        ListUsers::is_satisfied_by(actor.roles())
     }
 }
 
@@ -72,5 +73,36 @@ impl UserFactory {
     #[must_use]
     pub fn unverified(self) -> Self {
         self.state(|user, _| user.email_verified_at(None::<Timestamp>))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use laravel::{auth::Authorizable, testing::prelude::*};
+    use roles::{Role, testing::request_user};
+
+    use super::{User, UserPolicy};
+    use crate::testing::users_app;
+
+    /// Laravel's directory ability requires both parts of the service guard.
+    #[laravel::test(app = users_app)]
+    async fn view_any_requires_staff_membership_and_listing_permission(_app: Application) -> laravel::Result<()> {
+        let user = User::factory().create().await?;
+
+        for (roles, allowed) in [
+            (vec![], false),
+            (vec![Role::Staff], false),
+            (vec![Role::Manager], false),
+            (vec![Role::Staff, Role::Manager], true),
+        ] {
+            let actor = request_user(user.clone(), roles);
+            assert_eq!(
+                actor.can(UserPolicy::view_any, ()).await?,
+                allowed,
+                "roles: {:?}",
+                actor.roles()
+            );
+        }
+        Ok(())
     }
 }
