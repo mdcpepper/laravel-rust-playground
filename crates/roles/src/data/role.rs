@@ -3,8 +3,7 @@
 use laravel::{Enum, str::Ulid};
 use serde::{Deserialize, Serialize};
 
-use super::role_grant::RoleGrantGuard;
-use crate::{AccountRoles, Requirement};
+use crate::{AccountRoles, All, DifferentRecipient, Requirement};
 
 /// Roles that can be assigned independently to an account.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum, sqlx::Type)]
@@ -61,6 +60,9 @@ impl Requirement for CanListUsers {
         roles.iter().any(|role| role.grants(Permission::ListUsers))
     }
 }
+
+/// Granting a role requires a manager acting on another account.
+type RoleGrantGuard = All<IsManager, DifferentRecipient>;
 
 /// Policies governing assignment of roles to accounts.
 #[derive(Debug)]

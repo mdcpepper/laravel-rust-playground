@@ -2,7 +2,7 @@
 
 use laravel::{auth::Authorizable, routing::Params, str::Ulid};
 
-use crate::{AccountRoles, All, IsManager, Policy, Requirement, Role};
+use crate::{AccountRoles, All, Policy, Requirement, Role, RolePolicy};
 
 /// The assignment returned after granting a role to an account.
 #[derive(Debug)]
@@ -36,16 +36,18 @@ pub struct GrantRoles {
     pub recipient_id: Ulid,
 }
 
-/// The requirements shared by the named role policies and grant issuance.
-pub(super) type RoleGrantGuard = All<IsManager, DifferentRecipient>;
-
 impl Policy for GrantRoles {
     type Actor = AccountRoles;
-    type Input = <RoleGrantGuard as Policy>::Input;
+    type Input = laravel::Result<Params<Ulid>>;
     type Target = Self;
 
     async fn authorize(actor: &AccountRoles, input: Self::Input) -> laravel::Result<Self> {
-        let recipient_id = RoleGrantGuard::authorize(actor, input).await?;
+        if input.is_err() {
+            actor.authorize(RolePolicy::grant_any, ()).await?;
+        }
+        let Params(recipient_id) = input?;
+        actor.authorize(RolePolicy::grant, recipient_id).await?;
+
         Ok(Self {
             manager_id: actor.id,
             recipient_id,
@@ -93,5 +95,40 @@ impl<R: Requirement + Send + Sync + 'static> Policy for All<R, DifferentRecipien
         actor.authorize(Self::allows_recipient, recipient).await?;
 
         Ok(recipient)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use laravel::{http::StatusCode, routing::Params, str::ulid};
+
+    use crate::{AccountRoles, All, DifferentRecipient, IsStaff, Policy, Role};
+
+    /// A reusable recipient guard applies the role requirement chosen by its caller.
+    #[laravel::test]
+    async fn staff_can_satisfy_a_staff_recipient_guard() -> laravel::Result<()> {
+        type StaffRecipient = All<IsStaff, DifferentRecipient>;
+        let staff = AccountRoles {
+            id: ulid(),
+            roles: vec![Role::Staff],
+        };
+        let manager = AccountRoles {
+            id: ulid(),
+            roles: vec![Role::Manager],
+        };
+
+        assert_eq!(
+            StaffRecipient::authorize(&staff, Ok(Params(manager.id))).await?,
+            manager.id
+        );
+        for (actor, input, status) in [
+            (&staff, Ok(Params(staff.id)), StatusCode::FORBIDDEN),
+            (&staff, Err(laravel::abort(404)), StatusCode::NOT_FOUND),
+            (&manager, Err(laravel::abort(404)), StatusCode::FORBIDDEN),
+        ] {
+            let result = StaffRecipient::authorize(actor, input).await;
+            assert_eq!(result.err().map(|error| error.status()), Some(status));
+        }
+        Ok(())
     }
 }
