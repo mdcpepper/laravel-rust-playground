@@ -12,6 +12,9 @@ pub fn configure() -> ApplicationBuilder {
         })
         .with_migrations(laravel::db::migrations!("database/migrations"))
         .with_schema(laravel::db::schema!("database/schema"))
+        .with_seeders(|seeders, _| {
+            seeders.discover("users");
+        })
         .with_auth(|auth, _| {
             auth.session::<model::Users<User>>();
         })

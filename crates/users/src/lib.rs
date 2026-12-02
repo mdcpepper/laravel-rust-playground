@@ -4,6 +4,8 @@ mod data;
 pub mod handlers;
 mod repository;
 pub mod resources;
+#[path = "../database/seeders/mod.rs"]
+pub mod seeders;
 mod service;
 mod user;
 
