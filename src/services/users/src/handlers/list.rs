@@ -30,13 +30,13 @@ mod tests {
     use mockall::predicate::eq;
 
     use crate::repository::MockUsersRepository;
-    use crate::{User, UsersServiceProvider};
+    use crate::{User, UserData, UsersServiceProvider};
 
-    fn user(id: i64, name: &str, email: &str) -> User {
+    fn signed_in_reader() -> User {
         User {
-            id,
-            name: name.to_owned(),
-            email: email.to_owned(),
+            id: 1,
+            name: "Reader".to_owned(),
+            email: "reader@example.com".to_owned(),
             email_verified_at: None,
             password: "unused".into(),
             remember_token: None,
@@ -48,7 +48,18 @@ mod tests {
 
     #[laravel::test]
     async fn lists_the_requested_page_as_user_resources() {
-        let users = vec![user(21, "Ada", "ada@example.com"), user(24, "Lin", "lin@example.com")];
+        let users = vec![
+            UserData {
+                id: 21,
+                name: "Ada".into(),
+                email: "ada@example.com".into(),
+            },
+            UserData {
+                id: 24,
+                name: "Lin".into(),
+                email: "lin@example.com".into(),
+            },
+        ];
         let mut repository = MockUsersRepository::new();
         repository
             .expect_list()
@@ -67,7 +78,7 @@ mod tests {
             .create();
 
         app.get("/api/users?page=2")
-            .acting_as(&user(1, "Reader", "reader@example.com"))
+            .acting_as(&signed_in_reader())
             .await
             .assert_ok()
             .assert_json_path("current_page", 2)

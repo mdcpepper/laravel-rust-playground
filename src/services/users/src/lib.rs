@@ -1,5 +1,6 @@
 //! User accounts, their JSON directory, and the migrations for users and sessions.
 
+mod data;
 pub mod handlers;
 pub mod repository;
 pub mod resources;
@@ -12,6 +13,7 @@ use laravel::cookie::EncryptCookies;
 use laravel::foundation::ServiceProvider;
 use laravel::session::StartSession;
 
+pub use data::{UserData, UserEmail, UserName};
 use repository::{DatabaseUsersRepository, UsersRepository};
 pub use user::{User, UserFactory};
 

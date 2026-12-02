@@ -4,7 +4,7 @@ mod database;
 
 use laravel::pagination::Paginator;
 
-use crate::User;
+use crate::UserData;
 pub use database::DatabaseUsersRepository;
 
 /// Reads user accounts for the directory.
@@ -15,5 +15,5 @@ pub trait UsersRepository {
     /// # Errors
     ///
     /// Returns an error if the users cannot be counted or loaded.
-    fn list(&self, page: u64) -> impl Future<Output = laravel::Result<Paginator<User>>> + Send;
+    fn list(&self, page: u64) -> impl Future<Output = laravel::Result<Paginator<UserData>>> + Send;
 }
