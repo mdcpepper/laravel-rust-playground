@@ -17,6 +17,12 @@ Laravel for Rust is a full-stack web framework built for ambitious applications.
 
 Laravel is accessible, powerful, and provides tools required for large, robust applications.
 
+## Local PostgreSQL
+
+Run `docker compose up -d --wait` to start PostgreSQL on `127.0.0.1:5433`. Use the `DATABASE_URL` from `.env.example` in your local `.env`. To open a SQL shell, run `docker compose exec postgres psql -U postgres -d laravel`.
+
+Run `docker compose down` to stop the service. The named volume keeps your database for the next run.
+
 ## Learning Laravel
 
 Laravel for Rust has extensive and thorough [documentation](https://laravel.com/rust/docs), making it a breeze to get started with the framework. If you're new to Laravel for Rust, start with the [installation guide](https://laravel.com/rust/docs/installation).
