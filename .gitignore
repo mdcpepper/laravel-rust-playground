@@ -2,15 +2,15 @@
 /target
 
 # Node and Vite
-/node_modules
-/.vite
+/crates/http-json-api/node_modules
+/crates/http-json-api/.vite
 
 # Vite build output and dev server hot file
-/public/build
-/public/hot
+/crates/http-json-api/public/build
+/crates/http-json-api/public/hot
 
 # Vite SSR bundle
-/bootstrap/ssr
+/crates/http-json-api/bootstrap/ssr
 
 # Local environment
 .env

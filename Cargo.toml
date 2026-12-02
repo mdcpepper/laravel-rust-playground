@@ -1,27 +1,12 @@
 [workspace]
-members = ["src/services/users"]
+members = ["crates/http-json-api", "crates/users"]
 resolver = "3"
 
-[package]
-name = "laravel-rust-playground"
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
 publish = false
-
-# Laravel's test macro uses `app::testing::create` by default.
-[lib]
-name = "app"
-
-[dependencies]
-laravel-rust = { version = "0.1", features = ["database-postgres", "redis", "sqs"] }
-mimalloc = "0.1"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-thiserror = "2"
-tokio = { version = "1", features = ["fs", "io-util", "macros"] }
-tracing = "0.1"
-users = { path = "src/services/users" }
 
 # Line tables keep panic and backtrace locations while making builds faster and binaries smaller.
 [profile.dev]

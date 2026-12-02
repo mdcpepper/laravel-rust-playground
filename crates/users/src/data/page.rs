@@ -1,7 +1,6 @@
 use std::fmt;
 use std::pin::Pin;
 use std::task::{Context, Poll};
-use std::vec;
 
 use laravel::stream::{BoxStream, Stream};
 
@@ -13,7 +12,7 @@ pub(crate) enum UserRows {
     Empty,
 
     #[cfg(test)]
-    InMemory(vec::IntoIter<laravel::Result<UserData>>),
+    InMemory(std::vec::IntoIter<laravel::Result<UserData>>),
 }
 
 /// A page of the user directory. Poll it to read users in ascending ID order.

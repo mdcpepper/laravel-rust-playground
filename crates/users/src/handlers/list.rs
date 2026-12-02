@@ -35,11 +35,9 @@ mod tests {
     use laravel::time::Timestamp;
     use mockall::predicate::eq;
 
-    use super::*;
-
-    // use crate::data::UserRows;
-    // use crate::repository::MockUsersRepository;
-    // use crate::{User, UserData, UsersPage, UsersService, UsersServiceProvider};
+    use crate::data::UserRows;
+    use crate::repository::MockUsersRepository;
+    use crate::{User, UserData, UsersPage, UsersService, UsersServiceProvider};
 
     fn signed_in_reader() -> User {
         User {
