@@ -3,21 +3,31 @@ use laravel::hash::PasswordHash;
 use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
 
+/// A user account that can authenticate with the application.
 #[model]
 #[derive(Authenticatable)]
 pub struct User {
+    /// Database-assigned primary key.
     pub id: i64,
+    /// The user's display name.
     pub name: String,
+    /// Unique email address for the account.
     pub email: String,
+    /// When the email address was verified, or `None` while unverified.
     pub email_verified_at: Option<Timestamp>,
+    /// Password hash used to verify login credentials.
     #[serde(skip)]
     pub password: PasswordHash,
+    /// Token used for persistent sign-in when the user selects “remember me”.
     #[serde(skip)]
     pub remember_token: Option<RememberToken>,
+    /// When the account was created.
     pub created_at: Timestamp,
+    /// When the account was last updated.
     pub updated_at: Timestamp,
 }
 
+/// Creates test users with verified email addresses by default.
 #[factory(User)]
 pub struct UserFactory;
 
@@ -31,6 +41,8 @@ impl UserFactory {
         })
     }
 
+    /// Configures the factory to create users with unverified email addresses.
+    #[must_use]
     pub fn unverified(self) -> Self {
         self.state(|user, _| user.email_verified_at(None::<Timestamp>))
     }
