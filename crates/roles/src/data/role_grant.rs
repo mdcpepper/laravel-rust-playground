@@ -56,7 +56,9 @@ impl<R: Requirement + Send + Sync + 'static> Policy for All<R, DifferentRecipien
                 return Err(error);
             }
         };
+
         actor.authorize(Self::allows_recipient, recipient).await?;
+
         Ok(recipient)
     }
 }

@@ -13,8 +13,10 @@ use crate::Role;
 pub trait Policy: Sized + Send + Sync + 'static {
     /// The full request user or the account's model-independent role assignments.
     type Actor: Sync;
+
     /// Handler input for the policy, such as route parameters or `()`.
     type Input: Send;
+
     /// The domain value approved by the policy and retained in the permit.
     type Target: Send + Sync + std::fmt::Debug;
 
@@ -32,8 +34,10 @@ pub trait Policy: Sized + Send + Sync + 'static {
 pub struct Permit<P: Policy> {
     /// The authenticated account for which the policy was checked.
     pub(crate) actor_id: Ulid,
+
     /// The input for which the policy granted access.
     target: P::Target,
+
     /// Prevents conversion to proof of another action through lifetime subtyping.
     requirement: PhantomData<fn(P) -> P>,
 }
@@ -50,6 +54,7 @@ impl<P: Policy> Permit<P> {
 pub struct AccountRoles {
     /// Account whose assignments were read.
     pub id: Ulid,
+
     /// Roles returned by the role store.
     pub roles: Vec<Role>,
 }
@@ -61,6 +66,7 @@ impl Authorizable for AccountRoles {}
 pub struct RequestUser<U> {
     /// The model returned by the authentication guard.
     user: U,
+
     /// The role snapshot associated with this model.
     membership: AccountRoles,
 }
@@ -86,6 +92,7 @@ impl<U> RequestUser<U> {
         Self: AsRef<P::Actor>,
     {
         let target = P::authorize(self.as_ref(), input).await?;
+
         Ok(Permit {
             actor_id: self.membership.id,
             target,

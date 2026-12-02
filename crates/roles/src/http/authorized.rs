@@ -15,6 +15,7 @@ use crate::{Permit, Policy, RequestUser};
 pub struct Authorized<U, P: Policy> {
     /// Shared identity and roles loaded by middleware.
     actor: Arc<RequestUser<U>>,
+
     /// Proof for this handler's action and target.
     permit: Permit<P>,
 }
@@ -28,6 +29,7 @@ impl<U, P: Policy> Authorized<U, P> {
 
 impl<U, P: Policy> Deref for Authorized<U, P> {
     type Target = RequestUser<U>;
+
     fn deref(&self) -> &Self::Target {
         &self.actor
     }
@@ -49,8 +51,10 @@ where
             .get::<Arc<RequestUser<U>>>()
             .cloned()
             .ok_or_else(|| laravel::Error::msg("Authorized requires load_user_roles for this account model"))?;
+
         let input = P::Input::from_request_parts(parts, state).await.map_err(Into::into)?;
         let permit = actor.permit::<P>(input).await?;
+
         Ok(Self { actor, permit })
     }
 }
@@ -71,7 +75,9 @@ mod tests {
     #[laravel::test(app = roles_app)]
     async fn handler_permissions_share_one_role_lookup(app: Application) -> laravel::Result<()> {
         let account = TestAccount::create().await?;
+
         app.swap(with_roles(account.id, vec![Role::Staff, Role::Manager]));
+
         app.get("/api/staff-directory-reader")
             .acting_as(&account)
             .await
@@ -79,10 +85,12 @@ mod tests {
             .assert_exact_json(json!({ "staff": account.id, "reader": account.id, "roles": ["staff", "manager"] }));
 
         app.swap(with_roles(account.id, vec![Role::Staff]));
+
         app.get("/api/staff-directory-reader")
             .acting_as(&account)
             .await
             .assert_forbidden();
+
         Ok(())
     }
 }

@@ -23,7 +23,9 @@ impl TestAccount {
     /// Inserts an account in the isolated test database.
     pub(crate) async fn create() -> laravel::Result<Self> {
         let id = str::ulid();
+
         db::table("users").insert(db::values! { id: id }).await?;
+
         Ok(Self { id })
     }
 }

@@ -7,6 +7,7 @@ use laravel::{
     str::Ulid,
     time::Timestamp,
 };
+
 use roles::{All, CanListUsers, IsStaff, RequestUser, Requirement};
 
 /// A user account that can authenticate with the application.
@@ -109,6 +110,7 @@ mod tests {
             (vec![Role::Staff, Role::Manager], true),
         ] {
             let actor = request_user(user.clone(), roles);
+
             assert_eq!(
                 actor.can(UserPolicy::view_any, ()).await?,
                 allowed,
@@ -116,6 +118,7 @@ mod tests {
                 actor.roles()
             );
         }
+
         Ok(())
     }
 }

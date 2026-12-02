@@ -25,7 +25,9 @@ pub fn load_user_roles<U: Authenticatable<Id = Ulid>>() -> impl IntoMiddleware {
                next: Next|
                -> laravel::Result<Response> {
             let roles = service.roles(user.auth_id()).await?;
+
             request.extensions_mut().insert(Arc::new(request_user(user, roles)));
+
             Ok(next.run(request).await)
         },
     ))

@@ -80,9 +80,9 @@ impl UsersService {
 #[cfg(test)]
 mod tests {
     use laravel::{db, stream::TryStreamExt, testing::prelude::*};
-    use roles::{All, CanListUsers, IsStaff, Role, testing::request_user};
+    use roles::{Role, testing::request_user};
 
-    use crate::{User, testing::users_app};
+    use crate::{ListUsers, User, testing::users_app};
 
     use super::UsersService;
 
@@ -90,12 +90,16 @@ mod tests {
     #[laravel::test(app = users_app)]
     async fn the_users_service_lists_accounts_without_an_http_request(app: Application) -> laravel::Result<()> {
         let reader = User::factory().create().await?;
+
         let permit = request_user(reader.clone(), vec![Role::Staff, Role::Manager])
-            .permit::<All<IsStaff, CanListUsers>>(())
+            .permit::<ListUsers>(())
             .await?;
+
         let mut users = User::factory().count(16).create().await?;
+
         users.push(reader);
         users.sort_by_key(|user| user.id);
+
         let service = app.resolve::<UsersService>().await;
 
         let mut tx = db::begin().await?;
@@ -116,6 +120,7 @@ mod tests {
             .skip(15)
             .map(|user| (user.id, user.name, user.email))
             .collect();
+
         assert_eq!(accounts, expected);
 
         Ok(())
@@ -131,7 +136,7 @@ mod tests {
         let user = tx.scope(async |_| User::factory().create().await).await?;
 
         let permit = request_user(user.clone(), vec![Role::Staff, Role::Manager])
-            .permit(())
+            .permit::<ListUsers>(())
             .await?;
 
         let page = service.list_users(&permit, &mut tx, 1).await?;
@@ -152,7 +157,7 @@ mod tests {
     async fn directory_rows_are_read_when_the_page_is_polled(app: Application) -> laravel::Result<()> {
         let original = User::factory().create().await?;
         let permit = request_user(original.clone(), vec![Role::Staff, Role::Manager])
-            .permit(())
+            .permit::<ListUsers>(())
             .await?;
         let service = app.resolve::<UsersService>().await;
 
@@ -177,7 +182,7 @@ mod tests {
     async fn out_of_range_page_numbers_keep_the_directory_pagination_bounds(app: Application) -> laravel::Result<()> {
         let user = User::factory().create().await?;
         let permit = request_user(user.clone(), vec![Role::Staff, Role::Manager])
-            .permit(())
+            .permit::<ListUsers>(())
             .await?;
         let service = app.resolve::<UsersService>().await;
 
