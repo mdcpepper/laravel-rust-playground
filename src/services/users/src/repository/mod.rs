@@ -2,9 +2,7 @@
 
 mod database;
 
-use laravel::pagination::Paginator;
-
-use crate::UserData;
+use crate::UsersPage;
 
 #[derive(Debug, Default)]
 pub(crate) enum Repository {
@@ -22,11 +20,11 @@ pub(crate) trait UsersRepository {
     /// # Errors
     ///
     /// Returns an error if the users cannot be counted or loaded.
-    fn list(&self, page: u64) -> impl Future<Output = laravel::Result<Paginator<UserData>>> + Send;
+    fn list(&self, page: u64) -> impl Future<Output = laravel::Result<UsersPage>> + Send;
 }
 
 impl Repository {
-    pub(crate) async fn list(&self, page: u64) -> laravel::Result<Paginator<UserData>> {
+    pub(crate) async fn list(&self, page: u64) -> laravel::Result<UsersPage> {
         match self {
             Self::Database => database::DatabaseUsersRepository.list(page).await,
             #[cfg(test)]

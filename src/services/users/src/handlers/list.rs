@@ -17,7 +17,7 @@ pub async fn index(
 ) -> laravel::Result<Json<Paginator<UserResource>>> {
     let users = service.list_users(pagination::current_page()).await?;
 
-    Ok(Json(users.map(UserResource::from)))
+    Ok(Json(users.paginator.map(UserResource::from)))
 }
 
 #[cfg(test)]
@@ -29,7 +29,7 @@ mod tests {
     use mockall::predicate::eq;
 
     use crate::repository::MockUsersRepository;
-    use crate::{User, UserData, UsersService, UsersServiceProvider};
+    use crate::{User, UserData, UsersPage, UsersService, UsersServiceProvider};
 
     fn signed_in_reader() -> User {
         User {
@@ -60,11 +60,12 @@ mod tests {
             },
         ];
         let mut repository = MockUsersRepository::new();
-        repository
-            .expect_list()
-            .with(eq(2))
-            .once()
-            .return_once(move |page| Box::pin(std::future::ready(Ok(Paginator::new(users, 17, 15, page)))));
+        repository.expect_list().with(eq(2)).once().return_once(move |page| {
+            let page = UsersPage {
+                paginator: Paginator::new(users, 17, 15, page),
+            };
+            Box::pin(std::future::ready(Ok(page)))
+        });
 
         let app = Application::configure()
             .for_testing(env!("CARGO_MANIFEST_DIR"))
@@ -82,6 +83,8 @@ mod tests {
             .await
             .assert_ok()
             .assert_json_path("current_page", 2)
+            .assert_json_path("per_page", 15)
+            .assert_json_path("last_page", 2)
             .assert_json_path("total", 17)
             .assert_json_path(
                 "data",

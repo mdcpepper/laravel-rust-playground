@@ -14,7 +14,7 @@ use laravel::cookie::EncryptCookies;
 use laravel::foundation::ServiceProvider;
 use laravel::session::StartSession;
 
-pub use data::{UserData, UserEmail, UserName};
+pub use data::{UserData, UserEmail, UserName, UsersPage};
 pub use service::UsersService;
 pub use user::{User, UserFactory};
 

@@ -1,6 +1,4 @@
-use laravel::pagination::Paginator;
-
-use crate::UserData;
+use crate::UsersPage;
 #[cfg(test)]
 use crate::repository::MockUsersRepository;
 use crate::repository::Repository;
@@ -17,7 +15,7 @@ impl UsersService {
     /// # Errors
     ///
     /// Returns an error if the users cannot be counted or loaded.
-    pub async fn list_users(&self, page: u64) -> laravel::Result<Paginator<UserData>> {
+    pub async fn list_users(&self, page: u64) -> laravel::Result<UsersPage> {
         self.repository.list(page).await
     }
 

@@ -19,13 +19,27 @@ async fn the_default_seeder_creates_the_test_user(app: Application) -> laravel::
 
 #[laravel::test]
 async fn the_users_service_lists_accounts_without_an_http_request(app: Application) -> laravel::Result<()> {
-    let account = User::factory().create().await?;
+    User::factory().count(15).create().await?;
+    let first = User::factory().create().await?;
+    let second = User::factory().create().await?;
     let service = app.resolve::<UsersService>().await;
 
-    let users = service.list_users(1).await?;
-    assert_eq!(users.total(), 1);
-    assert!(matches!(users.items(), [user] if user.id == account.id
-        && user.name.as_str() == account.name && user.email.as_str() == account.email));
+    let page = service.list_users(2).await?;
+    assert_eq!(page.current_page(), 2);
+    assert_eq!(page.per_page(), 15);
+    assert_eq!(page.total(), 17);
+
+    let mut accounts = Vec::new();
+    for user in page {
+        accounts.push((user.id, String::from(user.name), String::from(user.email)));
+    }
+    assert_eq!(
+        accounts,
+        [
+            (first.id, first.name, first.email),
+            (second.id, second.name, second.email)
+        ]
+    );
 
     Ok(())
 }
