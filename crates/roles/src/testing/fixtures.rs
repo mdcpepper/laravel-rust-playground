@@ -4,13 +4,14 @@ use laravel::{
     Application,
     auth::Authenticatable,
     db,
+    foundation::ApplicationBuilder,
     hash::PasswordHash,
     http::{IntoResponse, Json},
     str::{self, Ulid},
     testing::prelude::json,
 };
 
-use crate::{Authorized, CanListUsers, IsStaff, RolesServiceProvider, load_user_roles};
+use crate::{Authorized, CanListUsers, IsStaff, Role, RolesServiceProvider, load_user_roles};
 
 /// An account that can own a role assignment and authenticate a test request.
 #[derive(Clone, Debug)]
@@ -48,6 +49,28 @@ impl Authenticatable for TestAccount {
 
 /// Registers the roles resource against a database containing account IDs.
 pub(crate) fn roles_app() -> Application {
+    configure().create()
+}
+
+/// Seeds committed assignments so two database sessions can access the same roles.
+pub(crate) fn roles_app_with_manager() -> Application {
+    configure().seed_once(manager_roles).create()
+}
+
+/// A manager whose assignments are visible to both sides of a concurrent grant.
+#[db::seeder]
+async fn manager_roles() -> laravel::Result<()> {
+    let manager = TestAccount::create().await?;
+    for role in [Role::Staff, Role::Manager] {
+        db::table("user_roles")
+            .insert(db::values! { user_id: manager.id, role: role })
+            .await?;
+    }
+    Ok(())
+}
+
+/// Configures an isolated test database and the role assignment routes.
+fn configure() -> ApplicationBuilder {
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_migrations(db::migrations!("tests/fixtures/migrations"))
@@ -62,7 +85,6 @@ pub(crate) fn roles_app() -> Application {
             });
         })
         .refresh_database()
-        .create()
 }
 
 /// Reports the account and roles seen by each permission argument.

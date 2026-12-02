@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT role AS \"role!: Role\"\nFROM user_roles\nWHERE user_id = $1\nORDER BY role\nFOR SHARE\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "role!: Role",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "user_roles",
+            "name": "role"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bpchar"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e53923dcb44e089deec99b7a8b94ca1b69ca04710dc1e81889422ef2a9ec1584"
+}

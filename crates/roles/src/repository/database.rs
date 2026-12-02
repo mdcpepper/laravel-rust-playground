@@ -1,11 +1,12 @@
 //! Checked PostgreSQL queries for account role assignments.
 
 use laravel::{
+    auth::Authorizable,
     db::{AnyTransaction, Transaction},
     str::Ulid,
 };
 
-use crate::{GrantRoles, Permit, Role, RoleGrantData};
+use crate::{AccountRoles, GrantRoles, Permit, Role, RoleGrantData, RolePolicy};
 
 /// Reads the roles assigned to the given account.
 ///
@@ -22,35 +23,40 @@ pub(super) async fn roles(tx: &mut AnyTransaction<'_>, user_id: Ulid) -> laravel
     )
 }
 
-/// Inserts an assignment while the grantor holds the manager role.
+/// Rechecks the grant policy while the caller's transaction holds the grantor's role locks.
 ///
 /// # Errors
 ///
-/// Returns 403 if the grantor lost the manager role, 404 if the recipient is missing,
-/// or an error if the transaction or query fails.
+/// Propagates a policy denial, returns 404 for a missing recipient, or returns a database error.
 pub(super) async fn grant_role(
     permit: &Permit<GrantRoles>,
     tx: &mut AnyTransaction<'_>,
     role: Role,
 ) -> laravel::Result<RoleGrantData> {
     let tx = postgres(tx)?;
+    let roles = sqlx::query_file_scalar!("database/queries/lock_user_roles.sql", permit.manager_id.to_string())
+        .fetch_all(&mut *tx.native().await?)
+        .await?;
+    let actor = AccountRoles {
+        id: permit.manager_id,
+        roles,
+    };
+    actor.authorize(RolePolicy::grant, permit.recipient_id).await?;
 
-    let result = sqlx::query_file_scalar!(
+    let result = sqlx::query_file!(
         "database/queries/grant_role.sql",
-        permit.manager_id.to_string(),
         permit.recipient_id.to_string(),
         role as Role
     )
-    .fetch_optional(&mut *tx.native().await?)
+    .execute(&mut *tx.native().await?)
     .await;
 
     match result {
-        Ok(Some(created)) => Ok(RoleGrantData {
+        Ok(result) => Ok(RoleGrantData {
             user_id: permit.recipient_id,
             role,
-            created,
+            created: result.rows_affected() == 1,
         }),
-        Ok(None) => Err(laravel::abort(403)),
         Err(sqlx::Error::Database(error)) if error.is_foreign_key_violation() => Err(laravel::abort(404)),
         Err(error) => Err(error.into()),
     }

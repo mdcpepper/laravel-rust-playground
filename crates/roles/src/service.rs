@@ -53,8 +53,8 @@ impl RolesService {
     ///
     /// # Errors
     ///
-    /// Returns HTTP 403 for expired manager authority, HTTP 404 for a missing
-    /// recipient, or a database error if the assignment cannot be stored.
+    /// Propagates a write-time policy denial, returns 404 for a missing recipient,
+    /// or returns a database error if the assignment cannot be stored.
     pub async fn grant_role(
         &self,
         permit: &Permit<GrantRoles>,
@@ -78,7 +78,7 @@ mod tests {
     use super::RolesService;
     use crate::{
         GrantRoles, Role,
-        testing::fixtures::{TestAccount, roles_app},
+        testing::fixtures::{TestAccount, roles_app, roles_app_with_manager},
     };
     use laravel::{db, routing::Params, testing::prelude::*};
 
@@ -88,15 +88,18 @@ mod tests {
         let manager = TestAccount::create().await?;
         let target = TestAccount::create().await?;
         let service = app.resolve::<RolesService>().await;
-        db::table("user_roles")
-            .insert(db::values! { user_id: manager.id, role: Role::Manager })
-            .await?;
+        for role in [Role::Manager, Role::Staff] {
+            db::table("user_roles")
+                .insert(db::values! { user_id: manager.id, role: role })
+                .await?;
+        }
         let roles = service.roles(manager.id).await?;
         let permit = crate::testing::request_user(manager.clone(), roles)
             .permit::<GrantRoles>(Ok(Params(target.id)))
             .await?;
         db::table("user_roles")
             .filter(db::col("user_id").eq(manager.id))
+            .filter(db::col("role").eq(Role::Manager))
             .delete()
             .await?;
 
@@ -107,6 +110,33 @@ mod tests {
         );
         app.assert_database_missing("user_roles", json!({ "user_id": target.id }))
             .await;
+        Ok(())
+    }
+
+    /// Revocation needs an exclusive lock on the assignments used to authorize the grant.
+    #[laravel::test(app = roles_app_with_manager)]
+    async fn grant_holds_the_actors_role_locks_until_the_transaction_ends(app: Application) -> laravel::Result<()> {
+        let manager_id = db::table("users").select(["id"]).sole().await?;
+        let recipient = TestAccount::create().await?;
+        let service = app.resolve::<RolesService>().await;
+        let roles = service.roles(manager_id).await?;
+        let permit = crate::testing::request_user(TestAccount { id: manager_id }, roles)
+            .permit::<GrantRoles>(Ok(Params(recipient.id)))
+            .await?;
+
+        let mut grant = db::begin().await?;
+        service.grant_role(&permit, &mut grant, Role::Staff).await?;
+
+        let revocable = db::default_connection()?
+            .outside_transaction()
+            .table("user_roles")
+            .filter(db::col("user_id").eq(manager_id))
+            .lock_for_update()
+            .skip_locked();
+        assert_eq!(revocable.clone().pluck::<String>("role").await?, Vec::<String>::new());
+
+        grant.rollback().await?;
+        assert_eq!(revocable.pluck::<String>("role").await?.len(), 2);
         Ok(())
     }
 }

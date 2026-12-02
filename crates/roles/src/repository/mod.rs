@@ -32,12 +32,11 @@ impl Repository {
         }
     }
 
-    /// Grants a role while the grantor still holds the manager role.
+    /// Grants a role if the grantor's current assignments satisfy the grant policy.
     ///
     /// # Errors
     ///
-    /// Returns HTTP 403 for expired manager authority, HTTP 404 for a missing recipient,
-    /// or a database error if the assignment cannot be stored.
+    /// Propagates a policy denial, returns 404 for a missing recipient, or returns a database error.
     pub(super) async fn grant_role(
         &self,
         permit: &Permit<GrantRoles>,
