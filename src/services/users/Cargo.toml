@@ -9,6 +9,9 @@ publish = false
 laravel-rust = { version = "0.1", default-features = false, features = ["database-postgres"] }
 serde = { version = "1", features = ["derive"] }
 
+[dev-dependencies]
+mockall = "0.15"
+
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_only)'] }
 missing_debug_implementations = "warn"
