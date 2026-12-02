@@ -19,7 +19,7 @@ pub(crate) trait UsersRepository {
     ///
     /// # Errors
     ///
-    /// Returns an error if the users cannot be counted or loaded.
+    /// Returns an error if counting fails. Row errors are yielded by the page.
     fn list(&self, page: u64) -> impl Future<Output = laravel::Result<UsersPage>> + Send;
 }
 
