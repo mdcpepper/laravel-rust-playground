@@ -20,7 +20,7 @@ impl UserListPageResponse {
     /// # Errors
     ///
     /// Returns the database error if a user row cannot be read.
-    pub async fn from_page(mut page: UsersPage) -> laravel::Result<Self> {
+    pub async fn from_page(mut page: UsersPage<'_>) -> laravel::Result<Self> {
         Ok(Self(Paginator::new(
             page.by_ref().map_ok(UserResource::from).try_collect().await?,
             page.total(),

@@ -1,7 +1,8 @@
 //! Application access to the user directory.
 
-use crate::UsersPage;
-use crate::repository::Repository;
+use laravel::db::AnyTransaction;
+
+use crate::{UsersPage, repository::Repository};
 
 #[cfg(test)]
 use crate::repository::MockUsersRepository;
@@ -15,13 +16,13 @@ pub struct UsersService {
 
 impl UsersService {
     /// Counts the directory and returns a stream of up to 15 users in ascending ID order.
-    /// Page numbers start at 1.
+    /// Page numbers start at 1. Drop the page to use the transaction for another query.
     ///
     /// # Errors
     ///
     /// Returns an error if counting fails. Reading a row can fail when the page is polled.
-    pub async fn list_users(&self, page: u64) -> laravel::Result<UsersPage> {
-        self.repository.list(page).await
+    pub async fn list_users<'tx>(&self, tx: &'tx mut AnyTransaction<'_>, page: u64) -> laravel::Result<UsersPage<'tx>> {
+        self.repository.list(tx, page).await
     }
 
     /// Builds a directory service backed by a mock repository.
@@ -41,11 +42,11 @@ impl UsersService {
     reason = "laravel::test moves the test body into an inner function without its doc comments"
 )]
 mod tests {
-    use laravel::stream::TryStreamExt;
-    use laravel::testing::prelude::*;
+    use laravel::{db, stream::TryStreamExt, testing::prelude::*};
+
+    use crate::{User, UsersServiceProvider};
 
     use super::UsersService;
-    use crate::{User, UsersServiceProvider};
 
     /// Builds a test application with the users provider and a fresh database.
     fn users_app() -> Application {
@@ -67,7 +68,8 @@ mod tests {
         let second = User::factory().create().await?;
         let service = app.resolve::<UsersService>().await;
 
-        let mut page = service.list_users(2).await?;
+        let mut tx = db::begin().await?;
+        let mut page = service.list_users(&mut tx, 2).await?;
 
         assert_eq!(page.current_page(), 2);
         assert_eq!(page.per_page(), 15);
@@ -90,23 +92,46 @@ mod tests {
         Ok(())
     }
 
+    /// Reads a caller's uncommitted account, then checks it disappears on rollback.
+    #[laravel::test(app = users_app)]
+    async fn directory_count_and_rows_use_the_callers_transaction(app: Application) -> laravel::Result<()> {
+        let service = app.resolve::<UsersService>().await;
+        let mut tx = db::default_connection()?.outside_transaction().begin().await?;
+        let user = tx.scope(async |_| User::factory().create().await).await?;
+
+        let page = service.list_users(&mut tx, 1).await?;
+        assert_eq!(page.total(), 1);
+
+        let ids: Vec<_> = page.map_ok(|user| user.id).try_collect().await?;
+        assert_eq!(ids, [user.id]);
+
+        tx.rollback().await?;
+
+        app.assert_model_missing(&user).await;
+
+        Ok(())
+    }
+
     /// Replaces an account after opening the page and expects the stream to yield its replacement.
     #[laravel::test(app = users_app)]
     async fn directory_rows_are_read_when_the_page_is_polled(app: Application) -> laravel::Result<()> {
         let original = User::factory().create().await?;
         let service = app.resolve::<UsersService>().await;
 
-        let mut page = service.list_users(1).await?;
-        assert_eq!(page.total(), 1);
+        db::transaction(async |tx| {
+            let mut page = service.list_users(tx, 1).await?;
+            assert_eq!(page.total(), 1);
 
-        original.delete().await?;
+            original.delete().await?;
 
-        let replacement = User::factory().create().await?;
+            let replacement = User::factory().create().await?;
 
-        assert_eq!(page.try_next().await?.map(|user| user.id), Some(replacement.id));
-        assert!(page.try_next().await?.is_none(), "expected only the replacement user");
+            assert_eq!(page.try_next().await?.map(|user| user.id), Some(replacement.id));
+            assert!(page.try_next().await?.is_none(), "expected only the replacement user");
 
-        Ok(())
+            Ok(())
+        })
+        .await
     }
 
     /// Checks that zero selects the first page and an oversized page keeps the directory total.
@@ -115,14 +140,15 @@ mod tests {
         let user = User::factory().create().await?;
         let service = app.resolve::<UsersService>().await;
 
-        let mut first = service.list_users(0).await?;
+        let mut tx = db::begin().await?;
+        let mut first = service.list_users(&mut tx, 0).await?;
 
         assert_eq!(first.current_page(), 1);
         assert_eq!(first.try_next().await?.map(|row| row.id), Some(user.id));
 
         drop(first);
 
-        let mut past_end = service.list_users(u64::MAX).await?;
+        let mut past_end = service.list_users(&mut tx, u64::MAX).await?;
 
         assert_eq!(past_end.current_page(), u64::from(u32::MAX));
         assert_eq!(past_end.total(), 1);

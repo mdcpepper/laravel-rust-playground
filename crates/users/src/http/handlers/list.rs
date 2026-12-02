@@ -1,6 +1,6 @@
 //! The authenticated user listing endpoint.
 
-use laravel::{auth::Authenticated, container::Inject, pagination};
+use laravel::{auth::Authenticated, container::Inject, db, pagination};
 
 use crate::{User, UsersService, resources::UserListPageResponse};
 
@@ -10,7 +10,12 @@ use crate::{User, UsersService, resources::UserListPageResponse};
 ///
 /// Returns a database error if counting or loading the users fails.
 pub async fn index(_: Authenticated<User>, service: Inject<UsersService>) -> laravel::Result<UserListPageResponse> {
-    UserListPageResponse::from_page(service.list_users(pagination::current_page()).await?).await
+    db::transaction(async |tx| {
+        let page = service.list_users(tx, pagination::current_page()).await?;
+
+        UserListPageResponse::from_page(page).await
+    })
+    .await
 }
 
 /// Checks JSON pagination and how the endpoint handles a failed row read.
@@ -40,14 +45,14 @@ mod tests {
     }
 
     /// Serves the supplied directory page through the registered users endpoint.
-    fn app_with_page(page: UsersPage) -> Application {
+    fn app_with_page(page: UsersPage<'static>) -> Application {
         let mut repository = MockUsersRepository::new();
 
         repository
-            .expect_list()
+            .expect_page()
             .with(eq(page.current_page()))
             .once()
-            .return_once(move |_| Box::pin(std::future::ready(Ok(page))));
+            .return_once(move |_| Ok(page));
 
         let app = Application::configure()
             .for_testing(env!("CARGO_MANIFEST_DIR"))
@@ -57,6 +62,7 @@ mod tests {
             .with_auth(|auth, _| {
                 auth.session::<Users<User>>();
             })
+            .refresh_database()
             .create();
 
         app.swap(UsersService::with_repository(repository));

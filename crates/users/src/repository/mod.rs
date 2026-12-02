@@ -2,6 +2,8 @@
 
 mod database;
 
+use laravel::db::AnyTransaction;
+
 use crate::UsersPage;
 
 /// Selects the source of account data for the directory service.
@@ -17,14 +19,38 @@ pub(crate) enum Repository {
 }
 
 /// Reads user accounts for the directory.
-#[cfg_attr(test, mockall::automock)]
 pub(crate) trait UsersRepository {
     /// Returns a 1-based page of up to 15 users in ascending ID order.
     ///
     /// # Errors
     ///
     /// Returns an error if counting fails. Row errors are yielded by the page.
-    fn list(&self, page: u64) -> impl Future<Output = laravel::Result<UsersPage>> + Send;
+    fn list<'tx>(
+        &self,
+        tx: &'tx mut AnyTransaction<'_>,
+        page: u64,
+    ) -> impl Future<Output = laravel::Result<UsersPage<'tx>>> + Send;
+}
+
+#[cfg(test)]
+mockall::mock! {
+    /// Supplies preset directory pages for HTTP tests.
+    #[derive(Debug)]
+    pub(crate) UsersRepository {
+        /// Supplies a page of test rows independent of the database cursor's lifetime.
+        pub(crate) fn page(&self, page: u64) -> laravel::Result<UsersPage<'static>>;
+    }
+}
+
+#[cfg(test)]
+impl UsersRepository for MockUsersRepository {
+    fn list<'tx>(
+        &self,
+        _: &'tx mut AnyTransaction<'_>,
+        page: u64,
+    ) -> impl Future<Output = laravel::Result<UsersPage<'tx>>> + Send {
+        std::future::ready(self.page(page))
+    }
 }
 
 impl Repository {
@@ -33,11 +59,15 @@ impl Repository {
     /// # Errors
     ///
     /// Returns an error if the repository cannot open the page.
-    pub(crate) async fn list(&self, page: u64) -> laravel::Result<UsersPage> {
+    pub(crate) async fn list<'tx>(
+        &self,
+        tx: &'tx mut AnyTransaction<'_>,
+        page: u64,
+    ) -> laravel::Result<UsersPage<'tx>> {
         match self {
-            Self::Database => database::DatabaseUsersRepository.list(page).await,
+            Self::Database => database::DatabaseUsersRepository.list(tx, page).await,
             #[cfg(test)]
-            Self::Mock(repository) => repository.list(page).await,
+            Self::Mock(repository) => repository.list(tx, page).await,
         }
     }
 }

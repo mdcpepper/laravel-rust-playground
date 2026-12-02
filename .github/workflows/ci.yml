@@ -49,6 +49,16 @@ jobs:
               with:
                   cache-on-failure: true
 
+            - name: Migrate PostgreSQL
+              env:
+                  SQLX_OFFLINE: 'true'
+              run: cargo run --locked -p http-json-api -- migrate --force
+
+            - name: Check SQLx queries against PostgreSQL
+              run: |
+                  cargo install sqlx-cli --version 0.9.1 --locked --no-default-features --features postgres
+                  cargo sqlx prepare --check --workspace -- --locked -p users
+
             - name: Lint
               run: cargo clippy --all-targets -- -D warnings
 

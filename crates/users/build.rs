@@ -1,6 +1,7 @@
-//! Tells Cargo to rebuild the embedded migrations when their directory changes.
+//! Tracks the users crate's database files.
 
-/// Registers the users migration directory as an input to the build.
+/// Rebuilds when a migration or a directory query changes.
 fn main() {
     println!("cargo::rerun-if-changed=database/migrations");
+    println!("cargo::rerun-if-changed=database/queries");
 }

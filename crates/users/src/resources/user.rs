@@ -9,8 +9,10 @@ use crate::{User, UserData};
 pub struct UserResource {
     /// Database ID of the listed account.
     id: i64,
+
     /// Display name shown in the directory.
     name: String,
+
     /// Email address shown in the directory.
     email: String,
 }

@@ -3924,6 +3924,7 @@ dependencies = [
  "sqlx-postgres",
  "sqlx-sqlite",
  "syn 2.0.119",
+ "thiserror",
  "tokio",
  "url",
 ]
@@ -4551,6 +4552,7 @@ dependencies = [
  "laravel-rust",
  "mockall",
  "serde",
+ "sqlx",
 ]
 
 [[package]]

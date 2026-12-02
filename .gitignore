@@ -1,4 +1,5 @@
 # Rust
+/mutants.out
 /target
 
 # Node and Vite

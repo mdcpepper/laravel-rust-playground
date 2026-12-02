@@ -9,12 +9,11 @@ use std::{
 use laravel::stream::{BoxStream, Stream};
 
 use super::UserData;
-use crate::User;
 
 /// Source of rows yielded when a directory page is polled.
-pub(crate) enum UserRows {
+pub(crate) enum UserRows<'tx> {
     /// Streams matching accounts from the database in ID order.
-    Cursor(BoxStream<'static, laravel::Result<User>>),
+    Cursor(BoxStream<'tx, laravel::Result<UserData>>),
     /// Represents a page whose offset is past the available accounts.
     Empty,
 
@@ -24,18 +23,21 @@ pub(crate) enum UserRows {
 }
 
 /// A page of the user directory. Poll it to read users in ascending ID order.
-pub struct UsersPage {
+pub struct UsersPage<'tx> {
     /// Rows remaining to be read from this page.
-    pub(crate) rows: UserRows,
+    pub(crate) rows: UserRows<'tx>,
+
     /// Requested page number after clamping it to the supported range.
     pub(crate) current_page: u64,
+
     /// Maximum number of rows the repository returns on one page.
     pub(crate) per_page: u64,
+
     /// Directory size at the time the page was requested.
     pub(crate) total: u64,
 }
 
-impl UsersPage {
+impl UsersPage<'_> {
     /// Returns the 1-based page number.
     pub const fn current_page(&self) -> u64 {
         self.current_page
@@ -52,12 +54,12 @@ impl UsersPage {
     }
 }
 
-impl Stream for UsersPage {
+impl Stream for UsersPage<'_> {
     type Item = laravel::Result<UserData>;
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         match &mut self.rows {
-            UserRows::Cursor(cursor) => cursor.as_mut().poll_next(cx).map_ok(UserData::from),
+            UserRows::Cursor(cursor) => cursor.as_mut().poll_next(cx),
             UserRows::Empty => Poll::Ready(None),
             #[cfg(test)]
             UserRows::InMemory(rows) => Poll::Ready(rows.next()),
@@ -65,7 +67,7 @@ impl Stream for UsersPage {
     }
 }
 
-impl fmt::Debug for UsersPage {
+impl fmt::Debug for UsersPage<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("UsersPage")
             .field("current_page", &self.current_page)
