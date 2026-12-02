@@ -5,7 +5,7 @@ use crate::{User, UserData};
 
 /// Reads the user directory from the application's database.
 #[derive(Debug)]
-pub struct DatabaseUsersRepository;
+pub(super) struct DatabaseUsersRepository;
 
 impl UsersRepository for DatabaseUsersRepository {
     async fn list(&self, page: u64) -> laravel::Result<Paginator<UserData>> {

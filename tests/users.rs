@@ -2,7 +2,7 @@ use app::seeders;
 use laravel::auth::Auth;
 use laravel::hash::Password;
 use laravel::testing::prelude::*;
-use users::User;
+use users::{User, UsersService};
 
 #[laravel::test]
 async fn the_default_seeder_creates_the_test_user(app: Application) -> laravel::Result<()> {
@@ -13,6 +13,19 @@ async fn the_default_seeder_creates_the_test_user(app: Application) -> laravel::
         .first_or_fail()
         .await?;
     assert_eq!(user.name, "Test User");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_users_service_lists_accounts_without_an_http_request(app: Application) -> laravel::Result<()> {
+    let account = User::factory().create().await?;
+    let service = app.resolve::<UsersService>().await;
+
+    let users = service.list_users(1).await?;
+    assert_eq!(users.total(), 1);
+    assert!(matches!(users.items(), [user] if user.id == account.id
+        && user.name.as_str() == account.name && user.email.as_str() == account.email));
 
     Ok(())
 }

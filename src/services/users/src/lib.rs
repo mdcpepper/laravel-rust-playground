@@ -2,8 +2,9 @@
 
 mod data;
 pub mod handlers;
-pub mod repository;
+mod repository;
 pub mod resources;
+mod service;
 mod user;
 
 use std::sync::Arc;
@@ -14,37 +15,22 @@ use laravel::foundation::ServiceProvider;
 use laravel::session::StartSession;
 
 pub use data::{UserData, UserEmail, UserName};
-use repository::{DatabaseUsersRepository, UsersRepository};
+pub use service::UsersService;
 pub use user::{User, UserFactory};
 
 /// Registers the users API and the users and sessions migration.
-#[derive(Debug)]
-pub struct UsersServiceProvider<R = DatabaseUsersRepository> {
-    repository: Arc<R>,
+#[derive(Debug, Default)]
+pub struct UsersServiceProvider {
+    service: Arc<UsersService>,
 }
 
-impl<R: UsersRepository> UsersServiceProvider<R> {
-    /// Serves the user directory from the supplied repository.
-    pub fn new(repository: R) -> Self {
-        Self {
-            repository: Arc::new(repository),
-        }
-    }
-}
-
-impl Default for UsersServiceProvider<DatabaseUsersRepository> {
-    fn default() -> Self {
-        Self::new(DatabaseUsersRepository)
-    }
-}
-
-impl<R: UsersRepository + Send + Sync + 'static> ServiceProvider for UsersServiceProvider<R> {
+impl ServiceProvider for UsersServiceProvider {
     fn register(&self, app: &mut Registrar) {
-        app.instance_as(Arc::clone(&self.repository));
+        app.instance_as(Arc::clone(&self.service));
         app.migrations().add(laravel::db::migrations!("database/migrations"));
         app.routing().api(|route| {
             route
-                .get("/users", handlers::index::<R>)
+                .get("/users", handlers::index)
                 .middleware(EncryptCookies::default())
                 .middleware(StartSession);
         });

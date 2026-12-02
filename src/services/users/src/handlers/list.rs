@@ -3,20 +3,19 @@ use laravel::container::Inject;
 use laravel::pagination::{self, Paginator};
 use laravel::prelude::Json;
 
-use crate::User;
-use crate::repository::UsersRepository;
 use crate::resources::UserResource;
+use crate::{User, UsersService};
 
 /// Lists users in ascending ID order, 15 per page.
 ///
 /// # Errors
 ///
 /// Returns a database error if counting or loading the users fails.
-pub async fn index<R: UsersRepository>(
+pub async fn index(
     _: Authenticated<User>,
-    repository: Inject<R>,
+    service: Inject<UsersService>,
 ) -> laravel::Result<Json<Paginator<UserResource>>> {
-    let users = repository.list(pagination::current_page()).await?;
+    let users = service.list_users(pagination::current_page()).await?;
 
     Ok(Json(users.map(UserResource::from)))
 }
@@ -30,7 +29,7 @@ mod tests {
     use mockall::predicate::eq;
 
     use crate::repository::MockUsersRepository;
-    use crate::{User, UserData, UsersServiceProvider};
+    use crate::{User, UserData, UsersService, UsersServiceProvider};
 
     fn signed_in_reader() -> User {
         User {
@@ -69,13 +68,14 @@ mod tests {
 
         let app = Application::configure()
             .for_testing(env!("CARGO_MANIFEST_DIR"))
-            .with_providers(move |providers| {
-                providers.add(UsersServiceProvider::new(repository));
+            .with_providers(|providers| {
+                providers.add(UsersServiceProvider::default());
             })
             .with_auth(|auth, _| {
                 auth.session::<Users<User>>();
             })
             .create();
+        app.swap(UsersService::with_repository(repository));
 
         app.get("/api/users?page=2")
             .acting_as(&signed_in_reader())
