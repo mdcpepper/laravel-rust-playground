@@ -22,7 +22,7 @@ impl UsersService {
     /// # use laravel::db::AnyTransaction;
     /// # use users::UsersService;
     /// # async fn read(service: &UsersService, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-    /// service.list_users(tx, 1).await?;
+    /// service.list_users(tx).await?;
     /// # Ok(())
     /// # }
     /// ```
@@ -34,7 +34,7 @@ impl UsersService {
     /// # use roles::{IsStaff, Permit};
     /// # use users::UsersService;
     /// # async fn read(service: &UsersService, staff: &Permit<IsStaff>, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-    /// service.list_users(staff, tx, 1).await?;
+    /// service.list_users(staff, tx).await?;
     /// # Ok(())
     /// # }
     /// ```
@@ -44,7 +44,7 @@ impl UsersService {
     /// # use roles::{CanListUsers, Permit};
     /// # use users::UsersService;
     /// # async fn read(service: &UsersService, grant: &Permit<CanListUsers>, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-    /// service.list_users(grant, tx, 1).await?;
+    /// service.list_users(grant, tx).await?;
     /// # Ok(())
     /// # }
     /// ```
@@ -56,9 +56,8 @@ impl UsersService {
         &self,
         permit: &Permit<ListUsers>,
         tx: &'tx mut AnyTransaction<'_>,
-        page: u64,
     ) -> laravel::Result<UsersPage<'tx>> {
-        self.repository.list(permit, tx, page).await
+        self.repository.list(permit, tx).await
     }
 
     /// Serves the supplied page once when its page number is requested.
@@ -93,7 +92,7 @@ mod tests {
         let reader = User::factory().create().await?;
 
         let permit = request_user(reader.clone(), vec![Role::Staff, Role::Manager])
-            .permit::<ListUsers>(())
+            .permit::<ListUsers>(ListUsers { page: 2 })
             .await?;
 
         let mut users = User::factory().count(16).create().await?;
@@ -104,7 +103,7 @@ mod tests {
         let service = app.resolve::<UsersService>().await;
 
         let mut tx = db::begin().await?;
-        let mut page = service.list_users(&permit, &mut tx, 2).await?;
+        let mut page = service.list_users(&permit, &mut tx).await?;
 
         assert_eq!(page.current_page(), 2);
         assert_eq!(page.per_page(), 15);
@@ -137,10 +136,10 @@ mod tests {
         let user = tx.scope(async |_| User::factory().create().await).await?;
 
         let permit = request_user(user.clone(), vec![Role::Staff, Role::Manager])
-            .permit::<ListUsers>(())
+            .permit::<ListUsers>(ListUsers { page: 1 })
             .await?;
 
-        let page = service.list_users(&permit, &mut tx, 1).await?;
+        let page = service.list_users(&permit, &mut tx).await?;
         assert_eq!(page.total(), 1);
 
         let ids: Vec<_> = page.map_ok(|user| user.id).try_collect().await?;
@@ -159,13 +158,13 @@ mod tests {
         let original = User::factory().create().await?;
 
         let permit = request_user(original.clone(), vec![Role::Staff, Role::Manager])
-            .permit::<ListUsers>(())
+            .permit::<ListUsers>(ListUsers { page: 1 })
             .await?;
 
         let service = app.resolve::<UsersService>().await;
 
         db::transaction(async |tx| {
-            let mut page = service.list_users(&permit, tx, 1).await?;
+            let mut page = service.list_users(&permit, tx).await?;
             assert_eq!(page.total(), 1);
 
             original.delete().await?;
@@ -184,22 +183,24 @@ mod tests {
     #[laravel::test(app = users_app)]
     async fn out_of_range_page_numbers_keep_the_directory_pagination_bounds(app: Application) -> laravel::Result<()> {
         let user = User::factory().create().await?;
-        let permit = request_user(user.clone(), vec![Role::Staff, Role::Manager])
-            .permit::<ListUsers>(())
-            .await?;
+        let actor = request_user(user.clone(), vec![Role::Staff, Role::Manager]);
         let service = app.resolve::<UsersService>().await;
 
         let mut tx = db::begin().await?;
-        let mut first = service.list_users(&permit, &mut tx, 0).await?;
+        let permit = actor.permit::<ListUsers>(ListUsers { page: 0 }).await?;
+        let mut first = service.list_users(&permit, &mut tx).await?;
 
-        assert_eq!(first.current_page(), 1);
+        assert_eq!(permit.target().page, 1);
+        assert_eq!(first.current_page(), permit.target().page);
         assert_eq!(first.try_next().await?.map(|row| row.id), Some(user.id));
 
         drop(first);
 
-        let mut past_end = service.list_users(&permit, &mut tx, u64::MAX).await?;
+        let permit = actor.permit::<ListUsers>(ListUsers { page: u64::MAX }).await?;
+        let mut past_end = service.list_users(&permit, &mut tx).await?;
 
-        assert_eq!(past_end.current_page(), u64::from(u32::MAX));
+        assert_eq!(permit.target().page, u64::from(u32::MAX));
+        assert_eq!(past_end.current_page(), permit.target().page);
         assert_eq!(past_end.total(), 1);
 
         assert!(

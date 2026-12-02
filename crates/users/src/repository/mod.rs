@@ -29,12 +29,11 @@ impl Repository {
         &self,
         permit: &Permit<ListUsers>,
         tx: &'tx mut AnyTransaction<'_>,
-        page: u64,
     ) -> laravel::Result<UsersPage<'tx>> {
         match self {
-            Self::Database => database::list(permit, tx, page).await,
+            Self::Database => database::list(permit, tx).await,
             #[cfg(test)]
-            Self::Mock(repository) => repository.page(page),
+            Self::Mock(repository) => repository.page(permit.target().page),
         }
     }
 }

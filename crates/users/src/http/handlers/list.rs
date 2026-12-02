@@ -1,6 +1,12 @@
 //! The authenticated user listing endpoint.
 
-use laravel::{container::Inject, db, pagination};
+use std::future::ready;
+
+use laravel::{
+    axum::{extract::FromRequestParts, http::request::Parts},
+    container::Inject,
+    db, pagination,
+};
 
 use roles::Authorized;
 
@@ -16,13 +22,21 @@ pub async fn index(
     service: Inject<UsersService>,
 ) -> laravel::Result<UserListPageResponse> {
     db::transaction(async |tx| {
-        let page = service
-            .list_users(reader.permit(), tx, pagination::current_page())
-            .await?;
+        let page = service.list_users(reader.permit(), tx).await?;
 
         UserListPageResponse::from_page(page).await
     })
     .await
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for ListUsers {
+    type Rejection = laravel::Error;
+
+    fn from_request_parts(_: &mut Parts, _: &S) -> impl Future<Output = laravel::Result<Self>> + Send {
+        ready(Ok(Self {
+            page: pagination::current_page(),
+        }))
+    }
 }
 
 /// Checks JSON pagination and how the endpoint handles a failed row read.

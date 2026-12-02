@@ -1,14 +1,14 @@
 //! The authenticatable user model, its directory policy, and its factory.
 
 use laravel::{
-    auth::{Authenticatable, RememberToken},
+    auth::{Authenticatable, Authorizable, RememberToken},
     hash::PasswordHash,
     model::{Faker, IntoCreate, create, factory, model},
     str::Ulid,
     time::Timestamp,
 };
 
-use roles::{All, CanListUsers, IsStaff, RequestUser, Requirement};
+use roles::{All, CanListUsers, IsStaff, Policy, RequestUser, Requirement};
 
 /// A user account that can authenticate with the application.
 #[model]
@@ -41,7 +41,7 @@ pub struct User {
     pub updated_at: Timestamp,
 }
 
-/// Listing accounts requires staff membership and directory listing permission.
+/// A request to read one page of the user directory.
 ///
 /// A directory read never authorizes a role grant.
 ///
@@ -54,7 +54,24 @@ pub struct User {
 /// # Ok(())
 /// # }
 /// ```
-pub type ListUsers = All<IsStaff, CanListUsers>;
+#[derive(Debug)]
+pub struct ListUsers {
+    /// The requested page, clamped to the paginator's range when the permit is issued.
+    pub page: u64,
+}
+
+impl Policy for ListUsers {
+    type Actor = RequestUser<User>;
+    type Input = Self;
+    type Target = Self;
+
+    async fn authorize(actor: &Self::Actor, query: Self) -> laravel::Result<Self> {
+        actor.authorize(UserPolicy::view_any, ()).await?;
+        Ok(Self {
+            page: query.page.clamp(1, u64::from(u32::MAX)),
+        })
+    }
+}
 
 /// Policies for user accounts and the directory.
 #[derive(Debug)]
@@ -64,7 +81,7 @@ pub struct UserPolicy;
 impl UserPolicy {
     /// Directory readers need staff membership and permission to list accounts.
     pub fn view_any(actor: &RequestUser<User>) -> bool {
-        ListUsers::is_satisfied_by(actor.roles())
+        All::<IsStaff, CanListUsers>::is_satisfied_by(actor.roles())
     }
 }
 
@@ -108,14 +125,18 @@ mod tests {
             (vec![], forbidden),
             (vec![Role::Staff], forbidden),
             (vec![Role::Manager], forbidden),
-            (vec![Role::Staff, Role::Manager], Ok(())),
+            (vec![Role::Staff, Role::Manager], Ok(2)),
         ] {
             let actor = request_user(user.clone(), roles);
             let policy = actor.authorize(UserPolicy::view_any, ()).await.map_err(|e| e.status());
-            let permit = actor.permit::<ListUsers>(()).await.map(|_| ()).map_err(|e| e.status());
+            let permit = actor
+                .permit::<ListUsers>(ListUsers { page: 2 })
+                .await
+                .map(|permit| permit.target().page)
+                .map_err(|e| e.status());
 
-            assert_eq!(policy, expected, "policy for {:?}", actor.roles());
-            assert_eq!(permit, policy, "permit for {:?}", actor.roles());
+            assert_eq!(policy, expected.map(|_| ()), "policy for {:?}", actor.roles());
+            assert_eq!(permit, expected, "permit for {:?}", actor.roles());
         }
 
         Ok(())

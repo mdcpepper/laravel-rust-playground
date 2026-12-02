@@ -12,16 +12,14 @@ use crate::{ListUsers, UserData, UsersPage};
 const PER_PAGE: u64 = 15;
 
 /// Counts directory entries and streams the requested page in the same transaction.
-/// The permit grants access to the whole directory, so the query needs no actor-specific filter.
 ///
 /// # Errors
 ///
 /// Returns an error for an unsupported transaction, a failed count, or an out-of-range
 /// pagination value. Row query and decoding errors are yielded by the stream.
 pub(super) async fn list<'tx>(
-    _: &Permit<ListUsers>,
+    permit: &Permit<ListUsers>,
     tx: &'tx mut AnyTransaction<'_>,
-    page: u64,
 ) -> laravel::Result<UsersPage<'tx>> {
     let AnyTransaction::Postgres(tx) = tx else {
         return Err(laravel::Error::msg("This service requires a PostgreSQL transaction"));
@@ -32,7 +30,7 @@ pub(super) async fn list<'tx>(
         .await?;
 
     let total = u64::try_from(count)?;
-    let current_page = page.clamp(1, u64::from(u32::MAX));
+    let current_page = permit.target().page;
     let offset = (current_page - 1) * PER_PAGE;
 
     let rows = if offset < total {
