@@ -1,8 +1,14 @@
 //! The role grant endpoint for an individual user.
 
-use laravel::{auth::Authenticatable, container::Inject, db, str::Ulid, validation::Valid};
+use laravel::{
+    auth::{Authenticatable, Authenticated},
+    container::Inject,
+    routing::Params,
+    str::Ulid,
+    validation::Valid,
+};
 
-use crate::{Authorized, GrantRoles, Role, RolesService, http::responses::RoleGrantResponse};
+use crate::{Role, RolesService, http::responses::RoleGrantResponse};
 
 /// A single role to assign to the account identified by the route.
 #[laravel::input]
@@ -20,29 +26,29 @@ pub struct GrantRole {
 ///
 /// Returns an authorization, validation, missing-recipient, or database error.
 pub async fn store<U: Authenticatable<Id = Ulid>>(
-    manager: Authorized<U, GrantRoles>,
+    manager: Authenticated<U>,
+    recipient: laravel::Result<Params<Ulid>>,
     service: Inject<RolesService>,
-    Valid(input): Valid<GrantRole>,
+    input: laravel::Result<Valid<GrantRole>>,
 ) -> laravel::Result<RoleGrantResponse> {
-    db::transaction(async |tx| {
-        let grant = service.grant_role(manager.permit(), tx, input.role).await?;
+    let grant = service
+        .grant_role_as(&manager, recipient, input.map(|input| input.role))
+        .await?;
 
-        Ok(RoleGrantResponse::from(grant))
-    })
-    .await
+    Ok(RoleGrantResponse::from(grant))
 }
 
 /// Exercises the grant handler with controlled role lookups and writes.
 #[cfg(test)]
 mod tests {
+    use mockall::predicate::eq;
+
     use laravel::testing::prelude::*;
 
     use crate::{
         Role, RoleGrantData, RolesService,
-        testing::{
-            fixtures::{TestAccount, roles_app},
-            roles_for,
-        },
+        repository::MockRolesRepository,
+        testing::fixtures::{TestAccount, roles_app},
     };
 
     /// Passes the signed-in manager, route recipient, and requested role to the repository.
@@ -51,7 +57,14 @@ mod tests {
         let manager = TestAccount::create().await?;
         let recipient = TestAccount::create().await?;
 
-        let mut repository = roles_for(manager.id, vec![Role::Manager]);
+        let mut repository = MockRolesRepository::new();
+
+        repository
+            .expect_locked_account_roles()
+            .with(eq(manager.id))
+            .once()
+            .return_once(|_| Ok(vec![Role::Manager]));
+
         repository
             .expect_grant()
             .withf(move |permit, role| {
@@ -84,7 +97,13 @@ mod tests {
         let manager = TestAccount::create().await?;
         let recipient = TestAccount::create().await?;
 
-        let mut repository = roles_for(manager.id, vec![Role::Manager]);
+        let mut repository = MockRolesRepository::new();
+
+        repository
+            .expect_locked_account_roles()
+            .with(eq(manager.id))
+            .once()
+            .return_once(|_| Ok(vec![Role::Manager]));
 
         repository
             .expect_grant()

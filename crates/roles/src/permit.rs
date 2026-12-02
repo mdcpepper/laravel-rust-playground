@@ -39,6 +39,20 @@ pub struct Permit<P: Policy> {
     requirement: PhantomData<fn(P) -> P>,
 }
 
+impl<P: Policy> Permit<P> {
+    /// Issues a permit for the actor and target approved by the named policy.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the policy's denial or input error.
+    pub(crate) async fn issue(actor: &P::Actor, input: P::Input) -> laravel::Result<Self> {
+        Ok(Self {
+            approved: P::authorize(actor, input).await?,
+            requirement: PhantomData,
+        })
+    }
+}
+
 impl<P: Policy> Deref for Permit<P> {
     type Target = P::Target;
 
@@ -54,7 +68,7 @@ pub struct WithQuery<Q> {
     pub query: Q,
 }
 
-/// Role assignments loaded for one authenticated account on this request.
+/// Role assignments loaded for one authenticated account.
 #[derive(Debug)]
 pub struct AccountRoles {
     /// Account whose assignments were read.
@@ -96,12 +110,7 @@ impl<U> RequestUser<U> {
     where
         Self: AsRef<P::Actor>,
     {
-        let approved = P::authorize(self.as_ref(), input).await?;
-
-        Ok(Permit {
-            approved,
-            requirement: PhantomData,
-        })
+        Permit::<P>::issue(self.as_ref(), input).await
     }
 }
 

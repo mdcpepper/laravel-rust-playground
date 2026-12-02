@@ -19,6 +19,20 @@ pub(super) enum Repository {
     Mock(MockUsersRepository),
 }
 
+/// Reads user accounts for the directory.
+pub(super) trait UsersRepository {
+    /// Returns the approved directory page in ascending ID order.
+    ///
+    /// # Errors
+    ///
+    /// Returns a count error immediately. Row errors are yielded by the page.
+    fn list<'tx>(
+        &self,
+        permit: &Permit<ListUsers>,
+        tx: &'tx mut AnyTransaction<'_>,
+    ) -> impl Future<Output = laravel::Result<UsersPage<'tx>>> + Send;
+}
+
 impl Repository {
     /// Returns a 1-based page of up to 15 users in ascending ID order.
     ///
@@ -31,9 +45,9 @@ impl Repository {
         tx: &'tx mut AnyTransaction<'_>,
     ) -> laravel::Result<UsersPage<'tx>> {
         match self {
-            Self::Database => database::list(permit, tx).await,
+            Self::Database => database::DatabaseUsersRepository.list(permit, tx).await,
             #[cfg(test)]
-            Self::Mock(repository) => repository.page(permit.query.page()),
+            Self::Mock(repository) => repository.list(permit, tx).await,
         }
     }
 }
@@ -45,5 +59,16 @@ mockall::mock! {
     pub(super) UsersRepository {
         /// Supplies a page of test rows independent of the database cursor's lifetime.
         pub(super) fn page(&self, page: u64) -> laravel::Result<UsersPage<'static>>;
+    }
+}
+
+#[cfg(test)]
+impl UsersRepository for MockUsersRepository {
+    fn list<'tx>(
+        &self,
+        permit: &Permit<ListUsers>,
+        _: &'tx mut AnyTransaction<'_>,
+    ) -> impl Future<Output = laravel::Result<UsersPage<'tx>>> + Send {
+        std::future::ready(self.page(permit.query.page()))
     }
 }

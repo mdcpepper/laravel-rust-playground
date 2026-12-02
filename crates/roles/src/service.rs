@@ -1,7 +1,9 @@
 //! Role authorization and assignments.
 
 use laravel::{
+    auth::{Authenticatable, Authenticated},
     db::{self, AnyTransaction},
+    routing::Params,
     str::Ulid,
 };
 
@@ -27,7 +29,21 @@ impl RolesService {
         db::transaction(async |tx| self.repository.roles(tx, actor_id).await).await
     }
 
-    /// Grants a role to another account in the caller's transaction.
+    /// Issues the signed-in account's permit and grants the requested role in one transaction.
+    ///
+    /// # Errors
+    ///
+    /// Propagates authorization, invalid input, missing recipient, and database errors.
+    pub(crate) async fn grant_role_as<U: Authenticatable<Id = Ulid>>(
+        &self,
+        manager: &Authenticated<U>,
+        recipient: laravel::Result<Params<Ulid>>,
+        role: laravel::Result<Role>,
+    ) -> laravel::Result<RoleGrantData> {
+        db::transaction(async |tx| self.repository.grant_role_as(manager, recipient, tx, role).await).await
+    }
+
+    /// Rechecks an existing permit against current assignments and grants the role in the caller's transaction.
     ///
     /// A manager-only permit cannot authorize a grant.
     ///

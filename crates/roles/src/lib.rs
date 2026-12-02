@@ -39,8 +39,7 @@ impl RolesServiceProvider {
                     .post("/users/{user}/roles", http::handlers::store::<U>)
                     .middleware(EncryptCookies::default())
                     .middleware(StartSession)
-                    .middleware(PreventRequestForgery::new())
-                    .middleware(load_user_roles::<U>());
+                    .middleware(PreventRequestForgery::new());
             },
         }
     }

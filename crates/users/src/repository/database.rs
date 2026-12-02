@@ -6,60 +6,62 @@ use laravel::{
 };
 use roles::Permit;
 
+use super::UsersRepository;
 use crate::{ListUsers, UserData, UsersPage};
 
 /// Number of accounts requested per directory page.
 const PER_PAGE: u64 = 15;
 
-/// Counts directory entries and streams the requested page in the same transaction.
-///
-/// # Errors
-///
-/// Returns an error for an unsupported transaction, a failed count, or an out-of-range
-/// pagination value. Row query and decoding errors are yielded by the stream.
-pub(super) async fn list<'tx>(
-    permit: &Permit<ListUsers>,
-    tx: &'tx mut AnyTransaction<'_>,
-) -> laravel::Result<UsersPage<'tx>> {
-    let AnyTransaction::Postgres(tx) = tx else {
-        return Err(laravel::Error::msg("This service requires a PostgreSQL transaction"));
-    };
+/// Reads the user directory from PostgreSQL.
+#[derive(Debug)]
+pub(super) struct DatabaseUsersRepository;
 
-    let count = sqlx::query_file_scalar!("database/queries/count_users.sql")
-        .fetch_one(&mut *tx.native().await?)
-        .await?;
+impl UsersRepository for DatabaseUsersRepository {
+    async fn list<'tx>(
+        &self,
+        permit: &Permit<ListUsers>,
+        tx: &'tx mut AnyTransaction<'_>,
+    ) -> laravel::Result<UsersPage<'tx>> {
+        let AnyTransaction::Postgres(tx) = tx else {
+            return Err(laravel::Error::msg("This service requires a PostgreSQL transaction"));
+        };
 
-    let total = u64::try_from(count)?;
-    let current_page = permit.query.page();
-    let offset = (current_page - 1) * PER_PAGE;
+        let count = sqlx::query_file_scalar!("database/queries/count_users.sql")
+            .fetch_one(&mut *tx.native().await?)
+            .await?;
 
-    let rows = if offset < total {
-        let limit = i64::try_from(PER_PAGE)?;
-        let offset = i64::try_from(offset)?;
+        let total = u64::try_from(count)?;
+        let current_page = permit.query.page();
+        let offset = (current_page - 1) * PER_PAGE;
 
-        try_stream! {
-            let mut connection = tx.native().await?;
+        let rows = if offset < total {
+            let limit = i64::try_from(PER_PAGE)?;
+            let offset = i64::try_from(offset)?;
 
-            let mut rows = sqlx::query_file!("database/queries/list_users.sql", limit, offset)
-                .fetch(&mut *connection);
+            try_stream! {
+                let mut connection = tx.native().await?;
 
-            while let Some(user) = rows.try_next().await? {
-                yield UserData {
-                    id: user.id.parse()?,
-                    name: user.name.into(),
-                    email: user.email.into(),
-                };
+                let mut rows = sqlx::query_file!("database/queries/list_users.sql", limit, offset)
+                    .fetch(&mut *connection);
+
+                while let Some(user) = rows.try_next().await? {
+                    yield UserData {
+                        id: user.id.parse()?,
+                        name: user.name.into(),
+                        email: user.email.into(),
+                    };
+                }
             }
-        }
-        .boxed()
-    } else {
-        empty().boxed()
-    };
+            .boxed()
+        } else {
+            empty().boxed()
+        };
 
-    Ok(UsersPage {
-        rows,
-        current_page,
-        per_page: PER_PAGE,
-        total,
-    })
+        Ok(UsersPage {
+            rows,
+            current_page,
+            per_page: PER_PAGE,
+            total,
+        })
+    }
 }
