@@ -4,7 +4,7 @@ mod database;
 
 use laravel::{db::AnyTransaction, str::Ulid};
 
-use super::{Role, RoleGrantData};
+use super::{GrantRoles, Permit, Role, RoleGrantData};
 
 /// Selects the role assignment store for the roles service.
 #[derive(Debug, Default)]
@@ -40,15 +40,14 @@ impl Repository {
     /// or a database error if the assignment cannot be stored.
     pub(super) async fn grant_role(
         &self,
+        permit: &Permit<GrantRoles>,
         tx: &mut AnyTransaction<'_>,
-        manager_id: Ulid,
-        user_id: Ulid,
         role: Role,
     ) -> laravel::Result<RoleGrantData> {
         match self {
-            Self::Database => database::grant_role(tx, manager_id, user_id, role).await,
+            Self::Database => database::grant_role(permit, tx, role).await,
             #[cfg(any(test, feature = "testing"))]
-            Self::Mock(repository) => repository.grant(manager_id, user_id, role),
+            Self::Mock(repository) => repository.grant(permit, role),
         }
     }
 }
@@ -61,6 +60,6 @@ mockall::mock! {
         /// Returns the roles assigned to the given account.
         pub(crate) fn account_roles(&self, user_id: Ulid) -> laravel::Result<Vec<Role>>;
         /// Returns the result of a manager's requested role grant.
-        pub(crate) fn grant(&self, manager_id: Ulid, user_id: Ulid, role: Role) -> laravel::Result<RoleGrantData>;
+        pub(crate) fn grant(&self, permit: &Permit<GrantRoles>, role: Role) -> laravel::Result<RoleGrantData>;
     }
 }

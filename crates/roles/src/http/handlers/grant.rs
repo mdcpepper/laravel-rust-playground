@@ -36,7 +36,6 @@ pub async fn store<U: Authenticatable<Id = Ulid>>(
 #[cfg(test)]
 mod tests {
     use laravel::testing::prelude::*;
-    use mockall::predicate::eq;
 
     use crate::{
         Role, RoleGrantData, RolesService,
@@ -55,11 +54,13 @@ mod tests {
         let mut repository = roles_for(manager.id, vec![Role::Manager]);
         repository
             .expect_grant()
-            .with(eq(manager.id), eq(recipient.id), eq(Role::Staff))
+            .withf(move |permit, role| {
+                permit.actor_id() == manager.id && *permit.target() == recipient.id && *role == Role::Staff
+            })
             .once()
-            .returning(|_, user_id, role| {
+            .returning(|permit, role| {
                 Ok(RoleGrantData {
-                    user_id,
+                    user_id: *permit.target(),
                     role,
                     created: true,
                 })
@@ -87,9 +88,11 @@ mod tests {
 
         repository
             .expect_grant()
-            .with(eq(manager.id), eq(recipient.id), eq(Role::Staff))
+            .withf(move |permit, role| {
+                permit.actor_id() == manager.id && *permit.target() == recipient.id && *role == Role::Staff
+            })
             .once()
-            .returning(|_, _, _| Err(laravel::Error::msg("role grant failed")));
+            .returning(|_, _| Err(laravel::Error::msg("role grant failed")));
 
         app.swap(RolesService::with_repository(repository));
 

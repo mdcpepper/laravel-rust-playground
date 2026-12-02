@@ -19,7 +19,7 @@ const PER_PAGE: u64 = 15;
 /// Returns an error for an unsupported transaction, a failed count, or an out-of-range
 /// pagination value. Row query and decoding errors are yielded by the stream.
 pub(super) async fn list<'tx>(
-    _permit: &Permit<ListUsers>,
+    _: &Permit<ListUsers>,
     tx: &'tx mut AnyTransaction<'_>,
     page: u64,
 ) -> laravel::Result<UsersPage<'tx>> {

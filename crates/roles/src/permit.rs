@@ -33,7 +33,7 @@ pub trait Policy: Sized + Send + Sync + 'static {
 #[derive(Debug)]
 pub struct Permit<P: Policy> {
     /// The authenticated account for which the policy was checked.
-    pub(crate) actor_id: Ulid,
+    actor_id: Ulid,
 
     /// The input for which the policy granted access.
     target: P::Target,
@@ -43,6 +43,11 @@ pub struct Permit<P: Policy> {
 }
 
 impl<P: Policy> Permit<P> {
+    /// The authenticated account for which this permit was issued.
+    pub(crate) fn actor_id(&self) -> Ulid {
+        self.actor_id
+    }
+
     /// The exact target approved for this action.
     pub fn target(&self) -> &P::Target {
         &self.target

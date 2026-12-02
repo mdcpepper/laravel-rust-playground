@@ -5,7 +5,7 @@ use laravel::{
     str::Ulid,
 };
 
-use crate::{Role, RoleGrantData};
+use crate::{GrantRoles, Permit, Role, RoleGrantData};
 
 /// Reads the roles assigned to the given account.
 ///
@@ -29,16 +29,16 @@ pub(super) async fn roles(tx: &mut AnyTransaction<'_>, user_id: Ulid) -> laravel
 /// Returns 403 if the grantor lost the manager role, 404 if the recipient is missing,
 /// or an error if the transaction or query fails.
 pub(super) async fn grant_role(
+    permit: &Permit<GrantRoles>,
     tx: &mut AnyTransaction<'_>,
-    manager_id: Ulid,
-    user_id: Ulid,
     role: Role,
 ) -> laravel::Result<RoleGrantData> {
     let tx = postgres(tx)?;
+    let user_id = *permit.target();
 
     let result = sqlx::query_file_scalar!(
         "database/queries/grant_role.sql",
-        manager_id.to_string(),
+        permit.actor_id().to_string(),
         user_id.to_string(),
         role as Role
     )

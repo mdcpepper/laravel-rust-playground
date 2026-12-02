@@ -57,13 +57,11 @@ impl RolesService {
     /// recipient, or a database error if the assignment cannot be stored.
     pub async fn grant_role(
         &self,
-        manager: &Permit<GrantRoles>,
+        permit: &Permit<GrantRoles>,
         tx: &mut AnyTransaction<'_>,
         role: Role,
     ) -> laravel::Result<RoleGrantData> {
-        self.repository
-            .grant_role(tx, manager.actor_id, *manager.target(), role)
-            .await
+        self.repository.grant_role(permit, tx, role).await
     }
 
     /// Builds a roles service backed by a mock repository.
