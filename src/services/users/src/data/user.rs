@@ -6,8 +6,10 @@ use crate::User;
 pub struct UserData {
     /// Database-assigned account ID.
     pub id: i64,
+
     /// The user's display name.
     pub name: UserName,
+
     /// The account's email address.
     pub email: UserEmail,
 }
