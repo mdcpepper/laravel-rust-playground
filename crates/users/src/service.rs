@@ -36,11 +36,6 @@ impl UsersService {
 
 /// Exercises directory ordering, lazy row reads, and pagination bounds.
 #[cfg(test)]
-#[expect(
-    clippy::missing_errors_doc,
-    clippy::missing_panics_doc,
-    reason = "laravel::test moves the test body into an inner function without its doc comments"
-)]
 mod tests {
     use laravel::{db, stream::TryStreamExt, testing::prelude::*};
 

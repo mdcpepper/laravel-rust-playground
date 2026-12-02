@@ -2,7 +2,7 @@
 
 use laravel::{auth::Authenticated, container::Inject, db, pagination};
 
-use crate::{User, UsersService, resources::UserListPageResponse};
+use crate::{User, UsersService, http::responses::UserListPageResponse};
 
 /// Lists users in ascending ID order, 15 per page.
 ///

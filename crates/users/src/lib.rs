@@ -1,9 +1,10 @@
 //! User accounts, their JSON directory, and the migrations for users and sessions.
 
+#![cfg_attr(not(test), deny(clippy::missing_errors_doc, clippy::missing_panics_doc))]
+
 mod data;
 pub mod http;
 mod repository;
-pub mod resources;
 #[path = "../database/seeders/mod.rs"]
 pub mod seeders;
 mod service;

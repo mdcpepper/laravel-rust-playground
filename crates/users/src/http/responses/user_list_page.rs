@@ -6,9 +6,7 @@ use laravel::{
     stream::{StreamExt, TryStreamExt},
 };
 
-use crate::UsersPage;
-
-use super::UserResource;
+use crate::{UsersPage, http::resources::UserResource};
 
 /// A JSON page of user resources with directory pagination metadata.
 #[derive(Debug)]

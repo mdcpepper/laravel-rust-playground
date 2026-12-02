@@ -25,6 +25,9 @@ all = "deny"
 
 [lints.clippy]
 pedantic = { level = "deny", priority = -1 }
+# Production crate roots deny these. Test targets inherit the exceptions.
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
 missing_docs_in_private_items = "deny"
 empty_docs = "deny"
 missing_safety_doc = "deny"

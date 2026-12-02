@@ -28,7 +28,5 @@ all = "deny"
 [lints.clippy]
 missing_docs_in_private_items = "deny"
 empty_docs = "deny"
-missing_errors_doc = "deny"
-missing_panics_doc = "deny"
 missing_safety_doc = "deny"
 doc_markdown = "deny"

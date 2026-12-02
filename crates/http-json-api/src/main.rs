@@ -1,5 +1,7 @@
 //! Command-line entry point for the HTTP application.
 
+#![cfg_attr(not(test), deny(clippy::missing_errors_doc, clippy::missing_panics_doc))]
+
 use std::path::Path;
 use std::process::ExitCode;
 

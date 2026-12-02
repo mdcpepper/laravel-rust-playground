@@ -1,11 +1,5 @@
 //! Feature coverage for account seeding and authenticated directory access.
 
-#![expect(
-    clippy::missing_errors_doc,
-    clippy::missing_panics_doc,
-    reason = "laravel::test moves the test body into an inner function without its doc comments"
-)]
-
 use app::seeders;
 use laravel::auth::Auth;
 use laravel::hash::Password;
