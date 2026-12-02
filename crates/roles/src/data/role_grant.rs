@@ -2,7 +2,7 @@
 
 use laravel::{auth::Authorizable, routing::Params, str::Ulid};
 
-use crate::{AccountRoles, All, IsManager, Permit, Policy, Requirement, Role};
+use crate::{AccountRoles, All, IsManager, Policy, Requirement, Role};
 
 /// The assignment returned after granting a role to an account.
 #[derive(Debug)]
@@ -19,31 +19,6 @@ pub struct RoleGrantData {
 
 /// Granting a role requires a manager acting on another account.
 pub type GrantRoles = All<IsManager, DifferentRecipient>;
-
-/// Proof of a manager's authority to grant roles to the authorized recipient.
-///
-/// A manager-only permit cannot authorize a grant.
-///
-/// ```compile_fail,E0308
-/// # use laravel::db::AnyTransaction;
-/// # use roles::{IsManager, Permit, Role, RolesService};
-/// # async fn grant(service: &RolesService, manager: &Permit<IsManager>, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-/// service.grant_role(manager, tx, Role::Staff).await?;
-/// # Ok(())
-/// # }
-/// ```
-///
-/// A different recipient does not confer manager authority.
-///
-/// ```compile_fail,E0308
-/// # use laravel::db::AnyTransaction;
-/// # use roles::{All, DifferentRecipient, IsStaff, Permit, Role, RolesService};
-/// # async fn grant(service: &RolesService, staff: &Permit<All<IsStaff, DifferentRecipient>>, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-/// service.grant_role(staff, tx, Role::Staff).await?;
-/// # Ok(())
-/// # }
-/// ```
-pub type GrantRolePermit = Permit<GrantRoles>;
 
 /// Requires the recipient to be an account other than the actor.
 #[derive(Debug)]

@@ -4,4 +4,4 @@ mod role;
 mod role_grant;
 
 pub use role::{CanListUsers, IsManager, IsStaff, Role, RolePolicy};
-pub use role_grant::{DifferentRecipient, GrantRolePermit, GrantRoles, RoleGrantData};
+pub use role_grant::{DifferentRecipient, GrantRoles, RoleGrantData};

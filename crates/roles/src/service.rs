@@ -6,7 +6,7 @@ use laravel::{
 };
 
 use super::{
-    GrantRolePermit, Role, RoleGrantData,
+    GrantRoles, Permit, Role, RoleGrantData,
     repository::{Repository, RolesRepository},
 };
 
@@ -32,13 +32,35 @@ impl RolesService {
 
     /// Grants a role to another account in the caller's transaction.
     ///
+    /// A manager-only permit cannot authorize a grant.
+    ///
+    /// ```compile_fail,E0308
+    /// # use laravel::db::AnyTransaction;
+    /// # use roles::{IsManager, Permit, Role, RolesService};
+    /// # async fn grant(service: &RolesService, manager: &Permit<IsManager>, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    /// service.grant_role(manager, tx, Role::Staff).await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// A different recipient does not confer manager authority.
+    ///
+    /// ```compile_fail,E0308
+    /// # use laravel::db::AnyTransaction;
+    /// # use roles::{All, DifferentRecipient, IsStaff, Permit, Role, RolesService};
+    /// # async fn grant(service: &RolesService, staff: &Permit<All<IsStaff, DifferentRecipient>>, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    /// service.grant_role(staff, tx, Role::Staff).await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
     /// # Errors
     ///
     /// Returns HTTP 403 for expired manager authority, HTTP 404 for a missing
     /// recipient, or a database error if the assignment cannot be stored.
     pub async fn grant_role(
         &self,
-        manager: &GrantRolePermit,
+        manager: &Permit<GrantRoles>,
         tx: &mut AnyTransaction<'_>,
         role: Role,
     ) -> laravel::Result<RoleGrantData> {

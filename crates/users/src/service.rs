@@ -1,9 +1,10 @@
 //! Application operations for the user directory.
 
 use laravel::db::AnyTransaction;
+use roles::Permit;
 
 use crate::{
-    ListUsersPermit, UsersPage,
+    ListUsers, UsersPage,
     repository::{Repository, UsersRepository},
 };
 
@@ -59,7 +60,7 @@ impl UsersService {
     /// Returns an error if counting fails. Reading a row can fail when the page is polled.
     pub async fn list_users<'tx>(
         &self,
-        _permit: &ListUsersPermit,
+        _permit: &Permit<ListUsers>,
         tx: &'tx mut AnyTransaction<'_>,
         page: u64,
     ) -> laravel::Result<UsersPage<'tx>> {

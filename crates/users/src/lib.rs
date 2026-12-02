@@ -18,7 +18,7 @@ use laravel::{container::Registrar, cookie::EncryptCookies, foundation::ServiceP
 
 pub use data::{UserData, UserEmail, UserName, UsersPage};
 pub use service::UsersService;
-pub use user::{ListUsers, ListUsersPermit, User, UserFactory, UserPolicy};
+pub use user::{ListUsers, User, UserFactory, UserPolicy};
 
 /// Registers the directory service, its read endpoint, and the user and session tables.
 #[derive(Debug, Default)]

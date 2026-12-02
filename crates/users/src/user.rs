@@ -7,7 +7,7 @@ use laravel::{
     str::Ulid,
     time::Timestamp,
 };
-use roles::{All, CanListUsers, IsStaff, Permit, RequestUser, Requirement};
+use roles::{All, CanListUsers, IsStaff, RequestUser, Requirement};
 
 /// A user account that can authenticate with the application.
 #[model]
@@ -41,22 +41,19 @@ pub struct User {
 }
 
 /// Listing accounts requires staff membership and directory listing permission.
-pub type ListUsers = All<IsStaff, CanListUsers>;
-
-/// Proof that one account satisfies the directory requirements.
 ///
 /// A directory read never authorizes a role grant.
 ///
 /// ```compile_fail,E0308
 /// # use laravel::db::AnyTransaction;
-/// # use roles::{Role, RolesService};
-/// # use users::ListUsersPermit;
-/// # async fn grant(service: &RolesService, reader: &ListUsersPermit, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+/// # use roles::{Permit, Role, RolesService};
+/// # use users::ListUsers;
+/// # async fn grant(service: &RolesService, reader: &Permit<ListUsers>, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 /// service.grant_role(reader, tx, Role::Staff).await?;
 /// # Ok(())
 /// # }
 /// ```
-pub type ListUsersPermit = Permit<ListUsers>;
+pub type ListUsers = All<IsStaff, CanListUsers>;
 
 /// Policies for user accounts and the directory.
 #[derive(Debug)]
