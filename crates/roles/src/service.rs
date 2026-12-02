@@ -5,10 +5,7 @@ use laravel::{
     str::Ulid,
 };
 
-use super::{
-    GrantRoles, Permit, Role, RoleGrantData,
-    repository::{Repository, RolesRepository},
-};
+use super::{GrantRoles, Permit, Role, RoleGrantData, repository::Repository};
 
 #[cfg(any(test, feature = "testing"))]
 use super::repository::MockRolesRepository;

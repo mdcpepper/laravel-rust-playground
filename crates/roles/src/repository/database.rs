@@ -7,47 +7,49 @@ use laravel::{
 
 use crate::{Role, RoleGrantData};
 
-use super::RolesRepository;
+/// Reads the roles assigned to the given account.
+///
+/// # Errors
+///
+/// Returns an error if the transaction is not PostgreSQL or the lookup fails.
+pub(super) async fn roles(tx: &mut AnyTransaction<'_>, user_id: Ulid) -> laravel::Result<Vec<Role>> {
+    let tx = postgres(tx)?;
 
-/// Reads and grants account roles in PostgreSQL.
-#[derive(Debug)]
-pub(super) struct DatabaseRolesRepository;
+    Ok(
+        sqlx::query_file_scalar!("database/queries/user_roles.sql", user_id.to_string())
+            .fetch_all(&mut *tx.native().await?)
+            .await?,
+    )
+}
 
-impl RolesRepository for DatabaseRolesRepository {
-    async fn roles(&self, tx: &mut AnyTransaction<'_>, user_id: Ulid) -> laravel::Result<Vec<Role>> {
-        let tx = postgres(tx)?;
+/// Inserts an assignment while the grantor holds the manager role.
+///
+/// # Errors
+///
+/// Returns 403 if the grantor lost the manager role, 404 if the recipient is missing,
+/// or an error if the transaction or query fails.
+pub(super) async fn grant_role(
+    tx: &mut AnyTransaction<'_>,
+    manager_id: Ulid,
+    user_id: Ulid,
+    role: Role,
+) -> laravel::Result<RoleGrantData> {
+    let tx = postgres(tx)?;
 
-        Ok(
-            sqlx::query_file_scalar!("database/queries/user_roles.sql", user_id.to_string())
-                .fetch_all(&mut *tx.native().await?)
-                .await?,
-        )
-    }
+    let result = sqlx::query_file_scalar!(
+        "database/queries/grant_role.sql",
+        manager_id.to_string(),
+        user_id.to_string(),
+        role as Role
+    )
+    .fetch_optional(&mut *tx.native().await?)
+    .await;
 
-    async fn grant_role(
-        &self,
-        tx: &mut AnyTransaction<'_>,
-        manager_id: Ulid,
-        user_id: Ulid,
-        role: Role,
-    ) -> laravel::Result<RoleGrantData> {
-        let tx = postgres(tx)?;
-
-        let result = sqlx::query_file_scalar!(
-            "database/queries/grant_role.sql",
-            manager_id.to_string(),
-            user_id.to_string(),
-            role as Role
-        )
-        .fetch_optional(&mut *tx.native().await?)
-        .await;
-
-        match result {
-            Ok(Some(created)) => Ok(RoleGrantData { user_id, role, created }),
-            Ok(None) => Err(laravel::abort(403)),
-            Err(sqlx::Error::Database(error)) if error.is_foreign_key_violation() => Err(laravel::abort(404)),
-            Err(error) => Err(error.into()),
-        }
+    match result {
+        Ok(Some(created)) => Ok(RoleGrantData { user_id, role, created }),
+        Ok(None) => Err(laravel::abort(403)),
+        Err(sqlx::Error::Database(error)) if error.is_foreign_key_violation() => Err(laravel::abort(404)),
+        Err(error) => Err(error.into()),
     }
 }
 

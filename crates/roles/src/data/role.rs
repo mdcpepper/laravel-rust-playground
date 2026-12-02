@@ -80,24 +80,64 @@ impl RolePolicy {
 
 #[cfg(test)]
 mod tests {
-    use laravel::str::ulid;
+    use laravel::{auth::Authorizable, http::StatusCode, routing::Params, str::ulid};
 
-    use super::{AccountRoles, Role, RolePolicy};
+    use super::{AccountRoles, GrantRoles, Role, RolePolicy};
+    use crate::testing::{fixtures::TestAccount, request_user};
 
-    /// Grant access depends on both the actor's role and the selected recipient.
-    #[test]
-    fn grant_policy_requires_a_manager_and_a_different_recipient() {
-        let actor_id = ulid();
+    /// The grant policy and permit agree on the role and the exact recipient.
+    #[laravel::test]
+    async fn grant_policy_requires_a_manager_and_a_different_recipient() -> laravel::Result<()> {
+        let account = TestAccount { id: ulid() };
         let other_id = ulid();
 
-        for (role, may_grant) in [(Role::Staff, false), (Role::Manager, true)] {
-            let actor = AccountRoles {
-                id: actor_id,
-                roles: vec![role],
+        let forbidden = Err(StatusCode::FORBIDDEN);
+        for (roles, expected_for_other) in [
+            (vec![], forbidden),
+            (vec![Role::Staff], forbidden),
+            (vec![Role::Manager], Ok(other_id)),
+            (vec![Role::Staff, Role::Manager], Ok(other_id)),
+        ] {
+            let actor = request_user(account.clone(), roles);
+            let membership: &AccountRoles = actor.as_ref();
+            let may_grant = membership.can(RolePolicy::grant_any, ()).await?;
+            assert_eq!(
+                may_grant,
+                expected_for_other.is_ok(),
+                "grant_any for {:?}",
+                actor.roles()
+            );
+
+            let malformed = actor.permit::<GrantRoles>(Err(laravel::abort(404))).await;
+            let status = if may_grant {
+                StatusCode::NOT_FOUND
+            } else {
+                StatusCode::FORBIDDEN
             };
-            assert_eq!(RolePolicy::grant_any(&actor), may_grant, "role {role:?}");
-            assert_eq!(RolePolicy::grant(&actor, other_id), may_grant, "role {role:?}");
-            assert!(!RolePolicy::grant(&actor, actor_id), "self-grant for {role:?}");
+            assert_eq!(
+                malformed.err().map(|e| e.status()),
+                Some(status),
+                "malformed recipient for {:?}",
+                actor.roles()
+            );
+
+            for (recipient, expected) in [(account.id, forbidden), (other_id, expected_for_other)] {
+                let policy = membership
+                    .authorize(RolePolicy::grant, recipient)
+                    .await
+                    .map(|()| recipient)
+                    .map_err(|e| e.status());
+                let permit = actor
+                    .permit::<GrantRoles>(Ok(Params(recipient)))
+                    .await
+                    .map(|permit| *permit.target())
+                    .map_err(|e| e.status());
+
+                assert_eq!(policy, expected, "policy for {:?} and {recipient}", actor.roles());
+                assert_eq!(permit, policy, "permit for {:?} and {recipient}", actor.roles());
+            }
         }
+
+        Ok(())
     }
 }

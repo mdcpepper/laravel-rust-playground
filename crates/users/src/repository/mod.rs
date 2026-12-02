@@ -8,7 +8,7 @@ use crate::UsersPage;
 
 /// Selects the source of account data for the directory service.
 #[derive(Debug, Default)]
-pub(crate) enum Repository {
+pub(super) enum Repository {
     /// Reads accounts from the application's database.
     #[default]
     Database,
@@ -18,18 +18,23 @@ pub(crate) enum Repository {
     Mock(MockUsersRepository),
 }
 
-/// Reads pages of user accounts.
-pub(crate) trait UsersRepository {
+impl Repository {
     /// Returns a 1-based page of up to 15 users in ascending ID order.
     ///
     /// # Errors
     ///
     /// Returns an error if counting fails. Row errors are yielded by the page.
-    fn list<'tx>(
+    pub(super) async fn list<'tx>(
         &self,
         tx: &'tx mut AnyTransaction<'_>,
         page: u64,
-    ) -> impl Future<Output = laravel::Result<UsersPage<'tx>>> + Send;
+    ) -> laravel::Result<UsersPage<'tx>> {
+        match self {
+            Self::Database => database::list(tx, page).await,
+            #[cfg(test)]
+            Self::Mock(repository) => repository.page(page),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -39,26 +44,5 @@ mockall::mock! {
     pub(crate) UsersRepository {
         /// Supplies a page of test rows independent of the database cursor's lifetime.
         pub(crate) fn page(&self, page: u64) -> laravel::Result<UsersPage<'static>>;
-    }
-}
-
-#[cfg(test)]
-impl UsersRepository for MockUsersRepository {
-    fn list<'tx>(
-        &self,
-        _: &'tx mut AnyTransaction<'_>,
-        page: u64,
-    ) -> impl Future<Output = laravel::Result<UsersPage<'tx>>> + Send {
-        std::future::ready(self.page(page))
-    }
-}
-
-impl UsersRepository for Repository {
-    async fn list<'tx>(&self, tx: &'tx mut AnyTransaction<'_>, page: u64) -> laravel::Result<UsersPage<'tx>> {
-        match self {
-            Self::Database => database::DatabaseUsersRepository.list(tx, page).await,
-            #[cfg(test)]
-            Self::Mock(repository) => repository.list(tx, page).await,
-        }
     }
 }

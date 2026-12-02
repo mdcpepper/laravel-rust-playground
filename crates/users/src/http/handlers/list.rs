@@ -30,12 +30,13 @@ pub async fn index(
 mod tests {
     use mockall::predicate::eq;
 
-    use laravel::testing::prelude::*;
+    use laravel::{
+        stream::{StreamExt, iter},
+        testing::prelude::*,
+    };
     use roles::{Role, testing::with_roles};
 
-    use crate::{
-        User, UserData, UsersPage, UsersService, data::UserRows, repository::MockUsersRepository, testing::users_app,
-    };
+    use crate::{User, UserData, UsersPage, UsersService, repository::MockUsersRepository, testing::users_app};
 
     /// Serves the supplied directory page through the registered users endpoint.
     fn serve_page(app: &Application, page: UsersPage<'static>) {
@@ -71,7 +72,7 @@ mod tests {
         serve_page(
             &app,
             UsersPage {
-                rows: UserRows::InMemory(users.into_iter()),
+                rows: iter(users).boxed(),
                 current_page: 2,
                 per_page: 15,
                 total: 17,
@@ -113,7 +114,7 @@ mod tests {
         serve_page(
             &app,
             UsersPage {
-                rows: UserRows::InMemory(rows.into_iter()),
+                rows: iter(rows).boxed(),
                 current_page: 1,
                 per_page: 15,
                 total: 2,

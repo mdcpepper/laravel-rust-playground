@@ -92,31 +92,30 @@ impl UserFactory {
 
 #[cfg(test)]
 mod tests {
-    use laravel::{auth::Authorizable, testing::prelude::*};
+    use laravel::{auth::Authorizable, http::StatusCode, testing::prelude::*};
     use roles::{Role, testing::request_user};
 
-    use super::{User, UserPolicy};
+    use super::{ListUsers, User, UserPolicy};
     use crate::testing::users_app;
 
-    /// Laravel's directory ability requires both parts of the service guard.
+    /// The directory policy and permit agree for every combination of roles.
     #[laravel::test(app = users_app)]
     async fn view_any_requires_staff_membership_and_listing_permission(_app: Application) -> laravel::Result<()> {
         let user = User::factory().create().await?;
 
-        for (roles, allowed) in [
-            (vec![], false),
-            (vec![Role::Staff], false),
-            (vec![Role::Manager], false),
-            (vec![Role::Staff, Role::Manager], true),
+        let forbidden = Err(StatusCode::FORBIDDEN);
+        for (roles, expected) in [
+            (vec![], forbidden),
+            (vec![Role::Staff], forbidden),
+            (vec![Role::Manager], forbidden),
+            (vec![Role::Staff, Role::Manager], Ok(())),
         ] {
             let actor = request_user(user.clone(), roles);
+            let policy = actor.authorize(UserPolicy::view_any, ()).await.map_err(|e| e.status());
+            let permit = actor.permit::<ListUsers>(()).await.map(|_| ()).map_err(|e| e.status());
 
-            assert_eq!(
-                actor.can(UserPolicy::view_any, ()).await?,
-                allowed,
-                "roles: {:?}",
-                actor.roles()
-            );
+            assert_eq!(policy, expected, "policy for {:?}", actor.roles());
+            assert_eq!(permit, policy, "permit for {:?}", actor.roles());
         }
 
         Ok(())

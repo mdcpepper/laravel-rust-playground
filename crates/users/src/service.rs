@@ -3,10 +3,7 @@
 use laravel::db::AnyTransaction;
 use roles::Permit;
 
-use crate::{
-    ListUsers, UsersPage,
-    repository::{Repository, UsersRepository},
-};
+use crate::{ListUsers, UsersPage, repository::Repository};
 
 #[cfg(test)]
 use crate::repository::MockUsersRepository;
@@ -156,9 +153,11 @@ mod tests {
     #[laravel::test(app = users_app)]
     async fn directory_rows_are_read_when_the_page_is_polled(app: Application) -> laravel::Result<()> {
         let original = User::factory().create().await?;
+
         let permit = request_user(original.clone(), vec![Role::Staff, Role::Manager])
             .permit::<ListUsers>(())
             .await?;
+
         let service = app.resolve::<UsersService>().await;
 
         db::transaction(async |tx| {

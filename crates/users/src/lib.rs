@@ -12,8 +12,6 @@ mod service;
 mod testing;
 mod user;
 
-use std::sync::Arc;
-
 use laravel::{container::Registrar, cookie::EncryptCookies, foundation::ServiceProvider, session::StartSession};
 
 pub use data::{UserData, UserEmail, UserName, UsersPage};
@@ -22,14 +20,11 @@ pub use user::{ListUsers, User, UserFactory, UserPolicy};
 
 /// Registers the directory service, its read endpoint, and the user and session tables.
 #[derive(Debug, Default)]
-pub struct UsersServiceProvider {
-    /// Directory service shared by the user handlers.
-    service: Arc<UsersService>,
-}
+pub struct UsersServiceProvider;
 
 impl ServiceProvider for UsersServiceProvider {
     fn register(&self, app: &mut Registrar) {
-        app.instance_as(Arc::clone(&self.service));
+        app.instance(UsersService::default());
         app.migrations().add(laravel::db::migrations!("database/migrations"));
         app.routing().api(|route| {
             route

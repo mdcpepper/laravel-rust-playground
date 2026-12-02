@@ -12,7 +12,7 @@ use crate::routes;
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .with_providers(|providers| {
-            providers.add(UsersServiceProvider::default());
+            providers.add(UsersServiceProvider);
             providers.add(RolesServiceProvider::for_user::<User>());
         })
         .with_migrations(laravel::db::migrations!("database/migrations"))

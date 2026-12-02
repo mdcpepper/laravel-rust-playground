@@ -10,7 +10,7 @@ pub(crate) fn users_app() -> Application {
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_providers(|providers| {
-            providers.add(UsersServiceProvider::default());
+            providers.add(UsersServiceProvider);
             providers.add(RolesServiceProvider::for_user::<User>());
         })
         .with_auth(|auth, _| {

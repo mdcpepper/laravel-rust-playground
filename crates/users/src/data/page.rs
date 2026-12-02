@@ -10,22 +10,10 @@ use laravel::stream::{BoxStream, Stream};
 
 use super::UserData;
 
-/// Source of rows yielded when a directory page is polled.
-pub(crate) enum UserRows<'tx> {
-    /// Streams matching accounts from the database in ID order.
-    Cursor(BoxStream<'tx, laravel::Result<UserData>>),
-    /// Represents a page whose offset is past the available accounts.
-    Empty,
-
-    /// Yields preset rows and errors in handler tests.
-    #[cfg(test)]
-    InMemory(std::vec::IntoIter<laravel::Result<UserData>>),
-}
-
 /// A page of the user directory. Poll it to read users in ascending ID order.
 pub struct UsersPage<'tx> {
     /// Rows remaining to be read from this page.
-    pub(crate) rows: UserRows<'tx>,
+    pub(crate) rows: BoxStream<'tx, laravel::Result<UserData>>,
 
     /// Requested page number after clamping it to the supported range.
     pub(crate) current_page: u64,
@@ -58,12 +46,7 @@ impl Stream for UsersPage<'_> {
     type Item = laravel::Result<UserData>;
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        match &mut self.rows {
-            UserRows::Cursor(cursor) => cursor.as_mut().poll_next(cx),
-            UserRows::Empty => Poll::Ready(None),
-            #[cfg(test)]
-            UserRows::InMemory(rows) => Poll::Ready(rows.next()),
-        }
+        self.rows.as_mut().poll_next(cx)
     }
 }
 
