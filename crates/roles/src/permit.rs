@@ -1,6 +1,6 @@
 //! Issuing policy-checked permits for an authenticated account.
 
-use std::marker::PhantomData;
+use std::{marker::PhantomData, ops::Deref};
 
 use laravel::{
     auth::{Authenticatable, Authorizable},
@@ -50,6 +50,24 @@ impl<P: Policy> Permit<P> {
 
     /// The exact target approved for this action.
     pub fn target(&self) -> &P::Target {
+        &self.target
+    }
+}
+
+/// Policy data for a permit that authorizes a specific query.
+#[derive(Debug)]
+pub struct WithQuery<Q> {
+    /// The query approved by the policy.
+    pub query: Q,
+}
+
+impl<P, Q> Deref for Permit<P>
+where
+    P: Policy<Target = WithQuery<Q>>,
+{
+    type Target = WithQuery<Q>;
+
+    fn deref(&self) -> &Self::Target {
         &self.target
     }
 }

@@ -33,7 +33,7 @@ impl Repository {
         match self {
             Self::Database => database::list(permit, tx).await,
             #[cfg(test)]
-            Self::Mock(repository) => repository.page(permit.target().page),
+            Self::Mock(repository) => repository.page(permit.query.page()),
         }
     }
 }

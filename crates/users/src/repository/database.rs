@@ -30,7 +30,7 @@ pub(super) async fn list<'tx>(
         .await?;
 
     let total = u64::try_from(count)?;
-    let current_page = permit.target().page;
+    let current_page = permit.query.page();
     let offset = (current_page - 1) * PER_PAGE;
 
     let rows = if offset < total {

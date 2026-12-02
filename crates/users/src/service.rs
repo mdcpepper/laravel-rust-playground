@@ -190,8 +190,8 @@ mod tests {
         let permit = actor.permit::<ListUsers>(ListUsers { page: 0 }).await?;
         let mut first = service.list_users(&permit, &mut tx).await?;
 
-        assert_eq!(permit.target().page, 1);
-        assert_eq!(first.current_page(), permit.target().page);
+        assert_eq!(permit.query.page(), 1);
+        assert_eq!(first.current_page(), permit.query.page());
         assert_eq!(first.try_next().await?.map(|row| row.id), Some(user.id));
 
         drop(first);
@@ -199,8 +199,8 @@ mod tests {
         let permit = actor.permit::<ListUsers>(ListUsers { page: u64::MAX }).await?;
         let mut past_end = service.list_users(&permit, &mut tx).await?;
 
-        assert_eq!(permit.target().page, u64::from(u32::MAX));
-        assert_eq!(past_end.current_page(), permit.target().page);
+        assert_eq!(permit.query.page(), u64::from(u32::MAX));
+        assert_eq!(past_end.current_page(), permit.query.page());
         assert_eq!(past_end.total(), 1);
 
         assert!(

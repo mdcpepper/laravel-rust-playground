@@ -8,7 +8,7 @@ use laravel::{
     time::Timestamp,
 };
 
-use roles::{All, CanListUsers, IsStaff, Policy, RequestUser, Requirement};
+use roles::{All, CanListUsers, IsStaff, Policy, RequestUser, Requirement, WithQuery};
 
 /// A user account that can authenticate with the application.
 #[model]
@@ -43,6 +43,16 @@ pub struct User {
 
 /// A request to read one page of the user directory.
 ///
+/// The approved query is read-only, even for the owner of a permit.
+///
+/// ```compile_fail,E0594
+/// # use roles::Permit;
+/// # use users::ListUsers;
+/// # fn change_page(mut permit: Permit<ListUsers>) {
+/// permit.query = ListUsers { page: 3 };
+/// # }
+/// ```
+///
 /// A directory read never authorizes a role grant.
 ///
 /// ```compile_fail,E0308
@@ -60,16 +70,22 @@ pub struct ListUsers {
     pub page: u64,
 }
 
+impl ListUsers {
+    /// The page number of this directory query.
+    pub fn page(&self) -> u64 {
+        self.page
+    }
+}
+
 impl Policy for ListUsers {
     type Actor = RequestUser<User>;
     type Input = Self;
-    type Target = Self;
+    type Target = WithQuery<Self>;
 
-    async fn authorize(actor: &Self::Actor, query: Self) -> laravel::Result<Self> {
+    async fn authorize(actor: &Self::Actor, mut query: Self) -> laravel::Result<Self::Target> {
         actor.authorize(UserPolicy::view_any, ()).await?;
-        Ok(Self {
-            page: query.page.clamp(1, u64::from(u32::MAX)),
-        })
+        query.page = query.page.clamp(1, u64::from(u32::MAX));
+        Ok(WithQuery { query })
     }
 }
 
@@ -132,7 +148,7 @@ mod tests {
             let permit = actor
                 .permit::<ListUsers>(ListUsers { page: 2 })
                 .await
-                .map(|permit| permit.target().page)
+                .map(|permit| permit.query.page())
                 .map_err(|e| e.status());
 
             assert_eq!(policy, expected.map(|_| ()), "policy for {:?}", actor.roles());
