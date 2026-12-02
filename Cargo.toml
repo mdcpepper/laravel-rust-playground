@@ -3,7 +3,7 @@ members = ["src/services/users"]
 resolver = "3"
 
 [package]
-name = "laravel_rust_workspace"
+name = "laravel-rust-playground"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"

@@ -2597,6 +2597,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "laravel-rust-playground"
+version = "0.1.0"
+dependencies = [
+ "laravel-rust",
+ "mimalloc",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "users",
+]
+
+[[package]]
 name = "laravel-rust-queue"
 version = "0.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2763,20 +2777,6 @@ dependencies = [
  "serde_json",
  "thiserror",
  "tracing",
-]
-
-[[package]]
-name = "laravel_rust_workspace"
-version = "0.1.0"
-dependencies = [
- "laravel-rust",
- "mimalloc",
- "serde",
- "serde_json",
- "thiserror",
- "tokio",
- "tracing",
- "users",
 ]
 
 [[package]]
