@@ -28,27 +28,13 @@ pub async fn index(
 /// Checks JSON pagination and how the endpoint handles a failed row read.
 #[cfg(test)]
 mod tests {
-    use mockall::predicate::eq;
-
     use laravel::{
         stream::{StreamExt, iter},
         testing::prelude::*,
     };
     use roles::{Role, testing::with_roles};
 
-    use crate::{User, UserData, UsersPage, UsersService, repository::MockUsersRepository, testing::users_app};
-
-    /// Serves the supplied directory page through the registered users endpoint.
-    fn serve_page(app: &Application, page: UsersPage<'static>) {
-        let mut repository = MockUsersRepository::new();
-        repository
-            .expect_page()
-            .with(eq(page.current_page()))
-            .once()
-            .return_once(move |_| Ok(page));
-
-        app.swap(UsersService::with_repository(repository));
-    }
+    use crate::{User, UserData, UsersPage, UsersService, testing::users_app};
 
     /// Checks the JSON field selection and page boundaries for the final two accounts.
     #[laravel::test(app = users_app)]
@@ -69,15 +55,12 @@ mod tests {
             }),
         ];
 
-        serve_page(
-            &app,
-            UsersPage {
-                rows: iter(users).boxed(),
-                current_page: 2,
-                per_page: 15,
-                total: 17,
-            },
-        );
+        app.swap(UsersService::with_page(UsersPage {
+            rows: iter(users).boxed(),
+            current_page: 2,
+            per_page: 15,
+            total: 17,
+        }));
 
         app.get("/api/users?page=2")
             .acting_as(&reader)
@@ -111,15 +94,12 @@ mod tests {
             Err(laravel::Error::msg("row read failed")),
         ];
 
-        serve_page(
-            &app,
-            UsersPage {
-                rows: iter(rows).boxed(),
-                current_page: 1,
-                per_page: 15,
-                total: 2,
-            },
-        );
+        app.swap(UsersService::with_page(UsersPage {
+            rows: iter(rows).boxed(),
+            current_page: 1,
+            per_page: 15,
+            total: 2,
+        }));
 
         app.get("/api/users")
             .acting_as(&reader)

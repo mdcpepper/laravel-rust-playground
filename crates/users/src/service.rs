@@ -5,9 +5,6 @@ use roles::Permit;
 
 use crate::{ListUsers, UsersPage, repository::Repository};
 
-#[cfg(test)]
-use crate::repository::MockUsersRepository;
-
 /// Provides authorized reads of the user directory.
 #[derive(Debug, Default)]
 pub struct UsersService {
@@ -57,16 +54,23 @@ impl UsersService {
     /// Returns an error if counting fails. Reading a row can fail when the page is polled.
     pub async fn list_users<'tx>(
         &self,
-        _permit: &Permit<ListUsers>,
+        permit: &Permit<ListUsers>,
         tx: &'tx mut AnyTransaction<'_>,
         page: u64,
     ) -> laravel::Result<UsersPage<'tx>> {
-        self.repository.list(tx, page).await
+        self.repository.list(permit, tx, page).await
     }
 
-    /// Builds a directory service backed by a mock repository.
+    /// Serves the supplied page once when its page number is requested.
     #[cfg(test)]
-    pub(crate) fn with_repository(repository: MockUsersRepository) -> Self {
+    pub(crate) fn with_page(page: UsersPage<'static>) -> Self {
+        let mut repository = crate::repository::MockUsersRepository::new();
+        repository
+            .expect_page()
+            .with(mockall::predicate::eq(page.current_page()))
+            .once()
+            .return_once(move |_| Ok(page));
+
         Self {
             repository: Repository::Mock(repository),
         }

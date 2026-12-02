@@ -3,8 +3,9 @@
 mod database;
 
 use laravel::db::AnyTransaction;
+use roles::Permit;
 
-use crate::UsersPage;
+use crate::{ListUsers, UsersPage};
 
 /// Selects the source of account data for the directory service.
 #[derive(Debug, Default)]
@@ -26,11 +27,12 @@ impl Repository {
     /// Returns an error if counting fails. Row errors are yielded by the page.
     pub(super) async fn list<'tx>(
         &self,
+        permit: &Permit<ListUsers>,
         tx: &'tx mut AnyTransaction<'_>,
         page: u64,
     ) -> laravel::Result<UsersPage<'tx>> {
         match self {
-            Self::Database => database::list(tx, page).await,
+            Self::Database => database::list(permit, tx, page).await,
             #[cfg(test)]
             Self::Mock(repository) => repository.page(page),
         }
@@ -41,8 +43,8 @@ impl Repository {
 mockall::mock! {
     /// Supplies directory pages for HTTP tests.
     #[derive(Debug)]
-    pub(crate) UsersRepository {
+    pub(super) UsersRepository {
         /// Supplies a page of test rows independent of the database cursor's lifetime.
-        pub(crate) fn page(&self, page: u64) -> laravel::Result<UsersPage<'static>>;
+        pub(super) fn page(&self, page: u64) -> laravel::Result<UsersPage<'static>>;
     }
 }
