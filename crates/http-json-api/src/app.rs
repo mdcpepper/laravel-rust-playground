@@ -2,16 +2,18 @@
 
 use laravel::foundation::ApplicationBuilder;
 use laravel::{Application, inertia, model};
+use roles::RolesServiceProvider;
 use users::{User, UsersServiceProvider};
 
 use crate::http::middleware::{HandleInertiaRequests, example_middleware};
 use crate::routes;
 
-/// Configures the users service, database, authentication, routes, and web middleware.
+/// Configures the users and roles services, database, authentication, routes, and web middleware.
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .with_providers(|providers| {
             providers.add(UsersServiceProvider::default());
+            providers.add(RolesServiceProvider::for_user::<User>());
         })
         .with_migrations(laravel::db::migrations!("database/migrations"))
         .with_schema(laravel::db::schema!("database/schema"))

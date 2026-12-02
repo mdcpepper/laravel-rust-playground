@@ -1,4 +1,4 @@
-//! Access to the accounts in the user directory.
+//! Storage for the user directory.
 
 mod database;
 
@@ -18,7 +18,7 @@ pub(crate) enum Repository {
     Mock(MockUsersRepository),
 }
 
-/// Reads user accounts for the directory.
+/// Reads pages of user accounts.
 pub(crate) trait UsersRepository {
     /// Returns a 1-based page of up to 15 users in ascending ID order.
     ///
@@ -34,7 +34,7 @@ pub(crate) trait UsersRepository {
 
 #[cfg(test)]
 mockall::mock! {
-    /// Supplies preset directory pages for HTTP tests.
+    /// Supplies directory pages for HTTP tests.
     #[derive(Debug)]
     pub(crate) UsersRepository {
         /// Supplies a page of test rows independent of the database cursor's lifetime.
@@ -53,17 +53,8 @@ impl UsersRepository for MockUsersRepository {
     }
 }
 
-impl Repository {
-    /// Opens the requested directory page using the selected repository.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the repository cannot open the page.
-    pub(crate) async fn list<'tx>(
-        &self,
-        tx: &'tx mut AnyTransaction<'_>,
-        page: u64,
-    ) -> laravel::Result<UsersPage<'tx>> {
+impl UsersRepository for Repository {
+    async fn list<'tx>(&self, tx: &'tx mut AnyTransaction<'_>, page: u64) -> laravel::Result<UsersPage<'tx>> {
         match self {
             Self::Database => database::DatabaseUsersRepository.list(tx, page).await,
             #[cfg(test)]

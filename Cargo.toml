@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/http-json-api", "crates/users"]
+members = ["crates/http-json-api", "crates/roles", "crates/users"]
 resolver = "3"
 
 [workspace.package]
@@ -14,3 +14,46 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+[workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_only)'] }
+missing_debug_implementations = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+missing_docs = "deny"
+async_fn_in_trait = "allow"
+
+[workspace.lints.rustdoc]
+all = "deny"
+
+[workspace.lints.clippy]
+pedantic = { level = "deny", priority = -1 }
+# Production crate roots deny these. Test targets inherit the exceptions.
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+missing_docs_in_private_items = "deny"
+empty_docs = "deny"
+missing_safety_doc = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "warn"
+must_use_candidate = "allow"
+allow_attributes_without_reason = "deny"
+allow_attributes = "deny"
+dbg_macro = "warn"
+exit = "deny"
+indexing_slicing = "deny"
+infinite_loop = "warn"
+let_underscore_must_use = "deny"
+map_err_ignore = "deny"
+missing_assert_message = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+redundant_type_annotations = "warn"
+rest_pat_in_fully_bound_structs = "warn"
+return_and_then = "warn"
+string_slice = "warn"
+try_err = "deny"
+undocumented_unsafe_blocks = "deny"
+unimplemented = "deny"
+unneeded_field_pattern = "warn"

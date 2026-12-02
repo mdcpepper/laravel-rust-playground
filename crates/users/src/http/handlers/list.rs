@@ -1,17 +1,17 @@
 //! The authenticated user listing endpoint.
 
-use laravel::{auth::Authenticated, container::Inject, db, pagination};
+use laravel::{container::Inject, db, pagination};
 
-use crate::{User, UsersService, http::responses::UserListPageResponse};
+use crate::{ListUsersPermit, UsersService, http::responses::UserListPageResponse};
 
 /// Lists users in ascending ID order, 15 per page.
 ///
 /// # Errors
 ///
 /// Returns a database error if counting or loading the users fails.
-pub async fn index(_: Authenticated<User>, service: Inject<UsersService>) -> laravel::Result<UserListPageResponse> {
+pub async fn index(permit: ListUsersPermit, service: Inject<UsersService>) -> laravel::Result<UserListPageResponse> {
     db::transaction(async |tx| {
-        let page = service.list_users(tx, pagination::current_page()).await?;
+        let page = service.list_users(&permit, tx, pagination::current_page()).await?;
 
         UserListPageResponse::from_page(page).await
     })
@@ -23,56 +23,31 @@ pub async fn index(_: Authenticated<User>, service: Inject<UsersService>) -> lar
 mod tests {
     use mockall::predicate::eq;
 
-    use laravel::{model::Users, testing::prelude::*, time::Timestamp};
+    use laravel::testing::prelude::*;
+    use roles::{Role, testing::with_roles};
 
     use crate::{
-        User, UserData, UsersPage, UsersService, UsersServiceProvider, data::UserRows, repository::MockUsersRepository,
+        User, UserData, UsersPage, UsersService, data::UserRows, repository::MockUsersRepository, testing::users_app,
     };
 
-    /// Supplies the authenticated account for requests to the directory.
-    fn signed_in_reader() -> User {
-        User {
-            id: 1,
-            name: "Reader".to_owned(),
-            email: "reader@example.com".to_owned(),
-            email_verified_at: None,
-            password: "unused".into(),
-            remember_token: None,
-            created_at: Timestamp::UNIX_EPOCH,
-            updated_at: Timestamp::UNIX_EPOCH,
-            __connection: laravel::model::__Connection::default(),
-        }
-    }
-
     /// Serves the supplied directory page through the registered users endpoint.
-    fn app_with_page(page: UsersPage<'static>) -> Application {
+    fn serve_page(app: &Application, page: UsersPage<'static>) {
         let mut repository = MockUsersRepository::new();
-
         repository
             .expect_page()
             .with(eq(page.current_page()))
             .once()
             .return_once(move |_| Ok(page));
 
-        let app = Application::configure()
-            .for_testing(env!("CARGO_MANIFEST_DIR"))
-            .with_providers(|providers| {
-                providers.add(UsersServiceProvider::default());
-            })
-            .with_auth(|auth, _| {
-                auth.session::<Users<User>>();
-            })
-            .refresh_database()
-            .create();
-
         app.swap(UsersService::with_repository(repository));
-
-        app
     }
 
     /// Checks the JSON field selection and page boundaries for the final two accounts.
-    #[laravel::test]
-    async fn lists_the_requested_page_as_user_resources() {
+    #[laravel::test(app = users_app)]
+    async fn lists_the_requested_page_as_user_resources(app: Application) -> laravel::Result<()> {
+        let reader = User::factory().create().await?;
+        app.swap(with_roles(reader.id, vec![Role::Staff, Role::Manager]));
+
         let users = vec![
             Ok(UserData {
                 id: 21,
@@ -86,15 +61,18 @@ mod tests {
             }),
         ];
 
-        let app = app_with_page(UsersPage {
-            rows: UserRows::InMemory(users.into_iter()),
-            current_page: 2,
-            per_page: 15,
-            total: 17,
-        });
+        serve_page(
+            &app,
+            UsersPage {
+                rows: UserRows::InMemory(users.into_iter()),
+                current_page: 2,
+                per_page: 15,
+                total: 17,
+            },
+        );
 
         app.get("/api/users?page=2")
-            .acting_as(&signed_in_reader())
+            .acting_as(&reader)
             .await
             .assert_ok()
             .assert_header("content-type", "application/json")
@@ -111,27 +89,35 @@ mod tests {
                     { "id": 24, "name": "Lin", "email": "lin@example.com" }
                 ]),
             );
+        Ok(())
     }
 
     /// Checks that a failed row read returns a server error without exposing a partial page.
-    #[laravel::test]
-    async fn a_row_error_fails_the_entire_response() {
+    #[laravel::test(app = users_app)]
+    async fn a_row_error_fails_the_entire_response(app: Application) -> laravel::Result<()> {
+        let reader = User::factory().create().await?;
+        app.swap(with_roles(reader.id, vec![Role::Staff, Role::Manager]));
+
         let rows = vec![
-            Ok(UserData::from(signed_in_reader())),
+            Ok(UserData::from(reader.clone())),
             Err(laravel::Error::msg("row read failed")),
         ];
 
-        let app = app_with_page(UsersPage {
-            rows: UserRows::InMemory(rows.into_iter()),
-            current_page: 1,
-            per_page: 15,
-            total: 2,
-        });
+        serve_page(
+            &app,
+            UsersPage {
+                rows: UserRows::InMemory(rows.into_iter()),
+                current_page: 1,
+                per_page: 15,
+                total: 2,
+            },
+        );
 
         app.get("/api/users")
-            .acting_as(&signed_in_reader())
+            .acting_as(&reader)
             .await
             .assert_status(500)
             .assert_json_missing_path("data");
+        Ok(())
     }
 }

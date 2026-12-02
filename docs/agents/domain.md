@@ -1,6 +1,6 @@
 # Domain docs
 
-The workspace uses a single domain context. Before exploring either crate,
+The workspace uses a single domain context. Before exploring a crate,
 read the root `GLOSSARY.md` and any relevant architecture decision records
 (ADRs) in `docs/adr/`. If these files are absent, proceed silently.
 The `domain-modeling` skill creates them as terms and decisions are settled.

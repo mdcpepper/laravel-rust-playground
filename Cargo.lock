@@ -1643,6 +1643,7 @@ version = "0.1.0"
 dependencies = [
  "laravel-rust",
  "mimalloc",
+ "roles",
  "serde",
  "serde_json",
  "thiserror",
@@ -3465,6 +3466,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "roles"
+version = "0.1.0"
+dependencies = [
+ "laravel-rust",
+ "mockall",
+ "serde",
+ "sqlx",
+]
+
+[[package]]
 name = "rustc-demangle"
 version = "0.1.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4551,6 +4562,7 @@ version = "0.1.0"
 dependencies = [
  "laravel-rust",
  "mockall",
+ "roles",
  "serde",
  "sqlx",
 ]

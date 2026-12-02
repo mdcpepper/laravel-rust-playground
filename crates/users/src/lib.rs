@@ -1,27 +1,31 @@
-//! User accounts, their JSON directory, and the migrations for users and sessions.
+//! User accounts and directory access.
 
 #![cfg_attr(not(test), deny(clippy::missing_errors_doc, clippy::missing_panics_doc))]
 
+mod authorization;
 mod data;
 pub mod http;
 mod repository;
 #[path = "../database/seeders/mod.rs"]
 pub mod seeders;
 mod service;
+#[cfg(test)]
+mod testing;
 mod user;
 
 use std::sync::Arc;
 
 use laravel::{container::Registrar, cookie::EncryptCookies, foundation::ServiceProvider, session::StartSession};
 
+pub use authorization::ListUsersPermit;
 pub use data::{UserData, UserEmail, UserName, UsersPage};
 pub use service::UsersService;
 pub use user::{User, UserFactory};
 
-/// Registers the users API and the users and sessions migration.
+/// Registers the directory service, its read endpoint, and the user and session tables.
 #[derive(Debug, Default)]
 pub struct UsersServiceProvider {
-    /// Directory service shared by handlers resolved from the application container.
+    /// Directory service shared by the user handlers.
     service: Arc<UsersService>,
 }
 

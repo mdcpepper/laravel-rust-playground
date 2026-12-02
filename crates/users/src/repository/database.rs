@@ -1,4 +1,4 @@
-//! Database queries for the paginated user directory.
+//! Checked PostgreSQL queries for directory pages.
 
 use laravel::{
     db::AnyTransaction,
@@ -12,14 +12,14 @@ use super::UsersRepository;
 /// Number of accounts requested per directory page.
 const PER_PAGE: u64 = 15;
 
-/// Reads the user directory from the application's database.
+/// Reads directory pages from PostgreSQL.
 #[derive(Debug)]
 pub(super) struct DatabaseUsersRepository;
 
 impl UsersRepository for DatabaseUsersRepository {
     async fn list<'tx>(&self, tx: &'tx mut AnyTransaction<'_>, page: u64) -> laravel::Result<UsersPage<'tx>> {
         let AnyTransaction::Postgres(tx) = tx else {
-            return Err(laravel::Error::msg("User queries require a PostgreSQL transaction"));
+            return Err(laravel::Error::msg("This service requires a PostgreSQL transaction"));
         };
 
         let count = sqlx::query_file_scalar!("database/queries/count_users.sql")

@@ -19,9 +19,9 @@ Laravel is accessible, powerful, and provides tools required for large, robust a
 
 ## Workspace
 
-The Cargo workspace contains two crates. `crates/http-json-api` is the Laravel application and owns the Inertia frontend. `crates/users` provides the user directory, its routes, and its migrations.
+The Cargo workspace contains three crates. `crates/http-json-api` is the Laravel application and owns the Inertia frontend. `crates/users` provides the user directory, its routes, and its migrations. `crates/roles` owns role assignments, permission checks, and the role grant endpoint.
 
-From the repository root, run `cargo test` to test both crates or `cargo run -p http-json-api -- route:list` to list the application's routes. For frontend development, run `npm ci` and `npm run dev` from `crates/http-json-api`.
+From the repository root, run `cargo test` to test the workspace or `cargo run -p http-json-api -- route:list` to list the application's routes. For frontend development, run `npm ci` and `npm run dev` from `crates/http-json-api`.
 
 ## Local PostgreSQL
 

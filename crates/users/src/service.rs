@@ -1,16 +1,19 @@
-//! Application access to the user directory.
+//! Application operations for the user directory.
 
 use laravel::db::AnyTransaction;
 
-use crate::{UsersPage, repository::Repository};
+use crate::{
+    ListUsersPermit, UsersPage,
+    repository::{Repository, UsersRepository},
+};
 
 #[cfg(test)]
 use crate::repository::MockUsersRepository;
 
-/// Provides access to the user directory from HTTP handlers and other application code.
+/// Provides authorized reads of the user directory.
 #[derive(Debug, Default)]
 pub struct UsersService {
-    /// Source of the accounts returned by directory queries.
+    /// Storage for the user directory.
     repository: Repository,
 }
 
@@ -18,10 +21,48 @@ impl UsersService {
     /// Counts the directory and returns a stream of up to 15 users in ascending ID order.
     /// Page numbers start at 1. Drop the page to use the transaction for another query.
     ///
+    /// Calling the service without a directory permit fails to compile.
+    ///
+    /// ```compile_fail,E0061
+    /// # use laravel::db::AnyTransaction;
+    /// # use users::UsersService;
+    /// # async fn read(service: &UsersService, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    /// service.list_users(tx, 1).await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// A permit for either individual requirement is insufficient.
+    ///
+    /// ```compile_fail,E0308
+    /// # use laravel::db::AnyTransaction;
+    /// # use roles::{IsStaff, Permit};
+    /// # use users::UsersService;
+    /// # async fn read(service: &UsersService, staff: &Permit<IsStaff>, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    /// service.list_users(staff, tx, 1).await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// ```compile_fail,E0308
+    /// # use laravel::db::AnyTransaction;
+    /// # use roles::{CanListUsers, Permit};
+    /// # use users::UsersService;
+    /// # async fn read(service: &UsersService, grant: &Permit<CanListUsers>, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    /// service.list_users(grant, tx, 1).await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
     /// # Errors
     ///
     /// Returns an error if counting fails. Reading a row can fail when the page is polled.
-    pub async fn list_users<'tx>(&self, tx: &'tx mut AnyTransaction<'_>, page: u64) -> laravel::Result<UsersPage<'tx>> {
+    pub async fn list_users<'tx>(
+        &self,
+        _permit: &ListUsersPermit,
+        tx: &'tx mut AnyTransaction<'_>,
+        page: u64,
+    ) -> laravel::Result<UsersPage<'tx>> {
         self.repository.list(tx, page).await
     }
 
@@ -38,21 +79,11 @@ impl UsersService {
 #[cfg(test)]
 mod tests {
     use laravel::{db, stream::TryStreamExt, testing::prelude::*};
+    use roles::{Role, testing::check_permit};
 
-    use crate::{User, UsersServiceProvider};
+    use crate::{User, testing::users_app};
 
     use super::UsersService;
-
-    /// Builds a test application with the users provider and a fresh database.
-    fn users_app() -> Application {
-        Application::configure()
-            .for_testing(env!("CARGO_MANIFEST_DIR"))
-            .with_providers(|providers| {
-                providers.add(UsersServiceProvider::default());
-            })
-            .refresh_database()
-            .create()
-    }
 
     /// Reads the second page directly from the service after filling the first page.
     #[laravel::test(app = users_app)]
@@ -61,10 +92,11 @@ mod tests {
 
         let first = User::factory().create().await?;
         let second = User::factory().create().await?;
+        let permit = check_permit(first.id, &[Role::Staff, Role::Manager])?;
         let service = app.resolve::<UsersService>().await;
 
         let mut tx = db::begin().await?;
-        let mut page = service.list_users(&mut tx, 2).await?;
+        let mut page = service.list_users(&permit, &mut tx, 2).await?;
 
         assert_eq!(page.current_page(), 2);
         assert_eq!(page.per_page(), 15);
@@ -93,8 +125,8 @@ mod tests {
         let service = app.resolve::<UsersService>().await;
         let mut tx = db::default_connection()?.outside_transaction().begin().await?;
         let user = tx.scope(async |_| User::factory().create().await).await?;
-
-        let page = service.list_users(&mut tx, 1).await?;
+        let permit = check_permit(user.id, &[Role::Staff, Role::Manager])?;
+        let page = service.list_users(&permit, &mut tx, 1).await?;
         assert_eq!(page.total(), 1);
 
         let ids: Vec<_> = page.map_ok(|user| user.id).try_collect().await?;
@@ -111,10 +143,11 @@ mod tests {
     #[laravel::test(app = users_app)]
     async fn directory_rows_are_read_when_the_page_is_polled(app: Application) -> laravel::Result<()> {
         let original = User::factory().create().await?;
+        let permit = check_permit(original.id, &[Role::Staff, Role::Manager])?;
         let service = app.resolve::<UsersService>().await;
 
         db::transaction(async |tx| {
-            let mut page = service.list_users(tx, 1).await?;
+            let mut page = service.list_users(&permit, tx, 1).await?;
             assert_eq!(page.total(), 1);
 
             original.delete().await?;
@@ -133,17 +166,18 @@ mod tests {
     #[laravel::test(app = users_app)]
     async fn out_of_range_page_numbers_keep_the_directory_pagination_bounds(app: Application) -> laravel::Result<()> {
         let user = User::factory().create().await?;
+        let permit = check_permit(user.id, &[Role::Staff, Role::Manager])?;
         let service = app.resolve::<UsersService>().await;
 
         let mut tx = db::begin().await?;
-        let mut first = service.list_users(&mut tx, 0).await?;
+        let mut first = service.list_users(&permit, &mut tx, 0).await?;
 
         assert_eq!(first.current_page(), 1);
         assert_eq!(first.try_next().await?.map(|row| row.id), Some(user.id));
 
         drop(first);
 
-        let mut past_end = service.list_users(&mut tx, u64::MAX).await?;
+        let mut past_end = service.list_users(&permit, &mut tx, u64::MAX).await?;
 
         assert_eq!(past_end.current_page(), u64::from(u32::MAX));
         assert_eq!(past_end.total(), 1);
