@@ -2,25 +2,26 @@
 
 #![cfg_attr(not(test), deny(clippy::missing_errors_doc, clippy::missing_panics_doc))]
 
-mod authorization;
 mod data;
 pub mod http;
+mod permit;
 mod repository;
+mod requirements;
 mod service;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 
-pub use http::permit::{Authorized, load_user_roles};
 use laravel::{
     auth::Authenticatable, container::Registrar, cookie::EncryptCookies, foundation::ServiceProvider,
     http::middleware::PreventRequestForgery, routing::Router, session::StartSession, str::Ulid,
 };
 
-pub use authorization::{
-    AccountRoles, All, CanListUsers, DifferentRecipient, IsManager, IsStaff, Permit, Policy, RequestUser, Requirement,
+pub use data::{
+    CanListUsers, DifferentRecipient, GrantRolePermit, GrantRoles, IsManager, IsStaff, Role, RoleGrantData, RolePolicy,
 };
-pub(crate) use data::Permission;
-pub use data::{GrantRolePermit, GrantRoles, Role, RoleGrantData, RolePolicy};
+pub use http::{authorized::Authorized, middleware::load_user_roles};
+pub use permit::{AccountRoles, Permit, Policy, RequestUser};
+pub use requirements::{All, Requirement};
 pub use service::RolesService;
 
 /// Registers the roles service, its grant endpoint, and the role assignments table.

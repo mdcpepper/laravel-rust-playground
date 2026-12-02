@@ -1,4 +1,4 @@
-//! The authenticatable user model and its factory.
+//! The authenticatable user model, its directory policy, and its factory.
 
 use laravel::{
     auth::{Authenticatable, RememberToken},
@@ -7,9 +7,7 @@ use laravel::{
     str::Ulid,
     time::Timestamp,
 };
-use roles::{RequestUser, Requirement};
-
-use crate::ListUsers;
+use roles::{All, CanListUsers, IsStaff, Permit, RequestUser, Requirement};
 
 /// A user account that can authenticate with the application.
 #[model]
@@ -41,6 +39,24 @@ pub struct User {
     /// When the account was last updated.
     pub updated_at: Timestamp,
 }
+
+/// Listing accounts requires staff membership and directory listing permission.
+pub type ListUsers = All<IsStaff, CanListUsers>;
+
+/// Proof that one account satisfies the directory requirements.
+///
+/// A directory read never authorizes a role grant.
+///
+/// ```compile_fail,E0308
+/// # use laravel::db::AnyTransaction;
+/// # use roles::{Role, RolesService};
+/// # use users::ListUsersPermit;
+/// # async fn grant(service: &RolesService, reader: &ListUsersPermit, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+/// service.grant_role(reader, tx, Role::Staff).await?;
+/// # Ok(())
+/// # }
+/// ```
+pub type ListUsersPermit = Permit<ListUsers>;
 
 /// Policies for user accounts and the directory.
 #[derive(Debug)]

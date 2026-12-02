@@ -3,7 +3,7 @@
 use laravel::{Enum, str::Ulid};
 use serde::{Deserialize, Serialize};
 
-use crate::{AccountRoles, All, DifferentRecipient, IsManager, Permit};
+use crate::{AccountRoles, GrantRoles, Requirement};
 
 /// Roles that can be assigned independently to an account.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum, sqlx::Type)]
@@ -19,15 +19,45 @@ pub enum Role {
 
 /// Operations granted by an account's roles.
 #[derive(Clone, Copy)]
-pub(crate) enum Permission {
+enum Permission {
     /// Read the paginated user directory.
     ListUsers,
 }
 
 impl Role {
     /// Checks the permissions granted by this role.
-    pub(crate) fn grants(self, permission: Permission) -> bool {
+    fn grants(self, permission: Permission) -> bool {
         matches!((self, permission), (Self::Manager, Permission::ListUsers))
+    }
+}
+
+/// Requires explicit staff membership.
+#[derive(Debug)]
+pub enum IsStaff {}
+
+impl Requirement for IsStaff {
+    fn is_satisfied_by(roles: &[Role]) -> bool {
+        roles.contains(&Role::Staff)
+    }
+}
+
+/// Requires the manager role.
+#[derive(Debug)]
+pub enum IsManager {}
+
+impl Requirement for IsManager {
+    fn is_satisfied_by(roles: &[Role]) -> bool {
+        roles.contains(&Role::Manager)
+    }
+}
+
+/// Requires a role that grants the directory listing permission.
+#[derive(Debug)]
+pub enum CanListUsers {}
+
+impl Requirement for CanListUsers {
+    fn is_satisfied_by(roles: &[Role]) -> bool {
+        roles.iter().any(|role| role.grants(Permission::ListUsers))
     }
 }
 
@@ -47,34 +77,6 @@ impl RolePolicy {
         GrantRoles::allows_recipient(actor, recipient)
     }
 }
-
-/// Granting a role requires a manager acting on another account.
-pub type GrantRoles = All<IsManager, DifferentRecipient>;
-
-/// Proof of a manager's authority to grant roles to the authorized recipient.
-///
-/// A manager-only permit cannot authorize a grant.
-///
-/// ```compile_fail,E0308
-/// # use laravel::db::AnyTransaction;
-/// # use roles::{IsManager, Permit, Role, RolesService};
-/// # async fn grant(service: &RolesService, manager: &Permit<IsManager>, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-/// service.grant_role(manager, tx, Role::Staff).await?;
-/// # Ok(())
-/// # }
-/// ```
-///
-/// A different recipient does not confer manager authority.
-///
-/// ```compile_fail,E0308
-/// # use laravel::db::AnyTransaction;
-/// # use roles::{All, DifferentRecipient, IsStaff, Permit, Role, RolesService};
-/// # async fn grant(service: &RolesService, staff: &Permit<All<IsStaff, DifferentRecipient>>, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-/// service.grant_role(staff, tx, Role::Staff).await?;
-/// # Ok(())
-/// # }
-/// ```
-pub type GrantRolePermit = Permit<GrantRoles>;
 
 #[cfg(test)]
 mod tests {

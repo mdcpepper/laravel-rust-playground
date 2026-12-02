@@ -3,7 +3,7 @@
 use laravel::str::Ulid;
 use mockall::predicate::eq;
 
-pub use crate::authorization::request_user;
+pub use crate::permit::request_user;
 use crate::{Role, RolesService, repository::MockRolesRepository};
 
 #[cfg(test)]

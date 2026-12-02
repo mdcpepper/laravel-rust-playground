@@ -2,7 +2,6 @@
 
 #![cfg_attr(not(test), deny(clippy::missing_errors_doc, clippy::missing_panics_doc))]
 
-mod authorization;
 mod data;
 pub mod http;
 mod repository;
@@ -17,10 +16,9 @@ use std::sync::Arc;
 
 use laravel::{container::Registrar, cookie::EncryptCookies, foundation::ServiceProvider, session::StartSession};
 
-pub use authorization::{ListUsers, ListUsersPermit};
 pub use data::{UserData, UserEmail, UserName, UsersPage};
 pub use service::UsersService;
-pub use user::{User, UserFactory, UserPolicy};
+pub use user::{ListUsers, ListUsersPermit, User, UserFactory, UserPolicy};
 
 /// Registers the directory service, its read endpoint, and the user and session tables.
 #[derive(Debug, Default)]
