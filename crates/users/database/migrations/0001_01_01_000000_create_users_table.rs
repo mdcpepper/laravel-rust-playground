@@ -1,5 +1,10 @@
 use laravel::db::AnyTransaction;
 
+/// Creates the account and session tables used for sign-in.
+///
+/// # Errors
+///
+/// Returns a database error if either table cannot be created.
 pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("users", |table| {

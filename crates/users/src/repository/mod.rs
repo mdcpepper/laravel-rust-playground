@@ -4,11 +4,14 @@ mod database;
 
 use crate::UsersPage;
 
+/// Selects the source of account data for the directory service.
 #[derive(Debug, Default)]
 pub(crate) enum Repository {
+    /// Reads accounts from the application's database.
     #[default]
     Database,
 
+    /// Supplies controlled results for service consumers in tests.
     #[cfg(test)]
     Mock(MockUsersRepository),
 }
@@ -25,6 +28,11 @@ pub(crate) trait UsersRepository {
 }
 
 impl Repository {
+    /// Opens the requested directory page using the selected repository.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the repository cannot open the page.
     pub(crate) async fn list(&self, page: u64) -> laravel::Result<UsersPage> {
         match self {
             Self::Database => database::DatabaseUsersRepository.list(page).await,

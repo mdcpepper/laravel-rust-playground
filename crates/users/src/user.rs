@@ -1,3 +1,5 @@
+//! The authenticatable user model and its factory.
+
 use laravel::auth::{Authenticatable, RememberToken};
 use laravel::hash::PasswordHash;
 use laravel::model::{Faker, IntoCreate, create, factory, model};
@@ -39,6 +41,7 @@ pub struct User {
 pub struct UserFactory;
 
 impl UserFactory {
+    /// Generates a verified account with a unique email and the test password.
     fn definition(fake: &mut Faker) -> impl IntoCreate<User> {
         create!(User {
             name: fake.name(),

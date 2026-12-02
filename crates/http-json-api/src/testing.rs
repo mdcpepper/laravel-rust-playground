@@ -1,11 +1,18 @@
+//! Application builders for HTTP feature tests.
+
 use laravel::Application;
 use laravel::foundation::ApplicationBuilder;
 
-/// Create a fresh application for tests, reading `.env.testing` or `.env` with the overrides below.
+/// Builds a fresh application from `.env.testing` or `.env` with the overrides from [`configure`].
+///
+/// # Panics
+///
+/// Panics if the test application fails its startup checks.
 pub fn create() -> Application {
     configure().create()
 }
 
+/// Configures database refreshes and test drivers for sessions, queues, and other services.
 pub fn configure() -> ApplicationBuilder {
     crate::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))

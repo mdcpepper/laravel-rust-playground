@@ -1,3 +1,5 @@
+//! Application setup shared by the command-line entry point and tests.
+
 use laravel::foundation::ApplicationBuilder;
 use laravel::{Application, inertia, model};
 use users::{User, UsersServiceProvider};
@@ -5,6 +7,7 @@ use users::{User, UsersServiceProvider};
 use crate::http::middleware::{HandleInertiaRequests, example_middleware};
 use crate::routes;
 
+/// Configures the users service, database, authentication, routes, and web middleware.
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .with_providers(|providers| {
@@ -33,6 +36,11 @@ pub fn configure() -> ApplicationBuilder {
         })
 }
 
+/// Builds the application with its registered services and routes.
+///
+/// # Panics
+///
+/// Panics if the application fails its startup checks.
 pub fn create() -> Application {
     configure().create()
 }

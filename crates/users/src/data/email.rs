@@ -1,3 +1,5 @@
+//! Email addresses read from user records.
+
 /// An email address as stored for a user account.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UserEmail(String);

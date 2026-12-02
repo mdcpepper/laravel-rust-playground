@@ -1,9 +1,18 @@
+//! Feature coverage for account seeding and authenticated directory access.
+
+#![expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "laravel::test moves the test body into an inner function without its doc comments"
+)]
+
 use app::seeders;
 use laravel::auth::Auth;
 use laravel::hash::Password;
 use laravel::testing::prelude::*;
 use users::User;
 
+/// Looks up the default account by email after running the application seeder.
 #[laravel::test]
 async fn the_default_seeder_creates_the_test_user(app: Application) -> laravel::Result<()> {
     app.seed(seeders::database).await;
@@ -17,6 +26,7 @@ async fn the_default_seeder_creates_the_test_user(app: Application) -> laravel::
     Ok(())
 }
 
+/// Checks that a guest receives a 401 response without directory data.
 #[laravel::test]
 async fn guests_cannot_list_users(app: Application) {
     app.get("/api/users")
@@ -25,6 +35,7 @@ async fn guests_cannot_list_users(app: Application) {
         .assert_json_missing_path("data");
 }
 
+/// Adds a session login route for exercising directory requests with real cookies.
 fn app_with_login() -> Application {
     app::testing::configure()
         .with_routing(|routing, _| {
@@ -38,6 +49,7 @@ fn app_with_login() -> Application {
         .create()
 }
 
+/// Reuses the session cookie from login to read two consecutive directory pages.
 #[laravel::test(app = app_with_login)]
 async fn signed_in_users_can_page_through_the_directory(app: Application) -> laravel::Result<()> {
     let reader = User::factory().create().email("reader@example.com").await?;

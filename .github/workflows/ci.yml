@@ -52,6 +52,9 @@ jobs:
             - name: Lint
               run: cargo clippy --all-targets -- -D warnings
 
+            - name: Check Rust documentation
+              run: cargo doc --workspace --no-deps --document-private-items
+
             - name: Test
               run: cargo test
 

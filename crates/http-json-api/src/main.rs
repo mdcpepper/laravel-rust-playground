@@ -1,10 +1,17 @@
+//! Command-line entry point for the HTTP application.
+
 use std::path::Path;
 use std::process::ExitCode;
 
-// mimalloc handles a server's many small, short-lived allocations across threads faster than the system allocator...
+/// Allocator for the short-lived allocations made by concurrent HTTP requests.
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+/// Runs the application with the HTTP crate as its working directory when launched from the workspace.
+///
+/// # Errors
+///
+/// Returns an I/O error if the process cannot change to the HTTP crate's directory.
 fn main() -> std::io::Result<ExitCode> {
     // Cargo keeps the caller's working directory, while Laravel loads .env and assets from it.
     let app_dir = Path::new("crates/http-json-api");

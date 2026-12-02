@@ -1,3 +1,5 @@
+//! Laravel application for the web frontend and JSON API.
+
 mod app;
 pub mod config;
 mod console;

@@ -1,3 +1,5 @@
+//! Display names read from user records.
+
 /// The display name on a user account.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UserName(String);

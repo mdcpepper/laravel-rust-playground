@@ -20,6 +20,7 @@ pub use user::{User, UserFactory};
 /// Registers the users API and the users and sessions migration.
 #[derive(Debug, Default)]
 pub struct UsersServiceProvider {
+    /// Directory service shared by handlers resolved from the application container.
     service: Arc<UsersService>,
 }
 

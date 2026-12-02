@@ -1,3 +1,5 @@
+//! Account values and paginated results returned by the user directory.
+
 mod email;
 mod name;
 mod page;

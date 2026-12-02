@@ -1,3 +1,5 @@
+//! The `inspire` console command.
+
 use laravel::console::{Console, command};
 use laravel::container::Inject;
 use laravel::foundation::Inspiring;

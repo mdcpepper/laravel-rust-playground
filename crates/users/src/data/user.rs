@@ -1,3 +1,5 @@
+//! Conversion from stored accounts to directory entries.
+
 use crate::User;
 
 use super::{UserEmail, UserName};

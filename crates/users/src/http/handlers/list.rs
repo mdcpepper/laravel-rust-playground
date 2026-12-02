@@ -1,3 +1,5 @@
+//! The authenticated user listing endpoint.
+
 use laravel::{auth::Authenticated, container::Inject, pagination};
 
 use crate::{User, UsersService, resources::UserListPageResponse};
@@ -11,6 +13,7 @@ pub async fn index(_: Authenticated<User>, service: Inject<UsersService>) -> lar
     UserListPageResponse::from_page(service.list_users(pagination::current_page()).await?).await
 }
 
+/// Checks JSON pagination and how the endpoint handles a failed row read.
 #[cfg(test)]
 mod tests {
     use mockall::predicate::eq;
@@ -21,6 +24,7 @@ mod tests {
         User, UserData, UsersPage, UsersService, UsersServiceProvider, data::UserRows, repository::MockUsersRepository,
     };
 
+    /// Supplies the authenticated account for requests to the directory.
     fn signed_in_reader() -> User {
         User {
             id: 1,
@@ -35,6 +39,7 @@ mod tests {
         }
     }
 
+    /// Serves the supplied directory page through the registered users endpoint.
     fn app_with_page(page: UsersPage) -> Application {
         let mut repository = MockUsersRepository::new();
 
@@ -59,6 +64,7 @@ mod tests {
         app
     }
 
+    /// Checks the JSON field selection and page boundaries for the final two accounts.
     #[laravel::test]
     async fn lists_the_requested_page_as_user_resources() {
         let users = vec![
@@ -101,6 +107,7 @@ mod tests {
             );
     }
 
+    /// Checks that a failed row read returns a server error without exposing a partial page.
     #[laravel::test]
     async fn a_row_error_fails_the_entire_response() {
         let rows = vec![

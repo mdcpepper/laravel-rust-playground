@@ -1,6 +1,9 @@
+//! Shared properties and error pages for Inertia responses.
+
 use laravel::inertia::{self, Props, props};
 use laravel::prelude::*;
 
+/// Shares the application name and session status and selects the Inertia error page.
 pub struct HandleInertiaRequests;
 
 impl inertia::Middleware for HandleInertiaRequests {

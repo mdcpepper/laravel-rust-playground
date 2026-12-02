@@ -1,7 +1,10 @@
+//! Database queries for the paginated user directory.
+
 use crate::{User, UsersPage, data::UserRows};
 
 use super::UsersRepository;
 
+/// Number of accounts requested per directory page.
 const PER_PAGE: u64 = 15;
 
 /// Reads the user directory from the application's database.

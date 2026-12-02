@@ -1,3 +1,5 @@
+//! Application access to the user directory.
+
 use crate::UsersPage;
 use crate::repository::Repository;
 
@@ -7,6 +9,7 @@ use crate::repository::MockUsersRepository;
 /// Provides access to the user directory from HTTP handlers and other application code.
 #[derive(Debug, Default)]
 pub struct UsersService {
+    /// Source of the accounts returned by directory queries.
     repository: Repository,
 }
 
@@ -21,6 +24,7 @@ impl UsersService {
         self.repository.list(page).await
     }
 
+    /// Builds a directory service backed by a mock repository.
     #[cfg(test)]
     pub(crate) fn with_repository(repository: MockUsersRepository) -> Self {
         Self {
@@ -29,7 +33,13 @@ impl UsersService {
     }
 }
 
+/// Exercises directory ordering, lazy row reads, and pagination bounds.
 #[cfg(test)]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "laravel::test moves the test body into an inner function without its doc comments"
+)]
 mod tests {
     use laravel::stream::TryStreamExt;
     use laravel::testing::prelude::*;
@@ -37,6 +47,7 @@ mod tests {
     use super::UsersService;
     use crate::{User, UsersServiceProvider};
 
+    /// Builds a test application with the users provider and a fresh database.
     fn users_app() -> Application {
         Application::configure()
             .for_testing(env!("CARGO_MANIFEST_DIR"))
@@ -47,6 +58,7 @@ mod tests {
             .create()
     }
 
+    /// Reads the second page directly from the service after filling the first page.
     #[laravel::test(app = users_app)]
     async fn the_users_service_lists_accounts_without_an_http_request(app: Application) -> laravel::Result<()> {
         User::factory().count(15).create().await?;
@@ -78,6 +90,7 @@ mod tests {
         Ok(())
     }
 
+    /// Replaces an account after opening the page and expects the stream to yield its replacement.
     #[laravel::test(app = users_app)]
     async fn directory_rows_are_read_when_the_page_is_polled(app: Application) -> laravel::Result<()> {
         let original = User::factory().create().await?;
@@ -96,6 +109,7 @@ mod tests {
         Ok(())
     }
 
+    /// Checks that zero selects the first page and an oversized page keeps the directory total.
     #[laravel::test(app = users_app)]
     async fn out_of_range_page_numbers_keep_the_directory_pagination_bounds(app: Application) -> laravel::Result<()> {
         let user = User::factory().create().await?;

@@ -1,3 +1,5 @@
+//! Serialization of directory entries and their pagination metadata.
+
 use laravel::{
     http::{IntoResponse, Json, Response},
     pagination::Paginator,

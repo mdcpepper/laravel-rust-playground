@@ -1,6 +1,9 @@
+//! Database connections available to the application.
+
 use laravel::config::database::{ConnectionConfig, Database};
 use laravel::config::{self, Env};
 
+/// Registers the local PostgreSQL connection and applies environment overrides.
 #[config::section]
 fn database(env: &Env) -> Database {
     let mut database = Database::from_env(env);
