@@ -1,7 +1,7 @@
 //! User accounts, their JSON directory, and the migrations for users and sessions.
 
 mod data;
-pub mod handlers;
+pub mod http;
 mod repository;
 pub mod resources;
 #[path = "../database/seeders/mod.rs"]
@@ -11,10 +11,7 @@ mod user;
 
 use std::sync::Arc;
 
-use laravel::container::Registrar;
-use laravel::cookie::EncryptCookies;
-use laravel::foundation::ServiceProvider;
-use laravel::session::StartSession;
+use laravel::{container::Registrar, cookie::EncryptCookies, foundation::ServiceProvider, session::StartSession};
 
 pub use data::{UserData, UserEmail, UserName, UsersPage};
 pub use service::UsersService;
@@ -32,7 +29,7 @@ impl ServiceProvider for UsersServiceProvider {
         app.migrations().add(laravel::db::migrations!("database/migrations"));
         app.routing().api(|route| {
             route
-                .get("/users", handlers::index)
+                .get("/users", http::handlers::index)
                 .middleware(EncryptCookies::default())
                 .middleware(StartSession);
         });

@@ -1,6 +1,6 @@
+use crate::{User, UsersPage, data::UserRows};
+
 use super::UsersRepository;
-use crate::data::UserRows;
-use crate::{User, UsersPage};
 
 const PER_PAGE: u64 = 15;
 
@@ -11,9 +11,13 @@ pub(super) struct DatabaseUsersRepository;
 impl UsersRepository for DatabaseUsersRepository {
     async fn list(&self, page: u64) -> laravel::Result<UsersPage> {
         let query = User::query();
+
         let total = query.count().await?;
+
         let current_page = page.clamp(1, u64::from(u32::MAX));
+
         let offset = (current_page - 1) * PER_PAGE;
+
         let rows = if offset < total {
             UserRows::Cursor(query.order_by(User::id.asc()).offset(offset).limit(PER_PAGE).cursor())
         } else {

@@ -1,43 +1,25 @@
-use laravel::auth::Authenticated;
-use laravel::container::Inject;
-use laravel::pagination::{self, Paginator};
-use laravel::prelude::Json;
-use laravel::stream::{StreamExt, TryStreamExt};
+use laravel::{auth::Authenticated, container::Inject, pagination};
 
-use crate::resources::UserResource;
-use crate::{User, UsersService};
+use crate::{User, UsersService, resources::UserListPageResponse};
 
 /// Lists users in ascending ID order, 15 per page.
 ///
 /// # Errors
 ///
 /// Returns a database error if counting or loading the users fails.
-pub async fn index(
-    _: Authenticated<User>,
-    service: Inject<UsersService>,
-) -> laravel::Result<Json<Paginator<UserResource>>> {
-    let mut page = service.list_users(pagination::current_page()).await?;
-
-    let resources = page.by_ref().map_ok(UserResource::from).try_collect().await?;
-
-    Ok(Json(Paginator::new(
-        resources,
-        page.total(),
-        page.per_page(),
-        page.current_page(),
-    )))
+pub async fn index(_: Authenticated<User>, service: Inject<UsersService>) -> laravel::Result<UserListPageResponse> {
+    UserListPageResponse::from_page(service.list_users(pagination::current_page()).await?).await
 }
 
 #[cfg(test)]
 mod tests {
-    use laravel::model::Users;
-    use laravel::testing::prelude::*;
-    use laravel::time::Timestamp;
     use mockall::predicate::eq;
 
-    use crate::data::UserRows;
-    use crate::repository::MockUsersRepository;
-    use crate::{User, UserData, UsersPage, UsersService, UsersServiceProvider};
+    use laravel::{model::Users, testing::prelude::*, time::Timestamp};
+
+    use crate::{
+        User, UserData, UsersPage, UsersService, UsersServiceProvider, data::UserRows, repository::MockUsersRepository,
+    };
 
     fn signed_in_reader() -> User {
         User {

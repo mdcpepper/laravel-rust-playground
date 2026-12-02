@@ -9,20 +9,27 @@ use laravel::time::Timestamp;
 pub struct User {
     /// Database-assigned primary key.
     pub id: i64,
+
     /// The user's display name.
     pub name: String,
+
     /// Unique email address for the account.
     pub email: String,
+
     /// When the email address was verified, or `None` while unverified.
     pub email_verified_at: Option<Timestamp>,
+
     /// Password hash used to verify login credentials.
     #[serde(skip)]
     pub password: PasswordHash,
+
     /// Token used for persistent sign-in when the user selects “remember me”.
     #[serde(skip)]
     pub remember_token: Option<RememberToken>,
+
     /// When the account was created.
     pub created_at: Timestamp,
+
     /// When the account was last updated.
     pub updated_at: Timestamp,
 }

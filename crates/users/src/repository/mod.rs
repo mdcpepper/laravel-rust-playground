@@ -8,6 +8,7 @@ use crate::UsersPage;
 pub(crate) enum Repository {
     #[default]
     Database,
+
     #[cfg(test)]
     Mock(MockUsersRepository),
 }

@@ -1,5 +1,6 @@
-use super::{UserEmail, UserName};
 use crate::User;
+
+use super::{UserEmail, UserName};
 
 /// The account details returned by the user directory repository.
 #[derive(Debug)]
