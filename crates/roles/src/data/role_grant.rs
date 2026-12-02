@@ -17,8 +17,41 @@ pub struct RoleGrantData {
     pub created: bool,
 }
 
-/// Granting a role requires a manager acting on another account.
-pub type GrantRoles = All<IsManager, DifferentRecipient>;
+/// The manager and recipient approved for a role grant.
+///
+/// Both account IDs are read-only once the permit is issued.
+///
+/// ```compile_fail,E0594
+/// # use roles::{GrantRoles, Permit};
+/// # fn redirect(mut permit: Permit<GrantRoles>) {
+/// permit.recipient_id = permit.manager_id;
+/// # }
+/// ```
+#[derive(Debug)]
+pub struct GrantRoles {
+    /// The authenticated manager granting the role.
+    pub manager_id: Ulid,
+
+    /// The other account receiving the role.
+    pub recipient_id: Ulid,
+}
+
+/// The requirements shared by the named role policies and grant issuance.
+pub(super) type RoleGrantGuard = All<IsManager, DifferentRecipient>;
+
+impl Policy for GrantRoles {
+    type Actor = AccountRoles;
+    type Input = <RoleGrantGuard as Policy>::Input;
+    type Target = Self;
+
+    async fn authorize(actor: &AccountRoles, input: Self::Input) -> laravel::Result<Self> {
+        let recipient_id = RoleGrantGuard::authorize(actor, input).await?;
+        Ok(Self {
+            manager_id: actor.id,
+            recipient_id,
+        })
+    }
+}
 
 /// Requires the recipient to be an account other than the actor.
 #[derive(Debug)]

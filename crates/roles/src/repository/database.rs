@@ -34,19 +34,22 @@ pub(super) async fn grant_role(
     role: Role,
 ) -> laravel::Result<RoleGrantData> {
     let tx = postgres(tx)?;
-    let user_id = *permit.target();
 
     let result = sqlx::query_file_scalar!(
         "database/queries/grant_role.sql",
-        permit.actor_id().to_string(),
-        user_id.to_string(),
+        permit.manager_id.to_string(),
+        permit.recipient_id.to_string(),
         role as Role
     )
     .fetch_optional(&mut *tx.native().await?)
     .await;
 
     match result {
-        Ok(Some(created)) => Ok(RoleGrantData { user_id, role, created }),
+        Ok(Some(created)) => Ok(RoleGrantData {
+            user_id: permit.recipient_id,
+            role,
+            created,
+        }),
         Ok(None) => Err(laravel::abort(403)),
         Err(sqlx::Error::Database(error)) if error.is_foreign_key_violation() => Err(laravel::abort(404)),
         Err(error) => Err(error.into()),

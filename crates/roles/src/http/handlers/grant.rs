@@ -55,12 +55,12 @@ mod tests {
         repository
             .expect_grant()
             .withf(move |permit, role| {
-                permit.actor_id() == manager.id && *permit.target() == recipient.id && *role == Role::Staff
+                permit.manager_id == manager.id && permit.recipient_id == recipient.id && *role == Role::Staff
             })
             .once()
             .returning(|permit, role| {
                 Ok(RoleGrantData {
-                    user_id: *permit.target(),
+                    user_id: permit.recipient_id,
                     role,
                     created: true,
                 })
@@ -89,7 +89,7 @@ mod tests {
         repository
             .expect_grant()
             .withf(move |permit, role| {
-                permit.actor_id() == manager.id && *permit.target() == recipient.id && *role == Role::Staff
+                permit.manager_id == manager.id && permit.recipient_id == recipient.id && *role == Role::Staff
             })
             .once()
             .returning(|_, _| Err(laravel::Error::msg("role grant failed")));

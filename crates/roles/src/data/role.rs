@@ -3,7 +3,8 @@
 use laravel::{Enum, str::Ulid};
 use serde::{Deserialize, Serialize};
 
-use crate::{AccountRoles, GrantRoles, Requirement};
+use super::role_grant::RoleGrantGuard;
+use crate::{AccountRoles, Requirement};
 
 /// Roles that can be assigned independently to an account.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum, sqlx::Type)]
@@ -69,12 +70,12 @@ pub struct RolePolicy;
 impl RolePolicy {
     /// Only managers may access role assignment routes.
     pub fn grant_any(actor: &AccountRoles) -> bool {
-        GrantRoles::allows_actor(actor)
+        RoleGrantGuard::allows_actor(actor)
     }
 
     /// Managers may assign roles to accounts other than their own.
     pub fn grant(actor: &AccountRoles, recipient: Ulid) -> bool {
-        GrantRoles::allows_recipient(actor, recipient)
+        RoleGrantGuard::allows_recipient(actor, recipient)
     }
 }
 
@@ -82,8 +83,11 @@ impl RolePolicy {
 mod tests {
     use laravel::{auth::Authorizable, http::StatusCode, routing::Params, str::ulid};
 
-    use super::{AccountRoles, GrantRoles, Role, RolePolicy};
-    use crate::testing::{fixtures::TestAccount, request_user};
+    use super::{AccountRoles, Role, RolePolicy};
+    use crate::{
+        GrantRoles,
+        testing::{fixtures::TestAccount, request_user},
+    };
 
     /// The grant policy and permit agree on the role and the exact recipient.
     #[laravel::test]
@@ -95,8 +99,8 @@ mod tests {
         for (roles, expected_for_other) in [
             (vec![], forbidden),
             (vec![Role::Staff], forbidden),
-            (vec![Role::Manager], Ok(other_id)),
-            (vec![Role::Staff, Role::Manager], Ok(other_id)),
+            (vec![Role::Manager], Ok((account.id, other_id))),
+            (vec![Role::Staff, Role::Manager], Ok((account.id, other_id))),
         ] {
             let actor = request_user(account.clone(), roles);
             let membership: &AccountRoles = actor.as_ref();
@@ -125,12 +129,12 @@ mod tests {
                 let policy = membership
                     .authorize(RolePolicy::grant, recipient)
                     .await
-                    .map(|()| recipient)
+                    .map(|()| (account.id, recipient))
                     .map_err(|e| e.status());
                 let permit = actor
                     .permit::<GrantRoles>(Ok(Params(recipient)))
                     .await
-                    .map(|permit| *permit.target())
+                    .map(|permit| (permit.manager_id, permit.recipient_id))
                     .map_err(|e| e.status());
 
                 assert_eq!(policy, expected, "policy for {:?} and {recipient}", actor.roles());

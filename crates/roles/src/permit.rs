@@ -32,25 +32,18 @@ pub trait Policy: Sized + Send + Sync + 'static {
 /// Proof that the signed-in actor was authorized for this action.
 #[derive(Debug)]
 pub struct Permit<P: Policy> {
-    /// The authenticated account for which the policy was checked.
-    actor_id: Ulid,
-
-    /// The input for which the policy granted access.
-    target: P::Target,
+    /// The data returned by the successful policy check.
+    approved: P::Target,
 
     /// Prevents conversion to proof of another action through lifetime subtyping.
     requirement: PhantomData<fn(P) -> P>,
 }
 
-impl<P: Policy> Permit<P> {
-    /// The authenticated account for which this permit was issued.
-    pub(crate) fn actor_id(&self) -> Ulid {
-        self.actor_id
-    }
+impl<P: Policy> Deref for Permit<P> {
+    type Target = P::Target;
 
-    /// The exact target approved for this action.
-    pub fn target(&self) -> &P::Target {
-        &self.target
+    fn deref(&self) -> &Self::Target {
+        &self.approved
     }
 }
 
@@ -59,17 +52,6 @@ impl<P: Policy> Permit<P> {
 pub struct WithQuery<Q> {
     /// The query approved by the policy.
     pub query: Q,
-}
-
-impl<P, Q> Deref for Permit<P>
-where
-    P: Policy<Target = WithQuery<Q>>,
-{
-    type Target = WithQuery<Q>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.target
-    }
 }
 
 /// Role assignments loaded for one authenticated account on this request.
@@ -114,11 +96,10 @@ impl<U> RequestUser<U> {
     where
         Self: AsRef<P::Actor>,
     {
-        let target = P::authorize(self.as_ref(), input).await?;
+        let approved = P::authorize(self.as_ref(), input).await?;
 
         Ok(Permit {
-            actor_id: self.membership.id,
-            target,
+            approved,
             requirement: PhantomData,
         })
     }
