@@ -7,6 +7,7 @@ publish = false
 
 [dependencies]
 laravel-rust = { version = "0.1", default-features = false, features = ["database-postgres"] }
+serde = { version = "1", features = ["derive"] }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_only)'] }

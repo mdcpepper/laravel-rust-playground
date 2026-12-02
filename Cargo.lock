@@ -4476,6 +4476,7 @@ name = "users"
 version = "0.1.0"
 dependencies = [
  "laravel-rust",
+ "serde",
 ]
 
 [[package]]
