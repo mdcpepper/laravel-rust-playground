@@ -60,7 +60,7 @@ impl RolesService {
 mod tests {
     use super::RolesService;
     use crate::{
-        GrantRolePermit, Role,
+        All, DifferentRecipient, IsManager, Role,
         testing::fixtures::{TestAccount, roles_app},
     };
     use laravel::{db, routing::Params, testing::prelude::*};
@@ -75,8 +75,8 @@ mod tests {
             .insert(db::values! { user_id: manager.id, role: Role::Manager })
             .await?;
         let roles = service.roles(manager.id).await?;
-        let permit: GrantRolePermit = crate::testing::request_user(manager.clone(), roles)
-            .permit(Ok(Params(target.id)))
+        let permit = crate::testing::request_user(manager.clone(), roles)
+            .permit::<All<IsManager, DifferentRecipient>>(Ok(Params(target.id)))
             .await?;
         db::table("user_roles")
             .filter(db::col("user_id").eq(manager.id))

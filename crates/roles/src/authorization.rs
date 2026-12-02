@@ -4,6 +4,7 @@ use std::marker::PhantomData;
 
 use laravel::{
     auth::{Authenticatable, Authorizable},
+    routing::Params,
     str::Ulid,
 };
 
@@ -64,13 +65,36 @@ impl Requirement for IsManager {
     }
 }
 
-/// Requires both conditions to hold for the same account. Either condition can itself be an `All`.
+/// Requires the recipient to be an account other than the actor.
+#[derive(Debug)]
+pub enum DifferentRecipient {}
+
+impl DifferentRecipient {
+    /// Compares the recipient with the authenticated account.
+    fn is_satisfied_by(actor: &AccountRoles, recipient: Ulid) -> bool {
+        actor.id != recipient
+    }
+}
+
+/// Requires both conditions for the same actor, optionally with a recipient.
 #[derive(Debug)]
 pub struct All<A, B>(PhantomData<(A, B)>);
 
 impl<A: Requirement, B: Requirement> Requirement for All<A, B> {
     fn is_satisfied_by(roles: &[Role]) -> bool {
         A::is_satisfied_by(roles) && B::is_satisfied_by(roles)
+    }
+}
+
+impl<R: Requirement> All<R, DifferentRecipient> {
+    /// Checks the actor's roles before resolving the recipient.
+    pub(crate) fn allows_actor(actor: &AccountRoles) -> bool {
+        R::is_satisfied_by(&actor.roles)
+    }
+
+    /// Checks the actor's roles and their relationship to this recipient.
+    pub(crate) fn allows_recipient(actor: &AccountRoles, recipient: Ulid) -> bool {
+        Self::allows_actor(actor) && DifferentRecipient::is_satisfied_by(actor, recipient)
     }
 }
 
@@ -175,6 +199,24 @@ impl<R: Requirement + Send + Sync + 'static> Policy for R {
         actor
             .authorize(|account: &AccountRoles| R::is_satisfied_by(&account.roles), ())
             .await
+    }
+}
+
+impl<R: Requirement + Send + Sync + 'static> Policy for All<R, DifferentRecipient> {
+    type Actor = AccountRoles;
+    type Input = laravel::Result<Params<Ulid>>;
+    type Target = Ulid;
+
+    async fn authorize(actor: &AccountRoles, input: Self::Input) -> laravel::Result<Ulid> {
+        let recipient = match input {
+            Ok(Params(recipient)) => recipient,
+            Err(error) => {
+                actor.authorize(Self::allows_actor, ()).await?;
+                return Err(error);
+            }
+        };
+        actor.authorize(Self::allows_recipient, recipient).await?;
+        Ok(recipient)
     }
 }
 

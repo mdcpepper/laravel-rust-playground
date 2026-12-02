@@ -1,9 +1,9 @@
 //! Account roles and the permissions they grant.
 
-use laravel::{Enum, auth::Authorizable, routing::Params, str::Ulid};
+use laravel::{Enum, str::Ulid};
 use serde::{Deserialize, Serialize};
 
-use crate::{AccountRoles, IsManager, Permit, Policy, Requirement};
+use crate::{AccountRoles, All, DifferentRecipient, IsManager, Permit};
 
 /// Roles that can be assigned independently to an account.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum, sqlx::Type)]
@@ -39,36 +39,63 @@ pub struct RolePolicy;
 impl RolePolicy {
     /// Only managers may access role assignment routes.
     pub fn grant_any(actor: &AccountRoles) -> bool {
-        IsManager::is_satisfied_by(&actor.roles)
+        GrantRoles::allows_actor(actor)
     }
 
     /// Managers may assign roles to accounts other than their own.
     pub fn grant(actor: &AccountRoles, recipient: Ulid) -> bool {
-        Self::grant_any(actor) && actor.id != recipient
+        GrantRoles::allows_recipient(actor, recipient)
     }
 }
 
-/// A role grant authorized for a specific recipient.
-#[derive(Debug)]
-pub struct GrantRoles;
-
-impl Policy for GrantRoles {
-    type Actor = AccountRoles;
-    type Input = laravel::Result<Params<Ulid>>;
-    type Target = Ulid;
-
-    async fn authorize(actor: &AccountRoles, input: Self::Input) -> laravel::Result<Ulid> {
-        let recipient = match input {
-            Ok(Params(recipient)) => recipient,
-            Err(error) => {
-                actor.authorize(RolePolicy::grant_any, ()).await?;
-                return Err(error);
-            }
-        };
-        actor.authorize(RolePolicy::grant, recipient).await?;
-        Ok(recipient)
-    }
-}
+/// Granting a role requires a manager acting on another account.
+pub type GrantRoles = All<IsManager, DifferentRecipient>;
 
 /// Proof of a manager's authority to grant roles to the authorized recipient.
+///
+/// A manager-only permit cannot authorize a grant.
+///
+/// ```compile_fail,E0308
+/// # use laravel::db::AnyTransaction;
+/// # use roles::{IsManager, Permit, Role, RolesService};
+/// # async fn grant(service: &RolesService, manager: &Permit<IsManager>, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+/// service.grant_role(manager, tx, Role::Staff).await?;
+/// # Ok(())
+/// # }
+/// ```
+///
+/// A different recipient does not confer manager authority.
+///
+/// ```compile_fail,E0308
+/// # use laravel::db::AnyTransaction;
+/// # use roles::{All, DifferentRecipient, IsStaff, Permit, Role, RolesService};
+/// # async fn grant(service: &RolesService, staff: &Permit<All<IsStaff, DifferentRecipient>>, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+/// service.grant_role(staff, tx, Role::Staff).await?;
+/// # Ok(())
+/// # }
+/// ```
 pub type GrantRolePermit = Permit<GrantRoles>;
+
+#[cfg(test)]
+mod tests {
+    use laravel::str::ulid;
+
+    use super::{AccountRoles, Role, RolePolicy};
+
+    /// Grant access depends on both the actor's role and the selected recipient.
+    #[test]
+    fn grant_policy_requires_a_manager_and_a_different_recipient() {
+        let actor_id = ulid();
+        let other_id = ulid();
+
+        for (role, may_grant) in [(Role::Staff, false), (Role::Manager, true)] {
+            let actor = AccountRoles {
+                id: actor_id,
+                roles: vec![role],
+            };
+            assert_eq!(RolePolicy::grant_any(&actor), may_grant, "role {role:?}");
+            assert_eq!(RolePolicy::grant(&actor, other_id), may_grant, "role {role:?}");
+            assert!(!RolePolicy::grant(&actor, actor_id), "self-grant for {role:?}");
+        }
+    }
+}

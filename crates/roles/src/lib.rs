@@ -17,7 +17,7 @@ use laravel::{
 };
 
 pub use authorization::{
-    AccountRoles, All, CanListUsers, IsManager, IsStaff, Permit, Policy, RequestUser, Requirement,
+    AccountRoles, All, CanListUsers, DifferentRecipient, IsManager, IsStaff, Permit, Policy, RequestUser, Requirement,
 };
 pub(crate) use data::Permission;
 pub use data::{GrantRolePermit, GrantRoles, Role, RoleGrantData, RolePolicy};
