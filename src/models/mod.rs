@@ -1,3 +1,1 @@
-mod user;
-
-pub use user::{User, UserFactory};
+pub use users::{User, UserFactory};
