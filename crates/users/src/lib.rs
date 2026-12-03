@@ -4,6 +4,7 @@
 
 mod data;
 pub mod http;
+mod password;
 mod repository;
 #[path = "../database/seeders/mod.rs"]
 pub mod seeders;
@@ -21,6 +22,7 @@ use laravel::{
 };
 
 pub use data::{UserData, UserEmail, UserName, UsersPage};
+pub use password::AccountPassword;
 pub use service::UsersService;
 pub use user::{ApprovedUsersPage, ListUsers, User, UserFactory, UserPolicy};
 

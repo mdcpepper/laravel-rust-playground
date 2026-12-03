@@ -1,13 +1,15 @@
 //! The authenticatable user model, its policy for listing users, and its factory.
 
 use laravel::{
-    auth::{Authenticatable, Authorizable, RememberToken},
+    auth::{Auth, Authenticatable, Authorizable, RememberToken},
     hash::PasswordHash,
     model::{Faker, IntoCreate, create, factory, model},
     str::Ulid,
     time::Timestamp,
+    validation::InvalidInput,
 };
 
+use crate::AccountPassword;
 use roles::{Permission, Policy, UserPermissions};
 
 /// A user account that can authenticate with the application.
@@ -39,6 +41,27 @@ pub struct User {
 
     /// When the account was last updated.
     pub updated_at: Timestamp,
+}
+
+impl User {
+    /// Verifies an account's password and signs it in through the session guard.
+    ///
+    /// # Errors
+    ///
+    /// Returns a validation error for incorrect credentials, or an error if lookup or login fails.
+    pub async fn sign_in(auth: &Auth<Self>, email: &str, password: AccountPassword) -> laravel::Result<()> {
+        let user = Self::query().filter(Self::email.eq(email)).first().await?;
+        let matches = password
+            .matches(user.as_ref().map(|user| user.password.clone()))
+            .await?;
+        let Some(user) = user.filter(|_| matches) else {
+            return Err(InvalidInput::new()
+                .with("email", "These credentials do not match our records.")
+                .into());
+        };
+
+        auth.login(&user).await
+    }
 }
 
 /// A request to list one page of users.
@@ -152,13 +175,16 @@ impl UserPolicy {
 pub struct UserFactory;
 
 impl UserFactory {
+    /// Password for accounts created by this factory.
+    pub const PASSWORD: &'static str = "factory password";
+
     /// Generates a verified account with a unique email and the test password.
     fn definition(fake: &mut Faker) -> impl IntoCreate<User> {
         create!(User {
             name: fake.name(),
             email: fake.unique().email(),
             email_verified_at: laravel::now(),
-            password: "password",
+            password: AccountPassword::from(Self::PASSWORD),
         })
     }
 

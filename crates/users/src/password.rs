@@ -1,0 +1,77 @@
+//! Passwords supplied when creating an account or signing in through the session guard.
+
+use std::fmt;
+
+use argon2::{
+    Argon2, PasswordHasher, PasswordVerifier,
+    password_hash::{PasswordHash as ArgonHash, SaltString, rand_core::OsRng},
+};
+use laravel::{Newtype, hash::PasswordHash, model::FillValue, validation::InvalidInput};
+use serde::Deserialize;
+use tokio::task::spawn_blocking;
+
+/// The exact password submitted by the client. Debug output is redacted.
+#[derive(Deserialize, Newtype)]
+#[serde(transparent)]
+pub struct AccountPassword(String);
+
+impl fmt::Debug for AccountPassword {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("AccountPassword([redacted])")
+    }
+}
+
+impl From<&str> for AccountPassword {
+    fn from(password: &str) -> Self {
+        Self(password.to_owned())
+    }
+}
+
+impl FillValue<PasswordHash> for AccountPassword {
+    /// Produces the salted hash to assign to an account at registration or invitation acceptance.
+    ///
+    /// # Errors
+    ///
+    /// Returns a field error for a password outside 15–128 characters, or a hashing error.
+    async fn fill(self) -> laravel::Result<PasswordHash> {
+        if !(15..=128).contains(&self.0.chars().count()) {
+            return Err(InvalidInput::new()
+                .with("password", "The password must be between 15 and 128 characters.")
+                .into());
+        }
+
+        spawn_blocking(move || self.salted_hash()).await?
+    }
+}
+
+impl AccountPassword {
+    /// Checks the candidate against the stored hash, doing equivalent work for a missing account.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if hashing cannot run.
+    pub(crate) async fn matches(self, stored: Option<PasswordHash>) -> laravel::Result<bool> {
+        spawn_blocking(move || {
+            let Some(hash) = stored.as_ref().and_then(|value| ArgonHash::new(value.as_str()).ok()) else {
+                self.salted_hash()?;
+
+                return Ok(false);
+            };
+
+            Ok(Argon2::default().verify_password(self.0.as_bytes(), &hash).is_ok())
+        })
+        .await?
+    }
+
+    /// Hashes on the calling blocking worker using an independent salt per write.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if Argon2 cannot generate the hash.
+    fn salted_hash(&self) -> laravel::Result<PasswordHash> {
+        let salt = SaltString::generate(&mut OsRng);
+        let hash = Argon2::default().hash_password(self.0.as_bytes(), &salt)?;
+
+        Ok(PasswordHash::from(hash.to_string()))
+    }
+}

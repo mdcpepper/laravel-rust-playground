@@ -5,11 +5,10 @@ use laravel::{
     auth::Auth,
     db::{self, values},
     foundation::ApplicationBuilder,
-    hash::Password,
     model::Users,
 };
 use roles::RolesServiceProvider;
-use users::{ListUsers, User, UsersServiceProvider};
+use users::{AccountPassword, ListUsers, User, UserFactory, UsersServiceProvider};
 
 mod actor;
 pub(super) use actor::acting_user;
@@ -61,9 +60,12 @@ fn configure() -> ApplicationBuilder {
             routing.web(actor::routes);
             routing.web(|route| {
                 route.post("/test/login", async |auth: Auth<User>| -> laravel::Result<()> {
-                    auth.attempt("reader@example.com", &Password::from("password")).await?;
-
-                    Ok(())
+                    User::sign_in(
+                        &auth,
+                        "reader@example.com",
+                        AccountPassword::from(UserFactory::PASSWORD),
+                    )
+                    .await
                 });
             });
         })

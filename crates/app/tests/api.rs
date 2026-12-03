@@ -1,8 +1,8 @@
 //! Feature coverage for application API routing.
 
-use laravel::{auth::Auth, db, hash::Password, testing::prelude::*};
+use laravel::{auth::Auth, db, testing::prelude::*};
 use roles::{GrantRoles, PermissionCatalog};
-use users::{ListUsers, User};
+use users::{AccountPassword, ListUsers, User, UserFactory};
 
 /// The installed providers declare exactly the permissions in the migrated database.
 #[laravel::test]
@@ -157,8 +157,12 @@ fn app_with_login() -> Application {
         .with_routing(|routing, _| {
             routing.web(|route| {
                 route.post("/test/login", async |auth: Auth<User>| -> laravel::Result<()> {
-                    auth.attempt("manager@example.com", &Password::from("password")).await?;
-                    Ok(())
+                    User::sign_in(
+                        &auth,
+                        "manager@example.com",
+                        AccountPassword::from(UserFactory::PASSWORD),
+                    )
+                    .await
                 });
             });
         })
