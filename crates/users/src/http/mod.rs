@@ -1,4 +1,4 @@
-//! HTTP endpoints for the user directory.
+//! HTTP endpoints for listing users.
 
 pub mod handlers;
 pub mod resources;

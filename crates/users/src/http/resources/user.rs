@@ -1,20 +1,20 @@
-//! JSON fields exposed for an individual directory entry.
+//! JSON fields returned for each listed user.
 
 use laravel::str::Ulid;
 use serde::Serialize;
 
 use crate::{User, UserData};
 
-/// The account details visible to signed-in users in the directory.
+/// The account details returned for each listed user.
 #[derive(Debug, Serialize)]
 pub struct UserResource {
     /// Database ID of the listed account.
     id: Ulid,
 
-    /// Display name shown in the directory.
+    /// The listed user's display name.
     name: String,
 
-    /// Email address shown in the directory.
+    /// The listed user's email address.
     email: String,
 }
 

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT DISTINCT rp.permission\nFROM user_roles ur\nJOIN role_permissions rp ON rp.role = ur.role\nWHERE ur.user_id = $1\nORDER BY rp.permission\n",
+  "query": "SELECT DISTINCT rp.permission\nFROM user_roles ur\nJOIN role_permissions rp ON rp.role = ur.role\nWHERE ur.user_id = $1::text\nORDER BY rp.permission\n",
   "describe": {
     "columns": [
       {
@@ -17,12 +17,12 @@
     ],
     "parameters": {
       "Left": [
-        "Bpchar"
+        "Text"
       ]
     },
     "nullable": [
       false
     ]
   },
-  "hash": "90a7d4c64906fccc334b458d18b936a5e789fad30b2518acf103d28b362cce1e"
+  "hash": "b6b63d6f8f7214a5d44fe8605bc65f1a367ac56bd39c450dba0de03962845f87"
 }

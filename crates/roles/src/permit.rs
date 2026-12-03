@@ -29,6 +29,15 @@ pub trait Policy: Sized + Send + Sync + 'static {
 }
 
 /// Proof that the signed-in actor was authorized for this action.
+///
+/// A caller cannot issue an operation's permit from permission claims.
+///
+/// ```compile_fail,E0624
+/// # use roles::{Permit, Policy, UserPermissions};
+/// # async fn issue<P: Policy>(claims: &UserPermissions, input: P::Input) -> laravel::Result<Permit<P>> {
+/// Permit::<P>::issue(claims, input).await
+/// # }
+/// ```
 #[derive(Debug)]
 pub struct Permit<P: Policy> {
     /// The data returned by the successful policy check.
@@ -61,6 +70,14 @@ impl<P: Policy> Deref for Permit<P> {
 }
 
 /// Effective permissions resolved for one account at the time of an authorization check.
+///
+/// ```compile_fail,E0451
+/// # use laravel::str::Ulid;
+/// # use roles::{Permission, UserPermissions};
+/// # fn claims(id: Ulid) -> UserPermissions {
+/// UserPermissions { id, permissions: vec![Permission::GrantRoles, Permission::ListUsers] }
+/// # }
+/// ```
 #[derive(Debug)]
 pub struct UserPermissions {
     /// Account whose assignments supplied these permissions.
@@ -122,6 +139,6 @@ impl<U: Authenticatable<Id = Ulid>> ActingUser<U> {
 }
 
 /// Wraps an account obtained from the authentication guard.
-pub fn acting_user<U: Authenticatable<Id = Ulid>>(user: U) -> ActingUser<U> {
+pub(crate) fn acting_user<U: Authenticatable<Id = Ulid>>(user: U) -> ActingUser<U> {
     ActingUser { user }
 }

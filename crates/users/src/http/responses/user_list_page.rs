@@ -1,4 +1,4 @@
-//! Serialization of directory entries and their pagination metadata.
+//! Serialization of listed users and their pagination metadata.
 
 use laravel::{
     http::{IntoResponse, Json, Response},
@@ -8,12 +8,12 @@ use laravel::{
 
 use crate::{UsersPage, http::resources::UserResource};
 
-/// A JSON page of user resources with directory pagination metadata.
+/// A JSON page of users with pagination metadata.
 #[derive(Debug)]
 pub struct UserListPageResponse(Paginator<UserResource>);
 
 impl UserListPageResponse {
-    /// Collects the users on the requested page in directory order.
+    /// Collects the requested page of users in ascending ID order.
     ///
     /// # Errors
     ///

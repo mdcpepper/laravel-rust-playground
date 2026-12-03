@@ -1,6 +1,6 @@
 //! Account roles and the permissions they grant.
 
-use laravel::{Enum, str::Ulid};
+use laravel::str::Ulid;
 use serde::{Deserialize, Serialize};
 use strum::VariantArray;
 
@@ -24,29 +24,10 @@ impl RoleKey {
     }
 }
 
-impl From<Role> for RoleKey {
-    fn from(role: Role) -> Self {
-        Self::new(role.as_ref())
-    }
-}
-
-/// Roles that can be assigned independently to an account.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum, sqlx::Type, strum::AsRefStr)]
-#[serde(rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
-#[sqlx(type_name = "varchar", rename_all = "snake_case")]
-pub enum Role {
-    /// A member of staff, granted directory access at cutover.
-    Staff,
-
-    /// May grant roles to other accounts.
-    Manager,
-}
-
 /// Operations that can be granted to a role in the permission catalog.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, strum::VariantArray)]
 pub enum Permission {
-    /// Read the paginated user directory.
+    /// List users one page at a time.
     ListUsers,
 
     /// Assign roles to another account.

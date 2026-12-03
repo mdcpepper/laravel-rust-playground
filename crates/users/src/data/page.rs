@@ -1,4 +1,4 @@
-//! Streaming access to a single page of the user directory.
+//! Streaming access to a page of users.
 
 use std::{
     fmt,
@@ -10,7 +10,7 @@ use laravel::stream::{BoxStream, Stream};
 
 use super::UserData;
 
-/// A page of the user directory. Poll it to read users in ascending ID order.
+/// A page of users. Poll it to read users in ascending ID order.
 pub struct UsersPage<'tx> {
     /// Rows remaining to be read from this page.
     pub(crate) rows: BoxStream<'tx, laravel::Result<UserData>>,
@@ -21,7 +21,7 @@ pub struct UsersPage<'tx> {
     /// Maximum number of rows the repository returns on one page.
     pub(crate) per_page: u64,
 
-    /// Directory size at the time the page was requested.
+    /// Total number of users when the page was requested.
     pub(crate) total: u64,
 }
 

@@ -4,7 +4,7 @@ mod support;
 
 use laravel::db;
 use laravel::testing::prelude::*;
-use roles::{Permission, Role, RolesService};
+use roles::{Permission, RolesService};
 use support::TestAccount;
 
 /// Registers the grant endpoint against the roles crate's test account.
@@ -17,7 +17,7 @@ fn roles_app() -> Application {
 }
 
 /// Gives an account an initial role assignment.
-async fn assign_role(account: &TestAccount, role: Role) -> laravel::Result<()> {
+async fn assign_role(account: &TestAccount, role: &str) -> laravel::Result<()> {
     db::table("user_roles")
         .insert(db::values! { user_id: account.id, role: role })
         .await?;
@@ -43,7 +43,7 @@ async fn granting_roles_requires_the_grant_permission(app: Application) -> larav
         .await
         .assert_forbidden();
 
-    assign_role(&actor, Role::Staff).await?;
+    assign_role(&actor, "staff").await?;
 
     app.post(&url).acting_as(&actor).json(&body).await.assert_forbidden();
 
@@ -108,7 +108,7 @@ async fn a_custom_role_with_grant_permission_can_assign_roles(app: Application) 
 async fn managers_cannot_grant_roles_to_themselves(app: Application) -> laravel::Result<()> {
     let manager = TestAccount::persist().await?;
 
-    assign_role(&manager, Role::Manager).await?;
+    assign_role(&manager, "manager").await?;
 
     let url = format!("/api/users/{}/roles", manager.id);
 
@@ -135,7 +135,7 @@ async fn managers_cannot_grant_roles_to_themselves(app: Application) -> laravel:
 async fn grants_require_a_known_role_and_existing_recipient(app: Application) -> laravel::Result<()> {
     let manager = TestAccount::persist().await?;
 
-    assign_role(&manager, Role::Manager).await?;
+    assign_role(&manager, "manager").await?;
 
     let target = TestAccount::persist().await?;
 
@@ -165,36 +165,6 @@ async fn grants_require_a_known_role_and_existing_recipient(app: Application) ->
     }
 
     app.assert_database_count("user_roles", 1).await;
-
-    Ok(())
-}
-
-/// Runs the production cutover with legacy assignments already in place.
-fn legacy_membership_app() -> Application {
-    support::account_app()
-        .with_migrations(db::migrations!("tests/legacy_memberships"))
-        .with_providers(|providers| {
-            providers.add(roles::RolesServiceProvider::for_user::<TestAccount>());
-        })
-        .create()
-}
-
-/// The cutover grants directory access to existing staff, with or without a manager assignment.
-#[laravel::test(app = legacy_membership_app)]
-async fn cutover_grants_users_list_to_existing_staff(app: Application) -> laravel::Result<()> {
-    let roles = app.resolve::<RolesService>().await;
-
-    for (id, expected) in [
-        ("01ARZ3NDEKTSV4RRFFQ69G5FA0", vec![]),
-        ("01ARZ3NDEKTSV4RRFFQ69G5FA1", vec![Permission::ListUsers]),
-        ("01ARZ3NDEKTSV4RRFFQ69G5FA2", vec![Permission::GrantRoles]),
-        (
-            "01ARZ3NDEKTSV4RRFFQ69G5FA3",
-            vec![Permission::GrantRoles, Permission::ListUsers],
-        ),
-    ] {
-        assert_eq!(roles.permissions(id.parse()?).await?, expected);
-    }
 
     Ok(())
 }

@@ -1,4 +1,4 @@
-//! HTTP responses for directory pages.
+//! HTTP responses for listing users.
 
 mod user_list_page;
 

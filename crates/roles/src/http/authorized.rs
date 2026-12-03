@@ -8,7 +8,7 @@ use laravel::{
     str::Ulid,
 };
 
-use crate::{ActingUser, Permit, Policy, UserPermissions, permit::acting_user};
+use crate::{ActingUser, Permit, Policy, UserPermissions};
 
 /// The acting user together with the permit declared by the handler.
 #[derive(Debug)]
@@ -45,8 +45,7 @@ where
     type Rejection = laravel::Error;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> laravel::Result<Self> {
-        let Authenticated(user) = Authenticated::<U>::from_request_parts(parts, state).await?;
-        let actor = acting_user(user);
+        let actor = ActingUser::<U>::from_request_parts(parts, state).await?;
 
         let input = P::Input::from_request_parts(parts, state).await.map_err(Into::into)?;
         let permissions = match parts.extensions.get::<Arc<UserPermissions>>() {
@@ -63,6 +62,16 @@ where
     }
 }
 
+impl<U: Authenticatable<Id = Ulid>, S: Send + Sync> FromRequestParts<S> for ActingUser<U> {
+    type Rejection = laravel::Error;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> laravel::Result<Self> {
+        let Authenticated(user) = Authenticated::<U>::from_request_parts(parts, state).await?;
+
+        Ok(crate::permit::acting_user(user))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use laravel::testing::prelude::*;
@@ -70,7 +79,7 @@ mod tests {
     use crate::{
         Permission, RolesService,
         repository::MockRolesRepository,
-        testing::fixtures::{TestAccount, roles_app},
+        testing::{TestAccount, roles_app},
     };
 
     /// Multiple permit extractors for one signed-in account share its permission lookup.

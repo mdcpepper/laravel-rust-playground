@@ -1,4 +1,4 @@
-//! Checked PostgreSQL queries for directory pages.
+//! Checked PostgreSQL queries for listing users.
 
 use kernel::database::postgres_transaction;
 use laravel::{
@@ -10,10 +10,10 @@ use roles::Permit;
 use super::UsersRepository;
 use crate::{ListUsers, UserData, UsersPage};
 
-/// Number of accounts requested per directory page.
+/// Number of users requested per page.
 const PER_PAGE: u64 = 15;
 
-/// Reads the user directory from PostgreSQL.
+/// Lists users stored in PostgreSQL.
 #[derive(Debug)]
 pub(super) struct DatabaseUsersRepository;
 

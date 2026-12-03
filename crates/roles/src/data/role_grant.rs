@@ -19,6 +19,17 @@ pub struct RoleGrantData {
 
 /// The actor and recipient approved for a role grant.
 ///
+/// An account model alone cannot issue a grant permit through a test fixture.
+///
+/// ```compile_fail
+/// # use laravel::{auth::Authenticatable, routing::Params, str::Ulid};
+/// # use roles::GrantRoles;
+/// # async fn grant<U: Authenticatable<Id = Ulid>>(user: U, recipient: Ulid) -> laravel::Result<()> {
+/// roles::testing::acting_user(user).permit::<GrantRoles>(Ok(Params(recipient))).await?;
+/// # Ok(())
+/// # }
+/// ```
+///
 /// A caller cannot issue a grant permit from account IDs.
 ///
 /// ```compile_fail,E0451

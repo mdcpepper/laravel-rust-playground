@@ -14,7 +14,6 @@ sqlx = { version = "0.9", default-features = false, features = ["postgres", "mac
 
 [dev-dependencies]
 mockall = "0.15"
-roles = { path = "../roles", features = ["testing"] }
 
 [lints]
 workspace = true

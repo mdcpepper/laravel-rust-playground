@@ -45,6 +45,18 @@ impl RolesService {
 
     /// Rechecks an existing permit against current assignments and grants the role in the caller's transaction.
     ///
+    /// ```no_run
+    /// # use laravel::{db::AnyTransaction, routing::Params, str::Ulid};
+    /// # use roles::{ActingUser, GrantRoles, RoleKey, RolesService};
+    /// # async fn grant<U: laravel::auth::Authenticatable<Id = Ulid>>(
+    /// #     actor: &ActingUser<U>, recipient: Ulid, service: &RolesService, tx: &mut AnyTransaction<'_>,
+    /// # ) -> laravel::Result<()> {
+    /// let permit = actor.permit::<GrantRoles>(Ok(Params(recipient))).await?;
+    /// service.grant_role(&permit, tx, RoleKey::new("auditor")).await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
     /// The HTTP handler is internal to the authenticated route.
     ///
     /// ```compile_fail,E0603
@@ -55,9 +67,9 @@ impl RolesService {
     ///
     /// ```compile_fail,E0308
     /// # use laravel::db::AnyTransaction;
-    /// # use roles::{Permission, Role, RolesService};
+    /// # use roles::{Permission, RoleKey, RolesService};
     /// # async fn grant(service: &RolesService, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-    /// service.grant_role(&Permission::GrantRoles, tx, Role::Staff).await?;
+    /// service.grant_role(&Permission::GrantRoles, tx, RoleKey::new("staff")).await?;
     /// # Ok(())
     /// # }
     /// ```
@@ -81,9 +93,9 @@ impl RolesService {
         &self,
         permit: &Permit<GrantRoles>,
         tx: &mut AnyTransaction<'_>,
-        role: impl Into<RoleKey>,
+        role: RoleKey,
     ) -> laravel::Result<RoleGrantData> {
-        self.repository.grant_role(permit, tx, role.into()).await
+        self.repository.grant_role(permit, tx, role).await
     }
 
     /// Builds a roles service backed by a mock repository.
@@ -103,11 +115,9 @@ mod tests {
     use laravel::{db, http::StatusCode, routing::Params, testing::prelude::*};
 
     use crate::{
-        GrantRoles, Permission, Role,
-        testing::{
-            acting_user,
-            fixtures::{TestAccount, roles_app, roles_app_with_manager},
-        },
+        GrantRoles, Permission, RoleKey,
+        permit::acting_user,
+        testing::{TestAccount, roles_app, roles_app_with_manager},
     };
 
     use super::RolesService;
@@ -239,7 +249,7 @@ mod tests {
 
         let service = app.resolve::<RolesService>().await;
 
-        for role in [Role::Manager, Role::Staff] {
+        for role in ["manager", "staff"] {
             db::table("user_roles")
                 .insert(db::values! { user_id: manager.id, role: role })
                 .await?;
@@ -251,11 +261,11 @@ mod tests {
 
         db::table("user_roles")
             .filter(db::col("user_id").eq(manager.id))
-            .filter(db::col("role").eq(Role::Manager))
+            .filter(db::col("role").eq("manager"))
             .delete()
             .await?;
 
-        let result = db::transaction(async |tx| service.grant_role(&permit, tx, Role::Manager).await).await;
+        let result = db::transaction(async |tx| service.grant_role(&permit, tx, RoleKey::new("manager")).await).await;
 
         assert_eq!(result.err().map(|error| error.status()), Some(StatusCode::FORBIDDEN));
 
@@ -308,11 +318,15 @@ mod tests {
 
         assert_eq!(removed.rows_affected(), 1);
 
-        let denied = service.grant_role(&delegate_permit, &mut grant, Role::Staff).await;
+        let denied = service
+            .grant_role(&delegate_permit, &mut grant, RoleKey::new("staff"))
+            .await;
 
         assert_eq!(denied.err().map(|error| error.status()), Some(StatusCode::FORBIDDEN));
 
-        let assignment = service.grant_role(&manager_permit, &mut grant, Role::Staff).await?;
+        let assignment = service
+            .grant_role(&manager_permit, &mut grant, RoleKey::new("staff"))
+            .await?;
 
         assert!(assignment.created, "manager still supplies roles.grant");
         assert_eq!(assignment.user_id, target.id);
@@ -327,7 +341,7 @@ mod tests {
         let target = TestAccount::persist().await?;
 
         db::table("user_roles")
-            .insert(db::values! { user_id: actor.id, role: Role::Manager })
+            .insert(db::values! { user_id: actor.id, role: "manager" })
             .await?;
 
         let permit = acting_user(actor.clone())
@@ -335,13 +349,13 @@ mod tests {
             .await?;
 
         db::table("role_permissions")
-            .filter(db::col("role").eq(Role::Manager))
+            .filter(db::col("role").eq("manager"))
             .filter(db::col("permission").eq(Permission::GrantRoles.key()))
             .delete()
             .await?;
 
         let service = app.resolve::<RolesService>().await;
-        let result = db::transaction(async |tx| service.grant_role(&permit, tx, Role::Staff).await).await;
+        let result = db::transaction(async |tx| service.grant_role(&permit, tx, RoleKey::new("staff")).await).await;
 
         assert_eq!(result.err().map(|e| e.status()), Some(StatusCode::FORBIDDEN));
 
@@ -381,7 +395,7 @@ mod tests {
 
         let mut grant = db::begin().await?;
 
-        service.grant_role(&permit, &mut grant, Role::Staff).await?;
+        service.grant_role(&permit, &mut grant, RoleKey::new("staff")).await?;
 
         let revocable = db::default_connection()?
             .outside_transaction()
@@ -393,7 +407,7 @@ mod tests {
         let mapping = db::default_connection()?
             .outside_transaction()
             .table("role_permissions")
-            .filter(db::col("role").eq(Role::Manager))
+            .filter(db::col("role").eq("manager"))
             .filter(db::col("permission").eq(Permission::GrantRoles.key()))
             .lock_for_update()
             .skip_locked();

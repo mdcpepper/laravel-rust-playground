@@ -1,4 +1,4 @@
-//! The authenticatable user model, its directory policy, and its factory.
+//! The authenticatable user model, its policy for listing users, and its factory.
 
 use laravel::{
     auth::{Authenticatable, Authorizable, RememberToken},
@@ -41,7 +41,17 @@ pub struct User {
     pub updated_at: Timestamp,
 }
 
-/// A request to read one page of the user directory.
+/// A request to list one page of users.
+///
+/// An account model alone cannot issue a permit to list users through a test fixture.
+///
+/// ```compile_fail
+/// # use users::{ListUsers, User};
+/// # async fn read(user: User) -> laravel::Result<()> {
+/// roles::testing::acting_user(user).permit::<ListUsers>(ListUsers { page: 1 }).await?;
+/// # Ok(())
+/// # }
+/// ```
 ///
 /// A caller cannot construct a `Permit<ListUsers>` from an approved page.
 ///
@@ -72,14 +82,14 @@ pub struct User {
 /// # }
 /// ```
 ///
-/// A directory read never authorizes a role grant.
+/// A permit to list users cannot authorize a role grant.
 ///
 /// ```compile_fail,E0308
 /// # use laravel::db::AnyTransaction;
-/// # use roles::{Permit, Role, RolesService};
+/// # use roles::{Permit, RoleKey, RolesService};
 /// # use users::ListUsers;
 /// # async fn grant(service: &RolesService, reader: &Permit<ListUsers>, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-/// service.grant_role(reader, tx, Role::Staff).await?;
+/// service.grant_role(reader, tx, RoleKey::new("staff")).await?;
 /// # Ok(())
 /// # }
 /// ```
@@ -125,7 +135,7 @@ impl Policy for ListUsers {
     }
 }
 
-/// Policies for user accounts and the directory.
+/// Policies governing who can list users.
 #[derive(Debug)]
 pub struct UserPolicy;
 
@@ -162,17 +172,16 @@ impl UserFactory {
 #[cfg(test)]
 mod tests {
     use laravel::{auth::Authorizable, http::StatusCode, testing::prelude::*};
-    use roles::testing::acting_user;
 
-    use crate::testing::{assign_reader, users_app};
+    use crate::testing::{acting_user, assign_reader, users_app};
 
     use super::{ListUsers, User, UserPolicy};
 
     /// Issuance uses current permissions each time the same acting user requests a page.
     #[laravel::test(app = users_app)]
-    async fn view_any_and_its_permit_require_users_list(_app: Application) -> laravel::Result<()> {
+    async fn view_any_and_its_permit_require_users_list(app: Application) -> laravel::Result<()> {
         let user = User::factory().create().await?;
-        let actor = acting_user(user);
+        let actor = acting_user(&app, &user).await?;
         assert_eq!(
             actor
                 .permit::<ListUsers>(ListUsers { page: 2 })

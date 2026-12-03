@@ -48,7 +48,7 @@ mod tests {
     use crate::{
         RoleGrantData, RolesService,
         repository::MockRolesRepository,
-        testing::fixtures::{TestAccount, roles_app},
+        testing::{TestAccount, roles_app},
     };
 
     /// Passes the signed-in manager, route recipient, and requested role to the repository.

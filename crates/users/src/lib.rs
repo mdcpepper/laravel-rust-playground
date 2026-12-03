@@ -1,4 +1,4 @@
-//! User accounts and directory access.
+//! User accounts and listing users.
 
 #![cfg_attr(not(test), deny(clippy::missing_errors_doc, clippy::missing_panics_doc))]
 
@@ -18,7 +18,7 @@ pub use data::{UserData, UserEmail, UserName, UsersPage};
 pub use service::UsersService;
 pub use user::{ApprovedUsersPage, ListUsers, User, UserFactory, UserPolicy};
 
-/// Registers the directory service, its read endpoint, and the user and session tables.
+/// Registers the service and endpoint for listing users, along with the user and session tables.
 #[derive(Debug, Default)]
 pub struct UsersServiceProvider;
 

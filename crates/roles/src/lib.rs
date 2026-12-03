@@ -7,15 +7,15 @@ pub mod http;
 mod permit;
 mod repository;
 mod service;
-#[cfg(any(test, feature = "testing"))]
-pub mod testing;
+#[cfg(test)]
+mod testing;
 
 use laravel::{
     auth::Authenticatable, container::Registrar, cookie::EncryptCookies, foundation::ServiceProvider,
     http::middleware::PreventRequestForgery, routing::Router, session::StartSession, str::Ulid,
 };
 
-pub use data::{GrantRoles, Permission, Role, RoleGrantData, RoleKey, RolePolicy};
+pub use data::{GrantRoles, Permission, RoleGrantData, RoleKey, RolePolicy};
 pub use http::authorized::Authorized;
 pub use permit::{ActingUser, Permit, Policy, UserPermissions};
 pub use service::RolesService;

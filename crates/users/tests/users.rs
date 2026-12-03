@@ -1,16 +1,16 @@
-//! Feature coverage for directory access.
+//! Feature tests for listing users.
 
 mod support;
 
 use laravel::{db, http::StatusCode, stream::TryStreamExt, testing::prelude::*};
 use sqlx::{Connection, PgConnection, Postgres};
 
-use support::{domain_app, revocation_app, with_roles};
+use support::{acting_user, assign_role, domain_app, revocation_app};
 
-use roles::{Permission, Role, testing::acting_user};
+use roles::Permission;
 use users::{ListUsers, User, UsersService};
 
-/// Checks that a guest receives a 401 response without directory data.
+/// A guest who tries to list users receives a 401 response without user data.
 #[laravel::test(app = domain_app)]
 async fn guests_cannot_list_users(app: Application) {
     app.get("/api/users")
@@ -19,7 +19,7 @@ async fn guests_cannot_list_users(app: Application) {
         .assert_json_missing_path("data");
 }
 
-/// A signed-in user with no role assignments has no directory access.
+/// A signed-in user with no role assignments cannot list users.
 #[laravel::test(app = domain_app)]
 async fn users_without_roles_cannot_list_users(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
@@ -36,12 +36,12 @@ async fn users_without_roles_cannot_list_users(app: Application) -> laravel::Res
     Ok(())
 }
 
-/// Staff membership supplies the migrated directory permission.
+/// The seeded staff role grants permission to list users.
 #[laravel::test(app = domain_app)]
 async fn staff_can_list_users_without_being_managers(app: Application) -> laravel::Result<()> {
     let staff = User::factory().create().await?;
 
-    with_roles(&staff, &[Role::Staff]).await?;
+    assign_role(&staff, "staff").await?;
 
     app.get("/api/users")
         .acting_as(&staff)
@@ -52,12 +52,12 @@ async fn staff_can_list_users_without_being_managers(app: Application) -> larave
     Ok(())
 }
 
-/// Manager authority alone permits grants but does not permit directory reads.
+/// A manager needs a separate permission to list users.
 #[laravel::test(app = domain_app)]
 async fn managers_without_staff_membership_cannot_list_users(app: Application) -> laravel::Result<()> {
     let manager = User::factory().create().await?;
 
-    with_roles(&manager, &[Role::Manager]).await?;
+    assign_role(&manager, "manager").await?;
 
     app.get("/api/users")
         .acting_as(&manager)
@@ -68,7 +68,7 @@ async fn managers_without_staff_membership_cannot_list_users(app: Application) -
     Ok(())
 }
 
-/// Reuses the session cookie from login to read two consecutive directory pages.
+/// Reuses the session cookie from login to read two consecutive pages of users.
 #[laravel::test(app = domain_app)]
 async fn a_custom_role_with_users_list_can_read_consecutive_pages(app: Application) -> laravel::Result<()> {
     let reader = User::factory().create().email("reader@example.com").await?;
@@ -80,12 +80,12 @@ async fn a_custom_role_with_users_list_can_read_consecutive_pages(app: Applicati
     accounts.push(reader);
     accounts.sort_by_key(|account| account.id);
 
-    let directory: Vec<_> = accounts
+    let expected_users: Vec<_> = accounts
         .iter()
         .map(|user| json!({ "id": user.id.to_string(), "name": user.name, "email": user.email }))
         .collect();
 
-    let (first_page, second_page) = directory.split_at(15);
+    let (first_page, second_page) = expected_users.split_at(15);
 
     let login = app.post("/test/login").await;
 
@@ -108,7 +108,7 @@ async fn a_custom_role_with_users_list_can_read_consecutive_pages(app: Applicati
     Ok(())
 }
 
-/// Grants directory access through a role created after cutover.
+/// Grants permission to list users through a newly created role.
 async fn assign_custom_reader(user: &User, role: &str) -> laravel::Result<()> {
     db::table("roles").insert(db::values! { key: role }).await?;
 
@@ -130,7 +130,10 @@ async fn an_unknown_permission_after_issuance_fails_the_list_users_read(app: App
 
     assign_custom_reader(&reader, "auditor").await?;
 
-    let permit = acting_user(reader).permit::<ListUsers>(ListUsers { page: 1 }).await?;
+    let permit = acting_user(&app, &reader)
+        .await?
+        .permit::<ListUsers>(ListUsers { page: 1 })
+        .await?;
 
     db::table("permissions")
         .insert(db::values! { key: "unrecognized" })
@@ -159,7 +162,7 @@ async fn an_unknown_permission_after_issuance_fails_the_list_users_read(app: App
 async fn revoking_users_list_allows_an_open_page_to_finish(app: Application) -> laravel::Result<()> {
     let reader = User::query().first_or_fail().await?;
 
-    let actor = acting_user(reader.clone());
+    let actor = acting_user(&app, &reader).await?;
 
     let service = app.resolve::<UsersService>().await;
 

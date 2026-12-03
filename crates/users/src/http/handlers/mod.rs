@@ -1,4 +1,4 @@
-//! HTTP handlers for the user directory.
+//! HTTP handlers for listing users.
 
 mod list;
 

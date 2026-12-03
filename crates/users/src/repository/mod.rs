@@ -1,4 +1,4 @@
-//! Storage for the user directory.
+//! Storage for listing users.
 
 mod database;
 
@@ -7,7 +7,7 @@ use roles::Permit;
 
 use crate::{ListUsers, UsersPage};
 
-/// Selects the source of account data for the directory service.
+/// Selects the source of account data for listing users.
 #[derive(Debug, Default)]
 pub(super) enum Repository {
     /// Reads accounts from the application's database.
@@ -19,9 +19,9 @@ pub(super) enum Repository {
     Mock(MockUsersRepository),
 }
 
-/// Reads user accounts for the directory.
+/// Lists user accounts.
 pub(super) trait UsersRepository {
-    /// Returns the approved directory page in ascending ID order.
+    /// Returns the approved page of users in ascending ID order.
     ///
     /// # Errors
     ///
@@ -54,7 +54,7 @@ impl Repository {
 
 #[cfg(test)]
 mockall::mock! {
-    /// Supplies directory pages for HTTP tests.
+    /// Supplies pages of users for HTTP tests.
     #[derive(Debug)]
     pub(super) UsersRepository {
         /// Supplies a page of test rows independent of the database cursor's lifetime.

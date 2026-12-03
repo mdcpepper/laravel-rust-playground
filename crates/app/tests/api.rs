@@ -1,7 +1,7 @@
 //! Feature coverage for application API routing.
 
 use laravel::{auth::Auth, db, hash::Password, testing::prelude::*};
-
+use roles::Permission;
 use users::User;
 
 /// Checks that the version in the JSON response matches the linked framework.
@@ -19,15 +19,7 @@ async fn a_session_authenticates_requests_to_both_domain_providers(app: Applicat
     let manager = User::factory().create().email("manager@example.com").await?;
     let recipient = User::factory().create().await?;
 
-    db::table("roles")
-        .insert(db::values! { key: "directory-reader" })
-        .await?;
-
-    db::table("role_permissions")
-        .insert(db::values! { role: "directory-reader", permission: roles::Permission::ListUsers.key() })
-        .await?;
-
-    for role in [roles::Role::Staff, roles::Role::Manager] {
+    for role in ["staff", "manager"] {
         db::table("user_roles")
             .insert(db::values! { user_id: manager.id, role: role })
             .await?;
@@ -54,17 +46,83 @@ async fn a_session_authenticates_requests_to_both_domain_providers(app: Applicat
 
     app.post(&grants)
         .with_cookies_from(&login)
-        .json(json!({ "role": "directory-reader" }))
-        .await
-        .assert_status(201);
-
-    app.post(&grants)
-        .with_cookies_from(&login)
-        .json(json!({ "role": "manager" }))
+        .json(json!({ "role": "staff" }))
         .await
         .assert_status(201);
 
     app.get("/api/users").acting_as(&recipient).await.assert_ok();
+
+    Ok(())
+}
+
+/// A granted role keeps both permissions across a rename and loses each as its mapping is removed.
+#[laravel::test]
+async fn granted_permissions_follow_a_role_through_rename_and_revocation(app: Application) -> laravel::Result<()> {
+    let manager = User::factory().create().await?;
+    let delegate = User::factory().create().await?;
+    let target = User::factory().create().await?;
+
+    let grant = format!("/api/users/{}/roles", target.id);
+
+    db::table("user_roles")
+        .insert(db::values! { user_id: manager.id, role: "manager" })
+        .await?;
+
+    db::table("roles").insert(db::values! { key: "operators" }).await?;
+
+    for permission in [Permission::ListUsers, Permission::GrantRoles] {
+        db::table("role_permissions")
+            .insert(db::values! { role: "operators", permission: permission.key() })
+            .await?;
+    }
+
+    app.get("/api/users").acting_as(&delegate).await.assert_forbidden();
+
+    app.post(format!("/api/users/{}/roles", delegate.id))
+        .acting_as(&manager)
+        .json(json!({ "role": "operators" }))
+        .await
+        .assert_status(201);
+
+    app.get("/api/users").acting_as(&delegate).await.assert_ok();
+
+    db::table("roles")
+        .filter(db::col("key").eq("operators"))
+        .update(db::values! { key: "coordinators" })
+        .await?;
+
+    app.get("/api/users").acting_as(&delegate).await.assert_ok();
+
+    let mappings = db::table("role_permissions").filter(db::col("role").eq("coordinators"));
+
+    mappings
+        .clone()
+        .filter(db::col("permission").eq(Permission::ListUsers.key()))
+        .delete()
+        .await?;
+
+    app.get("/api/users")
+        .acting_as(&delegate)
+        .await
+        .assert_forbidden()
+        .assert_json_missing_path("data");
+
+    app.post(&grant)
+        .acting_as(&delegate)
+        .json(json!({ "role": "staff" }))
+        .await
+        .assert_status(201);
+
+    mappings
+        .filter(db::col("permission").eq(Permission::GrantRoles.key()))
+        .delete()
+        .await?;
+
+    app.post(&grant)
+        .acting_as(&delegate)
+        .json(json!({ "role": "manager" }))
+        .await
+        .assert_forbidden();
 
     Ok(())
 }

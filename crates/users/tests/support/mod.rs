@@ -1,4 +1,4 @@
-//! HTTP fixtures for the user directory suite.
+//! HTTP fixtures for listing users.
 
 use laravel::{
     Application,
@@ -8,15 +8,18 @@ use laravel::{
     hash::Password,
     model::Users,
 };
-use roles::{Role, RolesServiceProvider};
+use roles::RolesServiceProvider;
 use users::{User, UsersServiceProvider};
+
+mod actor;
+pub(super) use actor::acting_user;
 
 /// Boots the domain providers with database sessions and a test login route.
 pub(super) fn domain_app() -> Application {
     configure().create()
 }
 
-/// Boots the directory tests with committed fixtures visible to the revoking session.
+/// Runs the listing tests with committed fixtures visible to the revoking session.
 pub(super) fn revocation_app() -> Application {
     configure().seed_once(revocation_roles).create()
 }
@@ -55,6 +58,7 @@ fn configure() -> ApplicationBuilder {
         .refresh_database()
         .with_env("SESSION_DRIVER", "database")
         .with_routing(|routing, _| {
+            routing.web(actor::routes);
             routing.web(|route| {
                 route.post("/test/login", async |auth: Auth<User>| -> laravel::Result<()> {
                     auth.attempt("reader@example.com", &Password::from("password")).await?;
@@ -65,18 +69,15 @@ fn configure() -> ApplicationBuilder {
         })
 }
 
-/// Provisions initial role assignments in the isolated test database.
+/// Provisions a role assignment in the isolated test database.
 ///
 /// # Errors
 ///
-/// Returns the database error if inserting the assignments fails.
-pub(super) async fn with_roles(user: &User, roles: &[Role]) -> laravel::Result<()> {
-    let rows = roles
-        .iter()
-        .map(|role| values! { user_id: user.id, role: *role })
-        .collect::<Vec<_>>();
-
-    db::table("user_roles").insert(rows).await?;
+/// Returns the database error if inserting the assignment fails.
+pub(super) async fn assign_role(user: &User, role: &str) -> laravel::Result<()> {
+    db::table("user_roles")
+        .insert(values! { user_id: user.id, role: role })
+        .await?;
 
     Ok(())
 }

@@ -1,4 +1,4 @@
-//! Conversion from stored accounts to directory entries.
+//! Account data returned when listing users.
 
 use laravel::str::Ulid;
 
@@ -6,7 +6,7 @@ use crate::User;
 
 use super::{UserEmail, UserName};
 
-/// The account details returned by the user directory repository.
+/// The account details returned when listing users.
 #[derive(Debug)]
 pub struct UserData {
     /// The account's ULID.

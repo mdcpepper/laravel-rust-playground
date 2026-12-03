@@ -1,4 +1,4 @@
-//! Application operations for the user directory.
+//! Application service for listing users.
 
 use laravel::db::AnyTransaction;
 use roles::Permit;
@@ -8,15 +8,15 @@ use crate::{ListUsers, UsersPage, repository::Repository};
 #[cfg(test)]
 use crate::repository::MockUsersRepository;
 
-/// Provides authorized reads of the user directory.
+/// Lists users for an authorized actor.
 #[derive(Debug, Default)]
 pub struct UsersService {
-    /// Storage for the user directory.
+    /// Storage for listing users.
     repository: Repository,
 }
 
 impl UsersService {
-    /// Counts the directory and returns a stream of up to 15 users in ascending ID order.
+    /// Counts users and streams up to 15 in ascending ID order.
     /// Checks `users.list` once before counting. An open page can finish after revocation.
     /// Page numbers start at 1. Drop the page to use the transaction for another query.
     ///
@@ -85,28 +85,27 @@ impl UsersService {
     }
 }
 
-/// Exercises directory ordering, lazy row reads, and pagination bounds.
+/// Tests ordering, lazy row reads, and pagination bounds when listing users.
 #[cfg(test)]
 mod tests {
     use laravel::{db, stream::TryStreamExt, testing::prelude::*};
 
-    use roles::testing::acting_user;
-
     use crate::{
         ListUsers, User,
-        testing::{assign_reader, users_app},
+        testing::{acting_user, assign_reader, users_app},
     };
 
     use super::UsersService;
 
     /// Reads the second page directly from the service after filling the first page.
     #[laravel::test(app = users_app)]
-    async fn the_users_service_lists_accounts_without_an_http_request(app: Application) -> laravel::Result<()> {
+    async fn list_users_returns_the_approved_page(app: Application) -> laravel::Result<()> {
         let reader = User::factory().create().await?;
 
         assign_reader(&reader).await?;
 
-        let permit = acting_user(reader.clone())
+        let permit = acting_user(&app, &reader)
+            .await?
             .permit::<ListUsers>(ListUsers { page: 2 })
             .await?;
 
@@ -143,7 +142,7 @@ mod tests {
 
     /// Reads a caller's uncommitted account, then checks it disappears on rollback.
     #[laravel::test(app = users_app)]
-    async fn directory_count_and_rows_use_the_callers_transaction(app: Application) -> laravel::Result<()> {
+    async fn list_users_counts_and_reads_in_the_callers_transaction(app: Application) -> laravel::Result<()> {
         let service = app.resolve::<UsersService>().await;
 
         let mut tx = db::default_connection()?.outside_transaction().begin().await?;
@@ -154,7 +153,8 @@ mod tests {
 
                 assign_reader(&user).await?;
 
-                let permit = acting_user(user.clone())
+                let permit = acting_user(&app, &user)
+                    .await?
                     .permit::<ListUsers>(ListUsers { page: 1 })
                     .await?;
 
@@ -177,14 +177,17 @@ mod tests {
 
     /// Replaces an account after opening the page and expects the stream to yield its replacement.
     #[laravel::test(app = users_app)]
-    async fn directory_rows_are_read_when_the_page_is_polled(app: Application) -> laravel::Result<()> {
+    async fn list_users_reads_rows_when_the_page_is_polled(app: Application) -> laravel::Result<()> {
         let reader = User::factory().create().await?;
 
         assign_reader(&reader).await?;
 
         let reader_id = reader.id;
 
-        let permit = acting_user(reader).permit::<ListUsers>(ListUsers { page: 1 }).await?;
+        let permit = acting_user(&app, &reader)
+            .await?
+            .permit::<ListUsers>(ListUsers { page: 1 })
+            .await?;
 
         let original = User::factory().create().await?;
 
@@ -212,14 +215,14 @@ mod tests {
         .await
     }
 
-    /// Checks that zero selects the first page and an oversized page keeps the directory total.
+    /// Checks that zero selects the first page and an oversized page keeps the total user count.
     #[laravel::test(app = users_app)]
-    async fn out_of_range_page_numbers_keep_the_directory_pagination_bounds(app: Application) -> laravel::Result<()> {
+    async fn list_users_clamps_out_of_range_page_numbers(app: Application) -> laravel::Result<()> {
         let user = User::factory().create().await?;
 
         assign_reader(&user).await?;
 
-        let actor = acting_user(user.clone());
+        let actor = acting_user(&app, &user).await?;
         let service = app.resolve::<UsersService>().await;
 
         let first_page = actor.permit::<ListUsers>(ListUsers { page: 0 }).await?;

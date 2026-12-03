@@ -1,4 +1,4 @@
-//! Account values and directory pages.
+//! Account values and paginated lists of users.
 
 mod email;
 mod name;
