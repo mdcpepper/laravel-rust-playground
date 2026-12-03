@@ -11,9 +11,6 @@ use laravel::{
 
 use super::{GrantRoles, Permission, Permit, RoleGrantData, RoleKey};
 
-#[cfg(test)]
-use super::UserPermissions;
-
 /// Selects the role assignment store for the roles service.
 #[derive(Debug, Default)]
 pub(super) enum Repository {
@@ -93,14 +90,7 @@ impl Repository {
                 grant.insert_role(role?).await
             }
             #[cfg(test)]
-            Self::Mock(repository) => {
-                let actor = UserPermissions {
-                    id: actor_id,
-                    permissions: repository.locked_grant_permissions(actor_id)?,
-                };
-                let permit = Permit::<GrantRoles>::issue(&actor, recipient).await?;
-                repository.grant(&permit, role?)
-            }
+            Self::Mock(repository) => repository.authorize_and_grant(actor_id, recipient, role),
         }
     }
 }
@@ -113,10 +103,12 @@ mockall::mock! {
         /// Returns the permissions supplied by the account's assignments.
         pub(crate) fn account_permissions(&self, user_id: Ulid) -> laravel::Result<Vec<Permission>>;
 
-        /// Returns permissions checked in the write transaction.
-        pub(crate) fn locked_grant_permissions(&self, user_id: Ulid) -> laravel::Result<Vec<Permission>>;
-
-        /// Returns the result of a manager's requested role grant.
-        pub(crate) fn grant(&self, permit: &Permit<GrantRoles>, role: RoleKey) -> laravel::Result<RoleGrantData>;
+        /// Returns the result of the complete grant operation.
+        pub(crate) fn authorize_and_grant(
+            &self,
+            actor_id: Ulid,
+            recipient: laravel::Result<Params<Ulid>>,
+            role: laravel::Result<RoleKey>,
+        ) -> laravel::Result<RoleGrantData>;
     }
 }

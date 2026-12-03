@@ -131,6 +131,7 @@ impl<U: Authenticatable<Id = Ulid>> ActingUser<U> {
     pub async fn permissions(&self) -> laravel::Result<UserPermissions> {
         let id = self.user.auth_id();
         let service = laravel::resolve::<RolesService>().await?;
+
         Ok(UserPermissions {
             id,
             permissions: service.permissions(id).await?,

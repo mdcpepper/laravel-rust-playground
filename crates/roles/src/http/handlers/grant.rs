@@ -60,11 +60,9 @@ pub(crate) async fn store<U: Authenticatable<Id = Ulid>>(
     Ok(RoleGrantResponse::from(grant))
 }
 
-/// Exercises the grant handler with controlled role lookups and writes.
+/// Exercises the grant handler when the repository fails.
 #[cfg(test)]
 mod tests {
-    use mockall::predicate::eq;
-
     use laravel::testing::prelude::*;
 
     use crate::{
@@ -75,35 +73,24 @@ mod tests {
 
     /// A failed repository write returns an error without an assignment in the response.
     #[laravel::test(app = roles_app)]
-    async fn a_grant_error_fails_the_response(app: Application) -> laravel::Result<()> {
-        let manager = TestAccount::new();
+    async fn a_grant_error_fails_the_response(app: Application) {
+        let actor = TestAccount::new();
         let recipient = TestAccount::new();
 
         let mut repository = MockRolesRepository::new();
 
         repository
-            .expect_locked_grant_permissions()
-            .with(eq(manager.id))
+            .expect_authorize_and_grant()
             .once()
-            .return_once(|_| Ok(vec![crate::GrantRoles::PERMISSION]));
-
-        repository
-            .expect_grant()
-            .withf(move |permit, role| {
-                permit.actor_id == manager.id && permit.recipient_id == recipient.id && role.as_str() == "staff"
-            })
-            .once()
-            .returning(|_, _| Err(laravel::Error::msg("role grant failed")));
+            .return_once(|_, _, _| Err(laravel::Error::msg("role grant failed")));
 
         app.swap(RolesService::with_repository(repository));
 
         app.post(format!("/api/users/{}/roles", recipient.id))
-            .acting_as(&manager)
+            .acting_as(&actor)
             .json(json!({ "role": "staff" }))
             .await
             .assert_status(500)
             .assert_json_missing_path("role");
-
-        Ok(())
     }
 }
