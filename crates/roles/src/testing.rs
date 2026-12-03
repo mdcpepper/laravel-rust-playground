@@ -18,7 +18,7 @@ pub(crate) const VIEW_REPORTS: Permission = Permission::new("reports.view");
 
 /// Runs the roles tests with the account fixture and production roles migrations.
 pub(crate) fn roles_app() -> Application {
-    configure().create()
+    configure().seed_once(support::test_roles).create()
 }
 
 /// Seeds committed assignments so two database sessions can access the same roles.
@@ -29,6 +29,7 @@ pub(crate) fn roles_app_with_manager() -> Application {
 /// A manager whose assignments are visible to both sides of a concurrent grant.
 #[db::seeder]
 async fn manager_roles() -> laravel::Result<()> {
+    support::test_roles().await?;
     let manager = TestAccount::persist().await?;
 
     allow_role_grants("manager").await?;
@@ -45,11 +46,8 @@ async fn manager_roles() -> laravel::Result<()> {
 
 /// Configures an isolated test database and the role assignment routes.
 fn configure() -> ApplicationBuilder {
-    support::account_app()
+    support::package_app()
         .with_config(|config, _| VIEW_REPORTS.register(config))
-        .with_providers(|providers| {
-            providers.add(RolesServiceProvider::for_user::<TestAccount>());
-        })
         .with_routing(|routes, _| {
             routes.api(|route| {
                 route.get("/permission-check", permission_check);

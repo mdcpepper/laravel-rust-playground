@@ -4,21 +4,23 @@ mod support;
 
 use laravel::db;
 use laravel::testing::prelude::*;
-use roles::{GrantRoles, RolesService};
+use roles::{GrantRoles, RolesService, RolesServiceProvider};
 use support::{TestAccount, allow_role_grants};
 
-/// Registers the grant endpoint against the roles crate's test account.
+/// Runs endpoint tests with roles chosen by the test host.
 fn roles_app() -> Application {
-    support::account_app()
-        .with_providers(|providers| {
-            providers.add(roles::RolesServiceProvider::for_user::<TestAccount>());
-        })
-        .create()
+    support::package_app().seed_once(support::test_roles).create()
 }
 
-/// A host that installs only roles gets only the permission for granting roles.
-#[laravel::test(app = roles_app)]
-async fn roles_installs_its_own_permission(_app: Application) -> laravel::Result<()> {
+/// Installs the package without any host-defined roles.
+fn unseeded_app() -> Application {
+    support::package_app().create()
+}
+
+/// Installing the package registers its permission and leaves the choice of roles to the host.
+#[laravel::test(app = unseeded_app)]
+async fn package_installs_its_permission_with_an_empty_role_catalog(app: Application) -> laravel::Result<()> {
+    app.assert_database_empty("roles").await;
     let keys = db::table("permissions").order_by("key").pluck::<String>("key").await?;
 
     assert_eq!(keys, ["roles.grant"]);

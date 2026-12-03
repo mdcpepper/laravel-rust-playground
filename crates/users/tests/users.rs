@@ -5,7 +5,7 @@ mod support;
 use laravel::{db, http::StatusCode, stream::TryStreamExt, testing::prelude::*};
 use sqlx::{Connection, PgConnection, Postgres};
 
-use support::{acting_user, assign_role, domain_app, revocation_app};
+use support::{acting_user, assign_new_role, domain_app, revocation_app};
 
 use users::{ListUsers, User, UsersService};
 
@@ -40,7 +40,7 @@ async fn users_without_roles_cannot_list_users(app: Application) -> laravel::Res
 async fn staff_membership_alone_does_not_grant_access_in_a_package_host(app: Application) -> laravel::Result<()> {
     let staff = User::factory().create().await?;
 
-    assign_role(&staff, "staff").await?;
+    assign_new_role(&staff, "staff").await?;
 
     app.get("/api/users")
         .acting_as(&staff)
@@ -56,7 +56,7 @@ async fn staff_membership_alone_does_not_grant_access_in_a_package_host(app: App
 async fn managers_without_staff_membership_cannot_list_users(app: Application) -> laravel::Result<()> {
     let manager = User::factory().create().await?;
 
-    assign_role(&manager, "manager").await?;
+    assign_new_role(&manager, "manager").await?;
 
     app.get("/api/users")
         .acting_as(&manager)
@@ -109,14 +109,10 @@ async fn a_custom_role_with_users_list_can_read_consecutive_pages(app: Applicati
 
 /// Grants permission to list users through a newly created role.
 async fn assign_custom_reader(user: &User, role: &str) -> laravel::Result<()> {
-    db::table("roles").insert(db::values! { key: role }).await?;
+    assign_new_role(user, role).await?;
 
     db::table("role_permissions")
         .insert(db::values! { role: role, permission: ListUsers::PERMISSION.key() })
-        .await?;
-
-    db::table("user_roles")
-        .insert(db::values! { user_id: user.id, role: role })
         .await?;
 
     Ok(())

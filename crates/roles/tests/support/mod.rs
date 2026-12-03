@@ -1,6 +1,6 @@
 //! Account fixtures shared by the roles unit and HTTP tests.
 
-use super::GrantRoles;
+use super::{GrantRoles, RolesServiceProvider};
 use laravel::{
     Application,
     auth::Authenticatable,
@@ -10,12 +10,24 @@ use laravel::{
     str::{self, Ulid},
 };
 
-/// Configures an isolated database with the account key required by the roles provider.
-pub(crate) fn account_app() -> ApplicationBuilder {
+/// Installs the roles package with an account table supplied by the test host.
+pub(crate) fn package_app() -> ApplicationBuilder {
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_providers(|providers| {
+            providers.add(RolesServiceProvider::for_user::<TestAccount>());
+        })
         .with_migrations(db::migrations!("tests/migrations"))
         .refresh_database()
+}
+
+/// Creates the roles used by the assignment and revocation tests.
+#[db::seeder]
+pub(crate) async fn test_roles() -> laravel::Result<()> {
+    for key in ["staff", "manager"] {
+        db::table("roles").insert(db::values! { key: key }).await?;
+    }
+    Ok(())
 }
 
 /// Gives the specified role permission to assign roles in this test host.
