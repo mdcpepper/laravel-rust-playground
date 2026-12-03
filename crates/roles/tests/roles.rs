@@ -1,12 +1,15 @@
 //! Feature coverage for role assignments.
 
-use app::testing::{app_with_login, with_roles};
+#[path = "../../../tests/support/domain.rs"]
+mod support;
+
 use laravel::testing::prelude::*;
 use roles::{Permission, Role, RolesService};
+use support::{domain_app, with_roles};
 use users::User;
 
 /// Guests and signed-in non-managers cannot grant roles, even to an existing account.
-#[laravel::test]
+#[laravel::test(app = domain_app)]
 async fn granting_roles_requires_a_manager(app: Application) -> laravel::Result<()> {
     let target = User::factory().create().await?;
 
@@ -37,7 +40,7 @@ async fn granting_roles_requires_a_manager(app: Application) -> laravel::Result<
 }
 
 /// A manager can grant each role using their session cookie, including on a retry.
-#[laravel::test(app = app_with_login)]
+#[laravel::test(app = domain_app)]
 async fn a_manager_can_grant_any_role_to_another_user(app: Application) -> laravel::Result<()> {
     let manager = User::factory().create().email("reader@example.com").await?;
 
@@ -92,7 +95,7 @@ async fn a_manager_can_grant_any_role_to_another_user(app: Application) -> larav
 }
 
 /// Manager authority is scoped to accounts other than the actor.
-#[laravel::test]
+#[laravel::test(app = domain_app)]
 async fn managers_cannot_grant_roles_to_themselves(app: Application) -> laravel::Result<()> {
     let manager = User::factory().create().await?;
 
@@ -119,7 +122,7 @@ async fn managers_cannot_grant_roles_to_themselves(app: Application) -> laravel:
 }
 
 /// Invalid grants report the offending field or the missing recipient without storing a role.
-#[laravel::test]
+#[laravel::test(app = domain_app)]
 async fn grants_require_a_known_role_and_existing_recipient(app: Application) -> laravel::Result<()> {
     let manager = User::factory().create().await?;
 

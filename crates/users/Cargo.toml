@@ -13,7 +13,6 @@ serde = { version = "1", features = ["derive"] }
 sqlx = { version = "0.9", default-features = false, features = ["postgres", "macros", "runtime-tokio"] }
 
 [dev-dependencies]
-app = { path = "../app" }
 mockall = "0.15"
 roles = { path = "../roles", features = ["testing"] }
 

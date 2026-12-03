@@ -1,14 +1,6 @@
 //! Application builders for HTTP feature tests.
 
-use laravel::{
-    Application,
-    auth::Auth,
-    db::{self, values},
-    foundation::ApplicationBuilder,
-    hash::Password,
-};
-use roles::Role;
-use users::User;
+use laravel::{Application, foundation::ApplicationBuilder};
 
 /// Builds a fresh application from `.env.testing` or `.env` with the overrides from [`configure`].
 ///
@@ -40,37 +32,4 @@ pub fn configure() -> ApplicationBuilder {
             ("WORKFLOW_STORE", "memory"),
         ])
         .refresh_database()
-}
-
-/// Provisions initial role assignments in the isolated test database.
-///
-/// # Errors
-///
-/// Returns the database error if inserting the assignments fails.
-pub async fn with_roles(user: &User, roles: &[Role]) -> laravel::Result<()> {
-    let rows = roles
-        .iter()
-        .map(|role| values! { user_id: user.id, role: *role })
-        .collect::<Vec<_>>();
-    db::table("user_roles").insert(rows).await?;
-    Ok(())
-}
-
-/// Adds a session login route for exercising API requests with real cookies.
-///
-/// # Panics
-///
-/// Panics if the test application fails its startup checks.
-pub fn app_with_login() -> Application {
-    configure()
-        .with_env("SESSION_DRIVER", "database")
-        .with_routing(|routing, _| {
-            routing.web(|route| {
-                route.post("/test/login", async |auth: Auth<User>| -> laravel::Result<()> {
-                    auth.attempt("reader@example.com", &Password::from("password")).await?;
-                    Ok(())
-                });
-            });
-        })
-        .create()
 }

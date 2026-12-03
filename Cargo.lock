@@ -3477,7 +3477,6 @@ dependencies = [
 name = "roles"
 version = "0.1.0"
 dependencies = [
- "app",
  "kernel",
  "laravel-rust",
  "mockall",
@@ -4594,7 +4593,6 @@ checksum = "daf8dba3b7eb870caf1ddeed7bc9d2a049f3cfdfae7cb521b087cc33ae4c49da"
 name = "users"
 version = "0.1.0"
 dependencies = [
- "app",
  "kernel",
  "laravel-rust",
  "mockall",
