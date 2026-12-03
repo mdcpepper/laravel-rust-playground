@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT role AS \"role!: Role\"\nFROM user_roles\nWHERE user_id = $1\n",
+  "query": "SELECT role AS \"role!: Role\"\nFROM user_roles\nWHERE user_id = $1 AND role IN ('staff', 'manager')\n",
   "describe": {
     "columns": [
       {
@@ -24,5 +24,5 @@
       false
     ]
   },
-  "hash": "9a74e9bd730e8d49be3c3bf10d317f44acfca4db1a2ad892395a5051747f9c9c"
+  "hash": "9e57cb5624aff71e301d28a1d5303954fcc0b6b32f4e0fb9d7f6fe8a63e2d3bc"
 }

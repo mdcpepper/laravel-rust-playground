@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT rp.permission\nFROM user_roles ur\nJOIN role_permissions rp ON rp.role = ur.role\nWHERE ur.user_id = $1\nORDER BY rp.permission\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "permission",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "role_permissions",
+            "name": "permission"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bpchar"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "90a7d4c64906fccc334b458d18b936a5e789fad30b2518acf103d28b362cce1e"
+}

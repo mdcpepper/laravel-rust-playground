@@ -1,5 +1,6 @@
 //! Checked PostgreSQL queries for directory pages.
 
+use kernel::database::postgres_transaction;
 use laravel::{
     db::AnyTransaction,
     stream::{StreamExt, TryStreamExt, empty, try_stream},
@@ -22,9 +23,7 @@ impl UsersRepository for DatabaseUsersRepository {
         permit: &Permit<ListUsers>,
         tx: &'tx mut AnyTransaction<'_>,
     ) -> laravel::Result<UsersPage<'tx>> {
-        let AnyTransaction::Postgres(tx) = tx else {
-            return Err(laravel::Error::msg("This service requires a PostgreSQL transaction"));
-        };
+        let tx = postgres_transaction(tx)?;
 
         let count = sqlx::query_file_scalar!("database/queries/count_users.sql")
             .fetch_one(&mut *tx.native().await?)

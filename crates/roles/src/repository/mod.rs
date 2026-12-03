@@ -9,7 +9,7 @@ use laravel::{
     str::Ulid,
 };
 
-use super::{AccountRoles, GrantRoles, Permit, Role, RoleGrantData};
+use super::{AccountRoles, GrantRoles, Permission, Permit, Role, RoleGrantData};
 
 /// Selects the role assignment store for the roles service.
 #[derive(Debug, Default)]
@@ -31,6 +31,13 @@ trait RolesRepository {
         tx: &mut AnyTransaction<'_>,
         user_id: Ulid,
     ) -> impl Future<Output = laravel::Result<Vec<Role>>> + Send;
+
+    /// Resolves the permissions supplied by the account's assignments.
+    fn permissions(
+        &self,
+        tx: &mut AnyTransaction<'_>,
+        user_id: Ulid,
+    ) -> impl Future<Output = laravel::Result<Vec<Permission>>> + Send;
 
     /// Locks the assignments used to authorize the grant through the end of the transaction.
     fn lock_roles(
@@ -79,6 +86,23 @@ impl Repository {
             Self::Database => database::DatabaseRolesRepository.roles(tx, user_id).await,
             #[cfg(any(test, feature = "testing"))]
             Self::Mock(repository) => repository.roles(tx, user_id).await,
+        }
+    }
+
+    /// Reads the distinct permissions assigned through the account's roles.
+    ///
+    /// # Errors
+    ///
+    /// Returns a storage or permission decoding error.
+    pub(super) async fn permissions(
+        &self,
+        tx: &mut AnyTransaction<'_>,
+        user_id: Ulid,
+    ) -> laravel::Result<Vec<Permission>> {
+        match self {
+            Self::Database => database::DatabaseRolesRepository.permissions(tx, user_id).await,
+            #[cfg(any(test, feature = "testing"))]
+            Self::Mock(repository) => repository.permissions(tx, user_id).await,
         }
     }
 
@@ -144,8 +168,13 @@ mockall::mock! {
     pub(crate) RolesRepository {
         /// Returns the roles assigned to the given account.
         pub(crate) fn account_roles(&self, user_id: Ulid) -> laravel::Result<Vec<Role>>;
+
+        /// Returns the permissions supplied by the account's assignments.
+        pub(crate) fn account_permissions(&self, user_id: Ulid) -> laravel::Result<Vec<Permission>>;
+
         /// Returns the assignments read under the write transaction's locks.
         pub(crate) fn locked_account_roles(&self, user_id: Ulid) -> laravel::Result<Vec<Role>>;
+
         /// Returns the result of a manager's requested role grant.
         pub(crate) fn grant(&self, permit: &Permit<GrantRoles>, role: Role) -> laravel::Result<RoleGrantData>;
     }
@@ -159,6 +188,14 @@ impl RolesRepository for MockRolesRepository {
         user_id: Ulid,
     ) -> impl Future<Output = laravel::Result<Vec<Role>>> + Send {
         std::future::ready(self.account_roles(user_id))
+    }
+
+    fn permissions(
+        &self,
+        _: &mut AnyTransaction<'_>,
+        user_id: Ulid,
+    ) -> impl Future<Output = laravel::Result<Vec<Permission>>> + Send {
+        std::future::ready(self.account_permissions(user_id))
     }
 
     fn lock_roles(

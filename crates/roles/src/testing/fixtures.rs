@@ -1,8 +1,11 @@
 //! Account identities and application setup for the roles crate's own tests.
 
+use std::sync::Arc;
+
 use laravel::{
     Application,
-    auth::Authenticatable,
+    auth::{Authenticatable, Authorizable},
+    axum::Extension,
     db,
     foundation::ApplicationBuilder,
     hash::PasswordHash,
@@ -11,8 +14,12 @@ use laravel::{
     testing::prelude::json,
 };
 
-use crate::{Authorized, CanListUsers, IsStaff, Role, RolesServiceProvider, load_user_roles};
 use users::User;
+
+use crate::{
+    AccountRoles, Authorized, CanListUsers, IsStaff, Permission, RequestUser, Role, RolePolicy, RolesServiceProvider,
+    load_user_roles,
+};
 
 /// An in-memory identity for requests backed by a mock roles repository.
 #[derive(Clone, Debug)]
@@ -58,11 +65,13 @@ pub(crate) fn roles_app_with_manager() -> Application {
 #[db::seeder]
 async fn manager_roles() -> laravel::Result<()> {
     let manager = User::factory().create().email("manager@example.com").await?;
+
     for role in [Role::Staff, Role::Manager] {
         db::table("user_roles")
             .insert(db::values! { user_id: manager.id, role: role })
             .await?;
     }
+
     Ok(())
 }
 
@@ -76,6 +85,9 @@ fn configure() -> ApplicationBuilder {
         })
         .with_routing(|routes, _| {
             routes.api(|route| {
+                route
+                    .get("/permission-check", permission_check)
+                    .middleware(load_user_roles::<TestAccount>());
                 route
                     .get("/staff-directory-reader", staff_directory_reader)
                     .middleware(load_user_roles::<TestAccount>());
@@ -94,4 +106,13 @@ async fn staff_directory_reader(
         "reader": reader.user().id,
         "roles": reader.roles(),
     }))
+}
+
+/// Exercises the typed policy through the authenticated request pipeline.
+async fn permission_check(Extension(actor): Extension<Arc<RequestUser<TestAccount>>>) -> laravel::Result<()> {
+    let account: &AccountRoles = actor.as_ref().as_ref();
+
+    account
+        .authorize(RolePolicy::has_permission, Permission::ListUsers)
+        .await
 }

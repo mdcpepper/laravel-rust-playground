@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+kernel = { path = "../kernel" }
 laravel-rust = { version = "0.1", default-features = false, features = ["database-postgres"] }
 roles = { path = "../roles" }
 serde = { version = "1", features = ["derive"] }

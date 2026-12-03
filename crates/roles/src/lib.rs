@@ -16,7 +16,9 @@ use laravel::{
     http::middleware::PreventRequestForgery, routing::Router, session::StartSession, str::Ulid,
 };
 
-pub use data::{CanListUsers, DifferentRecipient, GrantRoles, IsManager, IsStaff, Role, RoleGrantData, RolePolicy};
+pub use data::{
+    CanListUsers, DifferentRecipient, GrantRoles, IsManager, IsStaff, Permission, Role, RoleGrantData, RolePolicy,
+};
 pub use http::{authorized::Authorized, middleware::load_user_roles};
 pub use permit::{AccountRoles, Permit, Policy, RequestUser, WithQuery};
 pub use requirements::{All, Requirement};

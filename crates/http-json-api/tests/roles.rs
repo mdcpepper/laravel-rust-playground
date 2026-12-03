@@ -3,7 +3,7 @@
 mod support;
 
 use laravel::testing::prelude::*;
-use roles::Role;
+use roles::{Permission, Role, RolesService};
 use support::{app_with_login, with_roles};
 use users::User;
 
@@ -11,21 +11,30 @@ use users::User;
 #[laravel::test]
 async fn granting_roles_requires_a_manager(app: Application) -> laravel::Result<()> {
     let target = User::factory().create().await?;
+
     let url = format!("/api/users/{}/roles", target.id);
+
     let body = json!({ "role": "manager" });
+
     app.post(&url).json(&body).await.assert_unauthorized();
 
     let actor = User::factory().create().await?;
+
     app.post(&url).acting_as(&actor).json(&body).await.assert_forbidden();
+
     app.post("/api/users/42/roles")
         .acting_as(&actor)
         .json(&body)
         .await
         .assert_forbidden();
+
     with_roles(&actor, &[Role::Staff]).await?;
+
     app.post(&url).acting_as(&actor).json(&body).await.assert_forbidden();
+
     app.assert_database_missing("user_roles", json!({ "user_id": target.id }))
         .await;
+
     Ok(())
 }
 
@@ -33,10 +42,15 @@ async fn granting_roles_requires_a_manager(app: Application) -> laravel::Result<
 #[laravel::test(app = app_with_login)]
 async fn a_manager_can_grant_any_role_to_another_user(app: Application) -> laravel::Result<()> {
     let manager = User::factory().create().email("reader@example.com").await?;
+
     with_roles(&manager, &[Role::Manager]).await?;
+
     let target = User::factory().create().await?;
+
     let url = format!("/api/users/{}/roles", target.id);
+
     let login = app.post("/test/login").await;
+
     login.assert_ok();
 
     app.post(&url)
@@ -48,23 +62,34 @@ async fn a_manager_can_grant_any_role_to_another_user(app: Application) -> larav
 
     for role in ["staff", "manager"] {
         let body = json!({ "role": role });
+
         let assignment = json!({ "user_id": target.id, "role": role });
+
         app.post(&url)
             .with_cookies_from(&login)
             .json(&body)
             .await
             .assert_status(201)
             .assert_json(&assignment);
+
         app.post(&url)
             .with_cookies_from(&login)
             .json(&body)
             .await
             .assert_ok()
             .assert_json(&assignment);
+
         app.assert_database_has("user_roles", assignment).await;
     }
+
+    let permissions = app.resolve::<RolesService>().await.permissions(target.id).await?;
+
+    assert_eq!(permissions, [Permission::GrantRoles]);
+
     app.assert_database_count("user_roles", 3).await;
+
     app.get("/api/users").acting_as(&target).await.assert_ok();
+
     Ok(())
 }
 
@@ -72,20 +97,26 @@ async fn a_manager_can_grant_any_role_to_another_user(app: Application) -> larav
 #[laravel::test]
 async fn managers_cannot_grant_roles_to_themselves(app: Application) -> laravel::Result<()> {
     let manager = User::factory().create().await?;
+
     with_roles(&manager, &[Role::Manager]).await?;
+
     let url = format!("/api/users/{}/roles", manager.id);
+
     app.post(&url)
         .acting_as(&manager)
         .json(json!({}))
         .await
         .assert_forbidden();
+
     app.post(&url)
         .acting_as(&manager)
         .json(json!({ "role": "staff" }))
         .await
         .assert_forbidden();
+
     app.assert_database_missing("user_roles", json!({ "user_id": manager.id, "role": "staff" }))
         .await;
+
     Ok(())
 }
 
@@ -93,9 +124,13 @@ async fn managers_cannot_grant_roles_to_themselves(app: Application) -> laravel:
 #[laravel::test]
 async fn grants_require_a_known_role_and_existing_recipient(app: Application) -> laravel::Result<()> {
     let manager = User::factory().create().await?;
+
     with_roles(&manager, &[Role::Manager]).await?;
+
     let target = User::factory().create().await?;
+
     let url = format!("/api/users/{}/roles", target.id);
+
     for invalid in [json!({ "role": "owner" }), json!({})] {
         app.post(&url)
             .acting_as(&manager)
@@ -106,6 +141,7 @@ async fn grants_require_a_known_role_and_existing_recipient(app: Application) ->
     }
 
     target.delete().await?;
+
     for missing_recipient in [url.as_str(), "/api/users/42/roles"] {
         app.post(missing_recipient)
             .acting_as(&manager)
@@ -113,6 +149,8 @@ async fn grants_require_a_known_role_and_existing_recipient(app: Application) ->
             .await
             .assert_not_found();
     }
+
     app.assert_database_count("user_roles", 1).await;
+
     Ok(())
 }

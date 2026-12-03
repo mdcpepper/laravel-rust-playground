@@ -2,6 +2,7 @@
 
 use laravel::{Enum, str::Ulid};
 use serde::{Deserialize, Serialize};
+use strum::VariantArray;
 
 use crate::{AccountRoles, All, DifferentRecipient, Requirement};
 
@@ -17,17 +18,33 @@ pub enum Role {
     Manager,
 }
 
-/// Operations granted by an account's roles.
-#[derive(Clone, Copy)]
-enum Permission {
+/// Operations that can be granted to a role in the permission catalog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::VariantArray)]
+pub enum Permission {
     /// Read the paginated user directory.
     ListUsers,
+
+    /// Assign roles to another account.
+    GrantRoles,
 }
 
-impl Role {
-    /// Checks the permissions granted by this role.
-    fn grants(self, permission: Permission) -> bool {
-        matches!((self, permission), (Self::Manager, Permission::ListUsers))
+impl Permission {
+    /// The stable key used by the database catalog.
+    #[must_use]
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::ListUsers => "users.list",
+            Self::GrantRoles => "roles.grant",
+        }
+    }
+
+    /// Decodes a catalog key, rejecting permissions unknown to this build.
+    #[must_use]
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::VARIANTS
+            .iter()
+            .copied()
+            .find(|permission| permission.key() == key)
     }
 }
 
@@ -57,7 +74,7 @@ pub enum CanListUsers {}
 
 impl Requirement for CanListUsers {
     fn is_satisfied_by(roles: &[Role]) -> bool {
-        roles.iter().any(|role| role.grants(Permission::ListUsers))
+        roles.contains(&Role::Manager)
     }
 }
 
@@ -68,8 +85,24 @@ type RoleGrantGuard = All<IsManager, DifferentRecipient>;
 #[derive(Debug)]
 pub struct RolePolicy;
 
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "the policy macro discards its compile-time Send check closure"
+)]
 #[laravel::auth::policy]
 impl RolePolicy {
+    /// Checks a typed permission against the account's current assignments.
+    ///
+    /// # Errors
+    ///
+    /// Propagates lookup and decoding errors before making an authorization decision.
+    pub async fn has_permission(actor: &AccountRoles, permission: Permission) -> laravel::Result<bool> {
+        let service = laravel::resolve::<crate::RolesService>().await?;
+        let permissions = service.permissions(actor.id).await?;
+
+        Ok(permissions.contains(&permission))
+    }
+
     /// Only managers may access role assignment routes.
     pub fn grant_any(actor: &AccountRoles) -> bool {
         RoleGrantGuard::allows_actor(actor)
@@ -85,19 +118,42 @@ impl RolePolicy {
 mod tests {
     use laravel::{auth::Authorizable, http::StatusCode, routing::Params, str::ulid};
 
-    use super::{AccountRoles, Role, RolePolicy};
     use crate::{
         GrantRoles,
         testing::{fixtures::TestAccount, request_user},
     };
 
+    use super::{AccountRoles, Role, RolePolicy};
+
+    /// Permission checks use the account lookup supplied by the registered roles service.
+    #[laravel::test(app = crate::testing::fixtures::roles_app)]
+    async fn permission_policy_uses_the_registered_roles_service(app: laravel::Application) -> laravel::Result<()> {
+        let actor = AccountRoles {
+            id: ulid(),
+            roles: vec![],
+        };
+        let mut repository = crate::repository::MockRolesRepository::new();
+        repository
+            .expect_account_permissions()
+            .with(mockall::predicate::eq(actor.id))
+            .once()
+            .return_once(|_| Ok(vec![super::Permission::ListUsers]));
+        app.swap(crate::RolesService::with_repository(repository));
+
+        actor
+            .authorize(RolePolicy::has_permission, super::Permission::ListUsers)
+            .await
+    }
+
     /// The grant policy and permit agree on the role and the exact recipient.
     #[laravel::test]
     async fn grant_policy_requires_a_manager_and_a_different_recipient() -> laravel::Result<()> {
         let account = TestAccount::new();
+
         let other_id = ulid();
 
         let forbidden = Err(StatusCode::FORBIDDEN);
+
         for (roles, expected_for_other) in [
             (vec![], forbidden),
             (vec![Role::Staff], forbidden),
@@ -105,8 +161,11 @@ mod tests {
             (vec![Role::Staff, Role::Manager], Ok((account.id, other_id))),
         ] {
             let actor = request_user(account.clone(), roles);
+
             let membership: &AccountRoles = actor.as_ref();
+
             let may_grant = membership.can(RolePolicy::grant_any, ()).await?;
+
             assert_eq!(
                 may_grant,
                 expected_for_other.is_ok(),
@@ -115,11 +174,13 @@ mod tests {
             );
 
             let malformed = actor.permit::<GrantRoles>(Err(laravel::abort(404))).await;
+
             let status = if may_grant {
                 StatusCode::NOT_FOUND
             } else {
                 StatusCode::FORBIDDEN
             };
+
             assert_eq!(
                 malformed.err().map(|e| e.status()),
                 Some(status),
@@ -133,6 +194,7 @@ mod tests {
                     .await
                     .map(|()| (account.id, recipient))
                     .map_err(|e| e.status());
+
                 let permit = actor
                     .permit::<GrantRoles>(Ok(Params(recipient)))
                     .await

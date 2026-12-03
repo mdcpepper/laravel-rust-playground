@@ -7,7 +7,7 @@ use laravel::{
     str::Ulid,
 };
 
-use super::{GrantRoles, Permit, Role, RoleGrantData, repository::Repository};
+use super::{GrantRoles, Permission, Permit, Role, RoleGrantData, repository::Repository};
 
 #[cfg(any(test, feature = "testing"))]
 use super::repository::MockRolesRepository;
@@ -27,6 +27,15 @@ impl RolesService {
     /// Returns the database error if the role lookup fails.
     pub(crate) async fn roles(&self, actor_id: Ulid) -> laravel::Result<Vec<Role>> {
         db::transaction(async |tx| self.repository.roles(tx, actor_id).await).await
+    }
+
+    /// Resolves the distinct permissions supplied by the account's current roles.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a permission key is unknown or the database read fails.
+    pub async fn permissions(&self, actor_id: Ulid) -> laravel::Result<Vec<Permission>> {
+        db::transaction(async |tx| self.repository.permissions(tx, actor_id).await).await
     }
 
     /// Issues the signed-in account's permit and grants the requested role in one transaction.
@@ -91,22 +100,108 @@ impl RolesService {
 
 #[cfg(test)]
 mod tests {
-    use laravel::{db, routing::Params, testing::prelude::*};
+    use strum::VariantArray;
+
+    use laravel::{db, http::StatusCode, routing::Params, testing::prelude::*};
 
     use users::User;
 
     use crate::{
-        GrantRoles, Role,
-        testing::fixtures::{roles_app, roles_app_with_manager},
+        GrantRoles, Permission, Role,
+        testing::{
+            fixtures::{TestAccount, roles_app, roles_app_with_manager},
+            request_user,
+        },
     };
 
     use super::RolesService;
+
+    /// The migrated catalog contains exactly the permissions supported by Rust.
+    #[laravel::test(app = roles_app)]
+    async fn permission_catalog_matches_rust(_app: Application) -> laravel::Result<()> {
+        let keys = db::table("permissions").order_by("key").pluck::<String>("key").await?;
+
+        let mut expected: Vec<&str> = Permission::VARIANTS.iter().copied().map(Permission::key).collect();
+
+        expected.sort_unstable();
+
+        assert_eq!(keys, expected);
+
+        for permission in Permission::VARIANTS {
+            assert_eq!(Permission::from_key(permission.key()), Some(*permission));
+        }
+
+        assert_eq!(Permission::from_key("unknown"), None);
+
+        Ok(())
+    }
+
+    /// Each assigned role contributes its permissions once, and an unknown key fails the whole lookup.
+    #[laravel::test(app = roles_app)]
+    async fn resolves_permissions_across_assigned_roles(app: Application) -> laravel::Result<()> {
+        let account = User::factory().create().await?;
+
+        let service = app.resolve::<RolesService>().await;
+
+        assert_eq!(service.permissions(account.id).await?, []);
+
+        let actor = TestAccount { id: account.id };
+
+        app.get("/api/permission-check")
+            .acting_as(&actor)
+            .await
+            .assert_forbidden();
+
+        for role in ["operators", "auditors"] {
+            db::table("roles").insert(db::values! { key: role }).await?;
+
+            db::table("user_roles")
+                .insert(db::values! { user_id: account.id, role: role })
+                .await?;
+        }
+
+        for (role, permission) in [("operators", "roles.grant"), ("auditors", "users.list")] {
+            db::table("role_permissions")
+                .insert(db::values! { role: role, permission: permission })
+                .await?;
+        }
+
+        assert_eq!(
+            service.permissions(account.id).await?,
+            [Permission::GrantRoles, Permission::ListUsers]
+        );
+
+        db::table("role_permissions")
+            .insert(db::values! { role: "auditors", permission: "roles.grant" })
+            .await?;
+
+        assert_eq!(
+            service.permissions(account.id).await?,
+            [Permission::GrantRoles, Permission::ListUsers]
+        );
+
+        app.get("/api/permission-check").acting_as(&actor).await.assert_ok();
+
+        db::table("permissions")
+            .insert(db::values! { key: "unrecognized" })
+            .await?;
+
+        db::table("role_permissions")
+            .insert(db::values! { role: "operators", permission: "unrecognized" })
+            .await?;
+
+        app.get("/api/permission-check")
+            .acting_as(&actor)
+            .await
+            .assert_internal_server_error();
+
+        Ok(())
+    }
 
     /// Removing the manager role invalidates a previously issued grant permit for future writes.
     #[laravel::test(app = roles_app)]
     async fn a_revoked_manager_permit_cannot_grant_roles(app: Application) -> laravel::Result<()> {
         let manager = User::factory().create().await?;
-
         let target = User::factory().create().await?;
 
         let service = app.resolve::<RolesService>().await;
@@ -119,7 +214,7 @@ mod tests {
 
         let roles = service.roles(manager.id).await?;
 
-        let permit = crate::testing::request_user(manager.clone(), roles)
+        let permit = request_user(manager.clone(), roles)
             .permit::<GrantRoles>(Ok(Params(target.id)))
             .await?;
 
@@ -131,10 +226,7 @@ mod tests {
 
         let result = db::transaction(async |tx| service.grant_role(&permit, tx, Role::Manager).await).await;
 
-        assert_eq!(
-            result.err().map(|error| error.status()),
-            Some(laravel::http::StatusCode::FORBIDDEN)
-        );
+        assert_eq!(result.err().map(|error| error.status()), Some(StatusCode::FORBIDDEN));
 
         app.assert_database_missing("user_roles", json!({ "user_id": target.id }))
             .await;
@@ -154,7 +246,7 @@ mod tests {
 
         let roles = service.roles(manager_id).await?;
 
-        let permit = crate::testing::request_user(manager, roles)
+        let permit = request_user(manager, roles)
             .permit::<GrantRoles>(Ok(Params(recipient.id)))
             .await?;
 
@@ -169,7 +261,7 @@ mod tests {
             .lock_for_update()
             .skip_locked();
 
-        assert!(revocable.clone().pluck::<String>("role").await?.is_empty());
+        assert_eq!(revocable.clone().pluck::<String>("role").await?, Vec::<String>::new());
 
         grant.rollback().await?;
 
