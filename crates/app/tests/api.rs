@@ -25,11 +25,11 @@ async fn the_api_reports_laravels_version(app: Application) {
         .assert_json(json!({ "laravel": laravel::VERSION }));
 }
 
-/// The configured session guard authenticates requests to both domain providers.
+/// A signed-in manager can list accounts and grant a role using the recipient's listed ID.
 #[laravel::test(app = app_with_login)]
-async fn a_session_authenticates_requests_to_both_domain_providers(app: Application) -> laravel::Result<()> {
+async fn a_manager_grants_a_role_using_the_listed_account_id(app: Application) -> laravel::Result<()> {
     let manager = User::factory().create().email("manager@example.com").await?;
-    let recipient = User::factory().create().await?;
+    let recipient = User::factory().create().email("recipient@example.com").await?;
 
     for role in ["staff", "manager"] {
         db::table("user_roles")
@@ -37,17 +37,26 @@ async fn a_session_authenticates_requests_to_both_domain_providers(app: Applicat
             .await?;
     }
 
-    let grants = format!("/api/users/{}/roles", recipient.id);
+    let login = app.post("/test/login").await;
+    login.assert_ok();
+
+    let response = app.get("/api/users").with_cookies_from(&login).await;
+    let page = response.assert_ok().json();
+    let listed_recipient = page["data"]
+        .as_array()
+        .expect("the page contains an array of accounts")
+        .iter()
+        .find(|user| user["email"] == recipient.email)
+        .expect("the page includes the recipient");
+    let id = listed_recipient["id"]
+        .as_str()
+        .expect("the listed account ID is a string");
+    let grants = format!("/api/users/{id}/roles");
 
     app.post(&grants)
         .json(json!({ "role": "staff" }))
         .await
         .assert_unauthorized();
-
-    let login = app.post("/test/login").await;
-    login.assert_ok();
-
-    app.get("/api/users").with_cookies_from(&login).await.assert_ok();
 
     app.post(&grants)
         .with_cookies_from(&login)
@@ -62,6 +71,8 @@ async fn a_session_authenticates_requests_to_both_domain_providers(app: Applicat
         .await
         .assert_status(201);
 
+    app.assert_database_has("user_roles", json!({ "user_id": recipient.id, "role": "staff" }))
+        .await;
     app.get("/api/users").acting_as(&recipient).await.assert_ok();
 
     Ok(())

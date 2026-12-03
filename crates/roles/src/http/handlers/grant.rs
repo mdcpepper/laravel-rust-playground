@@ -22,6 +22,28 @@ pub struct GrantRole {
 
 /// Grants the requested role to another account.
 ///
+/// # Grant a role to a listed account
+///
+/// With a session that has `users.list`, call `GET /api/users`. Each `data[].id`
+/// is a canonical 26-character ULID string. This response excerpt shows one account.
+///
+/// ```json
+/// {
+///   "data": [
+///     { "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV", "name": "Alex Lee", "email": "alex@example.com" }
+///   ]
+/// }
+/// ```
+///
+/// With `roles.grant`, use the recipient’s listed ID in the URL to assign the `staff` role.
+///
+/// ```http
+/// POST /api/users/01ARZ3NDEKTSV4RRFFQ69G5FAV/roles HTTP/1.1
+/// Content-Type: application/json
+///
+/// {"role":"staff"}
+/// ```
+///
 /// # Errors
 ///
 /// Returns an authorization, validation, missing-recipient, or database error.
