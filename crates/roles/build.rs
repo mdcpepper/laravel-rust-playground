@@ -6,5 +6,5 @@
 fn main() {
     println!("cargo::rerun-if-changed=database/migrations");
     println!("cargo::rerun-if-changed=database/queries");
-    println!("cargo::rerun-if-changed=tests/fixtures/migrations");
+    println!("cargo::rerun-if-changed=../users/database/migrations");
 }

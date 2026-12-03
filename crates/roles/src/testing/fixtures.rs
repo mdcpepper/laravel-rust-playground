@@ -12,22 +12,19 @@ use laravel::{
 };
 
 use crate::{Authorized, CanListUsers, IsStaff, Role, RolesServiceProvider, load_user_roles};
+use users::User;
 
-/// An account that can own a role assignment and authenticate a test request.
+/// An in-memory identity for requests backed by a mock roles repository.
 #[derive(Clone, Debug)]
 pub(crate) struct TestAccount {
-    /// Primary key referenced by the role assignment.
+    /// ID used to authenticate the request.
     pub(crate) id: Ulid,
 }
 
 impl TestAccount {
-    /// Inserts an account in the isolated test database.
-    pub(crate) async fn create() -> laravel::Result<Self> {
-        let id = str::ulid();
-
-        db::table("users").insert(db::values! { id: id }).await?;
-
-        Ok(Self { id })
+    /// Creates a distinct identity for the test request.
+    pub(crate) fn new() -> Self {
+        Self { id: str::ulid() }
     }
 }
 
@@ -47,7 +44,7 @@ impl Authenticatable for TestAccount {
     }
 }
 
-/// Registers the roles resource against a database containing account IDs.
+/// Runs the roles tests with the production users and roles migrations.
 pub(crate) fn roles_app() -> Application {
     configure().create()
 }
@@ -60,7 +57,7 @@ pub(crate) fn roles_app_with_manager() -> Application {
 /// A manager whose assignments are visible to both sides of a concurrent grant.
 #[db::seeder]
 async fn manager_roles() -> laravel::Result<()> {
-    let manager = TestAccount::create().await?;
+    let manager = User::factory().create().await?;
     for role in [Role::Staff, Role::Manager] {
         db::table("user_roles")
             .insert(db::values! { user_id: manager.id, role: role })
@@ -73,7 +70,7 @@ async fn manager_roles() -> laravel::Result<()> {
 fn configure() -> ApplicationBuilder {
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
-        .with_migrations(db::migrations!("tests/fixtures/migrations"))
+        .with_migrations(db::migrations!("../users/database/migrations"))
         .with_providers(|providers| {
             providers.add(RolesServiceProvider::for_user::<TestAccount>());
         })

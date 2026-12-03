@@ -54,8 +54,8 @@ mod tests {
     /// Passes the signed-in manager, route recipient, and requested role to the repository.
     #[laravel::test(app = roles_app)]
     async fn returns_the_created_role_assignment(app: Application) -> laravel::Result<()> {
-        let manager = TestAccount::create().await?;
-        let recipient = TestAccount::create().await?;
+        let manager = TestAccount::new();
+        let recipient = TestAccount::new();
 
         let mut repository = MockRolesRepository::new();
 
@@ -94,8 +94,8 @@ mod tests {
     /// A failed repository write returns an error without an assignment in the response.
     #[laravel::test(app = roles_app)]
     async fn a_grant_error_fails_the_response(app: Application) -> laravel::Result<()> {
-        let manager = TestAccount::create().await?;
-        let recipient = TestAccount::create().await?;
+        let manager = TestAccount::new();
+        let recipient = TestAccount::new();
 
         let mut repository = MockRolesRepository::new();
 

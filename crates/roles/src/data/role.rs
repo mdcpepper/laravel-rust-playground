@@ -94,7 +94,7 @@ mod tests {
     /// The grant policy and permit agree on the role and the exact recipient.
     #[laravel::test]
     async fn grant_policy_requires_a_manager_and_a_different_recipient() -> laravel::Result<()> {
-        let account = TestAccount { id: ulid() };
+        let account = TestAccount::new();
         let other_id = ulid();
 
         let forbidden = Err(StatusCode::FORBIDDEN);

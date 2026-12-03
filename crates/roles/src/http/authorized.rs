@@ -74,7 +74,7 @@ mod tests {
     /// Both declared abilities use the same authenticated account and role lookup.
     #[laravel::test(app = roles_app)]
     async fn handler_permissions_share_one_role_lookup(app: Application) -> laravel::Result<()> {
-        let account = TestAccount::create().await?;
+        let account = TestAccount::new();
 
         app.swap(with_roles(account.id, vec![Role::Staff, Role::Manager]));
 

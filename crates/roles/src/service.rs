@@ -94,15 +94,16 @@ mod tests {
     use super::RolesService;
     use crate::{
         GrantRoles, Role,
-        testing::fixtures::{TestAccount, roles_app, roles_app_with_manager},
+        testing::fixtures::{roles_app, roles_app_with_manager},
     };
     use laravel::{db, routing::Params, testing::prelude::*};
+    use users::User;
 
     /// Removing the manager role invalidates a previously issued grant permit for future writes.
     #[laravel::test(app = roles_app)]
     async fn a_revoked_manager_permit_cannot_grant_roles(app: Application) -> laravel::Result<()> {
-        let manager = TestAccount::create().await?;
-        let target = TestAccount::create().await?;
+        let manager = User::factory().create().await?;
+        let target = User::factory().create().await?;
         let service = app.resolve::<RolesService>().await;
         for role in [Role::Manager, Role::Staff] {
             db::table("user_roles")
@@ -132,11 +133,12 @@ mod tests {
     /// Revocation needs an exclusive lock on the assignments used to authorize the grant.
     #[laravel::test(app = roles_app_with_manager)]
     async fn grant_holds_the_actors_role_locks_until_the_transaction_ends(app: Application) -> laravel::Result<()> {
-        let manager_id = db::table("users").select(["id"]).sole().await?;
-        let recipient = TestAccount::create().await?;
+        let manager = User::query().sole().await?;
+        let manager_id = manager.id;
+        let recipient = User::factory().create().await?;
         let service = app.resolve::<RolesService>().await;
         let roles = service.roles(manager_id).await?;
-        let permit = crate::testing::request_user(TestAccount { id: manager_id }, roles)
+        let permit = crate::testing::request_user(manager, roles)
             .permit::<GrantRoles>(Ok(Params(recipient.id)))
             .await?;
 
