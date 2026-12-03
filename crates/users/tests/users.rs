@@ -1,11 +1,9 @@
 //! Feature coverage for account seeding and directory access.
 
-mod support;
-
 use app::seeders;
+use app::testing::{app_with_login, with_roles};
 use laravel::testing::prelude::*;
 use roles::Role;
-use support::{app_with_login, with_roles};
 use users::User;
 
 /// Looks up the default account by email after running the application seeder.

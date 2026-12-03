@@ -130,6 +130,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
+name = "app"
+version = "0.1.0"
+dependencies = [
+ "laravel-rust",
+ "mimalloc",
+ "roles",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "users",
+]
+
+[[package]]
 name = "arc-swap"
 version = "1.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1635,21 +1650,6 @@ dependencies = [
  "http",
  "http-body",
  "pin-project-lite",
-]
-
-[[package]]
-name = "http-json-api"
-version = "0.1.0"
-dependencies = [
- "laravel-rust",
- "mimalloc",
- "roles",
- "serde",
- "serde_json",
- "thiserror",
- "tokio",
- "tracing",
- "users",
 ]
 
 [[package]]
@@ -3477,6 +3477,7 @@ dependencies = [
 name = "roles"
 version = "0.1.0"
 dependencies = [
+ "app",
  "kernel",
  "laravel-rust",
  "mockall",
@@ -4593,6 +4594,7 @@ checksum = "daf8dba3b7eb870caf1ddeed7bc9d2a049f3cfdfae7cb521b087cc33ae4c49da"
 name = "users"
 version = "0.1.0"
 dependencies = [
+ "app",
  "kernel",
  "laravel-rust",
  "mockall",

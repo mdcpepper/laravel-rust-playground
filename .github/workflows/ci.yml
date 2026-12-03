@@ -52,7 +52,7 @@ jobs:
             - name: Migrate PostgreSQL
               env:
                   SQLX_OFFLINE: 'true'
-              run: cargo run --locked -p http-json-api -- migrate --force
+              run: cargo run --locked -p app -- migrate --force
 
             - name: Check SQLx queries against PostgreSQL
               run: |
@@ -73,7 +73,7 @@ jobs:
         runs-on: ubuntu-latest
         defaults:
             run:
-                working-directory: crates/http-json-api
+                working-directory: crates/app
         steps:
             - uses: actions/checkout@v7
 
@@ -81,7 +81,7 @@ jobs:
               with:
                   node-version: 24
                   cache: npm
-                  cache-dependency-path: crates/http-json-api/package-lock.json
+                  cache-dependency-path: crates/app/package-lock.json
 
             - name: Install dependencies
               run: npm ci

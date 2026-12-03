@@ -1,4 +1,4 @@
-set dotenv-filename := "crates/http-json-api/.env"
+set dotenv-filename := "crates/app/.env"
 set positional-arguments := true
 
 # List the available recipes.
@@ -10,6 +10,6 @@ sqlx-prepare *args:
     cargo sqlx prepare --workspace "$@" -- --locked -p users -p roles
 
 # Run a Laravel command from the application directory.
-[working-directory("crates/http-json-api")]
+[working-directory("crates/app")]
 laravel *args:
     SQLX_OFFLINE=true laravel "$@"

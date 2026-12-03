@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/http-json-api", "crates/kernel", "crates/roles", "crates/users"]
+members = ["crates/app", "crates/kernel", "crates/roles", "crates/users"]
 resolver = "3"
 
 [workspace.package]

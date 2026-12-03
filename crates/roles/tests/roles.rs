@@ -1,10 +1,8 @@
 //! Feature coverage for role assignments.
 
-mod support;
-
+use app::testing::{app_with_login, with_roles};
 use laravel::testing::prelude::*;
 use roles::{Permission, Role, RolesService};
-use support::{app_with_login, with_roles};
 use users::User;
 
 /// Guests and signed-in non-managers cannot grant roles, even to an existing account.

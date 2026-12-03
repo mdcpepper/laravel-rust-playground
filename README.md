@@ -19,13 +19,13 @@ Laravel is accessible, powerful, and provides tools required for large, robust a
 
 ## Workspace
 
-The Cargo workspace contains three crates. `crates/http-json-api` is the Laravel application and owns the Inertia frontend. `crates/users` provides the user directory, its routes, and its migrations. `crates/roles` owns role assignments, permission checks, and the role grant endpoint.
+The Cargo workspace contains three crates. `crates/app` is the Laravel application and owns the Inertia frontend. `crates/users` provides the user directory, its routes, and its migrations. `crates/roles` owns role assignments, permission checks, and the role grant endpoint.
 
-From the repository root, run `cargo test` to test the workspace or `cargo run -p http-json-api -- route:list` to list the application's routes. For frontend development, run `npm ci` and `npm run dev` from `crates/http-json-api`.
+From the repository root, run `cargo test` to test the workspace or `cargo run -p app -- route:list` to list the application's routes. For frontend development, run `npm ci` and `npm run dev` from `crates/app`.
 
 ## Local PostgreSQL
 
-Run `docker compose up -d --wait` from the repository root to start PostgreSQL on `127.0.0.1:5433`. Use the `DATABASE_URL` from `crates/http-json-api/.env.example` in `crates/http-json-api/.env`. To open a SQL shell, run `docker compose exec postgres psql -U postgres -d laravel`.
+Run `docker compose up -d --wait` from the repository root to start PostgreSQL on `127.0.0.1:5433`. Use the `DATABASE_URL` from `crates/app/.env.example` in `crates/app/.env`. To open a SQL shell, run `docker compose exec postgres psql -U postgres -d laravel`.
 
 Run `docker compose down` to stop the service. The named volume keeps your database for the next run.
 
