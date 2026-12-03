@@ -116,7 +116,7 @@ mod tests {
     use crate::{
         GrantRoles, RoleKey,
         permit::acting_user,
-        testing::{TestAccount, VIEW_REPORTS, roles_app, roles_app_with_manager},
+        testing::{TestAccount, VIEW_REPORTS, allow_role_grants, roles_app, roles_app_with_manager},
     };
 
     use super::RolesService;
@@ -230,6 +230,7 @@ mod tests {
         let manager = TestAccount::persist().await?;
         let target = TestAccount::persist().await?;
 
+        allow_role_grants("manager").await?;
         let service = app.resolve::<RolesService>().await;
 
         for role in ["manager", "staff"] {
@@ -323,6 +324,7 @@ mod tests {
         let actor = TestAccount::persist().await?;
         let target = TestAccount::persist().await?;
 
+        allow_role_grants("manager").await?;
         db::table("user_roles")
             .insert(db::values! { user_id: actor.id, role: "manager" })
             .await?;

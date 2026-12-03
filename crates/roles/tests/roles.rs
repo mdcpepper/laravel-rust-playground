@@ -5,7 +5,7 @@ mod support;
 use laravel::db;
 use laravel::testing::prelude::*;
 use roles::{GrantRoles, RolesService};
-use support::TestAccount;
+use support::{TestAccount, allow_role_grants};
 
 /// Registers the grant endpoint against the roles crate's test account.
 fn roles_app() -> Application {
@@ -57,6 +57,10 @@ async fn granting_roles_requires_the_grant_permission(app: Application) -> larav
 
     app.post(&url).acting_as(&actor).json(&body).await.assert_forbidden();
 
+    assign_role(&actor, "manager").await?;
+
+    app.post(&url).acting_as(&actor).json(&body).await.assert_forbidden();
+
     app.assert_database_missing("user_roles", json!({ "user_id": target.id }))
         .await;
 
@@ -70,9 +74,7 @@ async fn a_custom_role_with_grant_permission_can_assign_roles(app: Application) 
 
     db::table("roles").insert(db::values! { key: "delegates" }).await?;
 
-    db::table("role_permissions")
-        .insert(db::values! { role: "delegates", permission: GrantRoles::PERMISSION.key() })
-        .await?;
+    allow_role_grants("delegates").await?;
 
     db::table("user_roles")
         .insert(db::values! { user_id: actor.id, role: "delegates" })
@@ -108,7 +110,7 @@ async fn a_custom_role_with_grant_permission_can_assign_roles(app: Application) 
 
     let permissions = app.resolve::<RolesService>().await.permissions(target.id).await?;
 
-    assert_eq!(permissions, [GrantRoles::PERMISSION]);
+    assert!(permissions.is_empty(), "none of the assigned roles can grant roles");
 
     app.assert_database_count("user_roles", 4).await;
 
@@ -120,6 +122,7 @@ async fn a_custom_role_with_grant_permission_can_assign_roles(app: Application) 
 async fn managers_cannot_grant_roles_to_themselves(app: Application) -> laravel::Result<()> {
     let manager = TestAccount::persist().await?;
 
+    allow_role_grants("manager").await?;
     assign_role(&manager, "manager").await?;
 
     let url = format!("/api/users/{}/roles", manager.id);
@@ -147,6 +150,7 @@ async fn managers_cannot_grant_roles_to_themselves(app: Application) -> laravel:
 async fn grants_require_a_known_role_and_existing_recipient(app: Application) -> laravel::Result<()> {
     let manager = TestAccount::persist().await?;
 
+    allow_role_grants("manager").await?;
     assign_role(&manager, "manager").await?;
 
     let target = TestAccount::persist().await?;

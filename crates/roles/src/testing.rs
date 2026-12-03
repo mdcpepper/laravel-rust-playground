@@ -9,7 +9,7 @@ use laravel::{
 
 #[path = "../tests/support/mod.rs"]
 mod support;
-pub(crate) use support::TestAccount;
+pub(crate) use support::{TestAccount, allow_role_grants};
 
 use crate::{Authorized, GrantRoles, Permission, RolePolicy, RolesServiceProvider, permit::acting_user};
 
@@ -31,6 +31,7 @@ pub(crate) fn roles_app_with_manager() -> Application {
 async fn manager_roles() -> laravel::Result<()> {
     let manager = TestAccount::persist().await?;
 
+    allow_role_grants("manager").await?;
     db::table("roles").insert(db::values! { key: "delegates" }).await?;
 
     for role in ["staff", "manager"] {

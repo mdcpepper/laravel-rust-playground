@@ -1,5 +1,6 @@
 //! Account fixtures shared by the roles unit and HTTP tests.
 
+use super::GrantRoles;
 use laravel::{
     Application,
     auth::Authenticatable,
@@ -15,6 +16,14 @@ pub(crate) fn account_app() -> ApplicationBuilder {
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_migrations(db::migrations!("tests/migrations"))
         .refresh_database()
+}
+
+/// Gives the specified role permission to assign roles in this test host.
+pub(crate) async fn allow_role_grants(role: &str) -> laravel::Result<()> {
+    db::table("role_permissions")
+        .insert(db::values! { role: role, permission: GrantRoles::PERMISSION.key() })
+        .await?;
+    Ok(())
 }
 
 /// An account identity for role authorization tests.

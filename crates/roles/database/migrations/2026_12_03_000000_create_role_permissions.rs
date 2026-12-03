@@ -16,7 +16,6 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
          );
          INSERT INTO roles VALUES ('staff'), ('manager');
          INSERT INTO permissions VALUES ('roles.grant');
-         INSERT INTO role_permissions VALUES ('manager', 'roles.grant');
          ALTER TABLE user_roles
              DROP CONSTRAINT user_roles_role_check,
              ADD FOREIGN KEY (role) REFERENCES roles(key) ON UPDATE CASCADE ON DELETE CASCADE",
