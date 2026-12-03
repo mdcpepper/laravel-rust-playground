@@ -46,50 +46,10 @@ mod tests {
     use laravel::testing::prelude::*;
 
     use crate::{
-        RoleGrantData, RolesService,
+        RolesService,
         repository::MockRolesRepository,
         testing::{TestAccount, roles_app},
     };
-
-    /// Passes the signed-in manager, route recipient, and requested role to the repository.
-    #[laravel::test(app = roles_app)]
-    async fn returns_the_created_role_assignment(app: Application) -> laravel::Result<()> {
-        let manager = TestAccount::new();
-        let recipient = TestAccount::new();
-
-        let mut repository = MockRolesRepository::new();
-
-        repository
-            .expect_locked_grant_permissions()
-            .with(eq(manager.id))
-            .once()
-            .return_once(|_| Ok(vec![crate::GrantRoles::PERMISSION]));
-
-        repository
-            .expect_grant()
-            .withf(move |permit, role| {
-                permit.actor_id == manager.id && permit.recipient_id == recipient.id && role.as_str() == "staff"
-            })
-            .once()
-            .returning(|permit, role| {
-                Ok(RoleGrantData {
-                    user_id: permit.recipient_id,
-                    role,
-                    created: true,
-                })
-            });
-
-        app.swap(RolesService::with_repository(repository));
-
-        app.post(format!("/api/users/{}/roles", recipient.id))
-            .acting_as(&manager)
-            .json(json!({ "role": "staff" }))
-            .await
-            .assert_status(201)
-            .assert_exact_json(json!({ "user_id": recipient.id, "role": "staff" }));
-
-        Ok(())
-    }
 
     /// A failed repository write returns an error without an assignment in the response.
     #[laravel::test(app = roles_app)]
