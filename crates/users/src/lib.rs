@@ -1,4 +1,4 @@
-//! User accounts and listing users.
+//! User account creation and listing.
 
 #![cfg_attr(not(test), deny(clippy::missing_errors_doc, clippy::missing_panics_doc))]
 
@@ -26,7 +26,7 @@ pub use password::AccountPassword;
 pub use service::UsersService;
 pub use user::{ApprovedUsersPage, ListUsers, User, UserFactory, UserPolicy};
 
-/// Registers the service and endpoint for listing users, along with the user and session tables.
+/// Registers account routes and storage, including the user and session tables.
 #[derive(Debug, Default)]
 pub struct UsersServiceProvider;
 
@@ -37,8 +37,16 @@ impl ServiceProvider for UsersServiceProvider {
 
     fn register(&self, app: &mut Registrar) {
         app.instance(UsersService::default());
+
         app.migrations().add(laravel::db::migrations!("database/migrations"));
+
         app.routing().api(|route| {
+            route
+                .post("/register", http::handlers::registrations::store)
+                .middleware(EncryptCookies::default())
+                .middleware(StartSession)
+                .middleware(http::middleware::LimitGuestRegistrations);
+
             route
                 .get("/users", http::handlers::index)
                 .middleware(EncryptCookies::default())

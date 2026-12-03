@@ -1,7 +1,10 @@
-//! Email addresses read from user records.
+//! Email addresses supplied for and read from user accounts.
+
+use serde::Deserialize;
 
 /// An email address as stored for a user account.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, laravel::Newtype)]
+#[serde(transparent)]
 pub struct UserEmail(String);
 
 impl UserEmail {

@@ -1,7 +1,10 @@
-//! Display names read from user records.
+//! Display names supplied for and read from user accounts.
+
+use serde::Deserialize;
 
 /// The display name on a user account.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, laravel::Newtype)]
+#[serde(transparent)]
 pub struct UserName(String);
 
 impl UserName {
