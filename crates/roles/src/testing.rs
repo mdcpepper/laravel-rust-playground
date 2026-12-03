@@ -13,6 +13,9 @@ pub(crate) use support::TestAccount;
 
 use crate::{Authorized, GrantRoles, Permission, RolePolicy, RolesServiceProvider, permit::acting_user};
 
+/// Permission contributed by this test host.
+pub(crate) const VIEW_REPORTS: Permission = Permission::new("reports.view");
+
 /// Runs the roles tests with the account fixture and production roles migrations.
 pub(crate) fn roles_app() -> Application {
     configure().create()
@@ -42,6 +45,7 @@ async fn manager_roles() -> laravel::Result<()> {
 /// Configures an isolated test database and the role assignment routes.
 fn configure() -> ApplicationBuilder {
     support::account_app()
+        .with_config(|config, _| VIEW_REPORTS.register(config))
         .with_providers(|providers| {
             providers.add(RolesServiceProvider::for_user::<TestAccount>());
         })
@@ -61,6 +65,6 @@ async fn permission_check(Authenticated(user): Authenticated<TestAccount>) -> la
     acting_user(user)
         .permissions()
         .await?
-        .authorize(RolePolicy::has_permission, Permission::ListUsers)
+        .authorize(RolePolicy::has_permission, VIEW_REPORTS)
         .await
 }

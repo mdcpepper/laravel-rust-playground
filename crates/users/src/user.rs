@@ -101,7 +101,7 @@ pub struct ListUsers {
 
 impl ListUsers {
     /// Permission required both when approving the page and when reading it.
-    pub(crate) const PERMISSION: Permission = Permission::ListUsers;
+    pub const PERMISSION: Permission = Permission::new("users.list");
 
     /// The requested page number.
     pub fn page(&self) -> u64 {

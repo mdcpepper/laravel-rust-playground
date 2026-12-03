@@ -4,7 +4,7 @@ mod support;
 
 use laravel::db;
 use laravel::testing::prelude::*;
-use roles::{Permission, RolesService};
+use roles::{GrantRoles, RolesService};
 use support::TestAccount;
 
 /// Registers the grant endpoint against the roles crate's test account.
@@ -14,6 +14,16 @@ fn roles_app() -> Application {
             providers.add(roles::RolesServiceProvider::for_user::<TestAccount>());
         })
         .create()
+}
+
+/// A host that installs only roles gets only the permission for granting roles.
+#[laravel::test(app = roles_app)]
+async fn roles_installs_its_own_permission(_app: Application) -> laravel::Result<()> {
+    let keys = db::table("permissions").order_by("key").pluck::<String>("key").await?;
+
+    assert_eq!(keys, ["roles.grant"]);
+
+    Ok(())
 }
 
 /// Gives an account an initial role assignment.
@@ -59,9 +69,11 @@ async fn a_custom_role_with_grant_permission_can_assign_roles(app: Application) 
     let actor = TestAccount::persist().await?;
 
     db::table("roles").insert(db::values! { key: "delegates" }).await?;
+
     db::table("role_permissions")
-        .insert(db::values! { role: "delegates", permission: Permission::GrantRoles.key() })
+        .insert(db::values! { role: "delegates", permission: GrantRoles::PERMISSION.key() })
         .await?;
+
     db::table("user_roles")
         .insert(db::values! { user_id: actor.id, role: "delegates" })
         .await?;
@@ -96,7 +108,7 @@ async fn a_custom_role_with_grant_permission_can_assign_roles(app: Application) 
 
     let permissions = app.resolve::<RolesService>().await.permissions(target.id).await?;
 
-    assert_eq!(permissions, [Permission::GrantRoles, Permission::ListUsers]);
+    assert_eq!(permissions, [GrantRoles::PERMISSION]);
 
     app.assert_database_count("user_roles", 4).await;
 

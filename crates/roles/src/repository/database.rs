@@ -4,7 +4,7 @@ use kernel::database::postgres_transaction;
 use laravel::{db::AnyTransaction, str::Ulid};
 
 use super::RolesRepository;
-use crate::{GrantRoles, Permission, Permit, RoleGrantData, RoleKey, UserPermissions};
+use crate::{GrantRoles, Permission, PermissionCatalog, Permit, RoleGrantData, RoleKey, UserPermissions};
 
 /// Reads and writes account role assignments in PostgreSQL.
 #[derive(Debug)]
@@ -18,29 +18,31 @@ impl RolesRepository for DatabaseRolesRepository {
             .fetch_all(&mut *tx.native().await?)
             .await?;
 
-        keys.iter()
-            .map(|key| {
-                Permission::from_key(key).ok_or_else(|| laravel::Error::msg("Unknown permission in role catalog"))
-            })
-            .collect()
+        let config = laravel::config();
+        let catalog = config.section::<PermissionCatalog>();
+
+        keys.iter().map(|key| catalog.decode(key)).collect()
     }
 
     async fn grant_permissions(&self, tx: &mut AnyTransaction<'_>, actor_id: Ulid) -> laravel::Result<UserPermissions> {
         loop {
             let pg = postgres_transaction(tx)?;
+
             let grant = sqlx::query_file_scalar!(
                 "database/queries/lock_permission.sql",
                 actor_id.to_string(),
-                Permission::GrantRoles.key()
+                GrantRoles::PERMISSION.key()
             )
             .fetch_optional(&mut *pg.native().await?)
             .await?;
+
             let actor = UserPermissions {
                 id: actor_id,
                 permissions: self.permissions(tx, actor_id).await?,
             };
+
             // A concurrent transfer can move roles.grant to another assignment before we lock it.
-            if grant.is_some() || !actor.has(Permission::GrantRoles) {
+            if grant.is_some() || !actor.has(GrantRoles::PERMISSION) {
                 return Ok(actor);
             }
         }
@@ -62,6 +64,7 @@ impl RolesRepository for DatabaseRolesRepository {
                 .fetch_optional(&mut *tx.native().await?)
                 .await?
         };
+
         let Some(role) = catalog_role else {
             laravel::validation::invalid!(role => "The selected role is invalid.");
         };

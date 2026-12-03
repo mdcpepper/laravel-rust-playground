@@ -12,7 +12,13 @@ mod service;
 mod testing;
 mod user;
 
-use laravel::{container::Registrar, cookie::EncryptCookies, foundation::ServiceProvider, session::StartSession};
+use laravel::{
+    config::{Config, Env},
+    container::Registrar,
+    cookie::EncryptCookies,
+    foundation::ServiceProvider,
+    session::StartSession,
+};
 
 pub use data::{UserData, UserEmail, UserName, UsersPage};
 pub use service::UsersService;
@@ -23,6 +29,10 @@ pub use user::{ApprovedUsersPage, ListUsers, User, UserFactory, UserPolicy};
 pub struct UsersServiceProvider;
 
 impl ServiceProvider for UsersServiceProvider {
+    fn config(&self, config: &mut Config, _: &Env) {
+        ListUsers::PERMISSION.register(config);
+    }
+
     fn register(&self, app: &mut Registrar) {
         app.instance(UsersService::default());
         app.migrations().add(laravel::db::migrations!("database/migrations"));

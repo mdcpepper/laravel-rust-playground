@@ -56,6 +56,11 @@ pub struct GrantRoles {
     pub recipient_id: Ulid,
 }
 
+impl GrantRoles {
+    /// The permission required to assign roles to another account.
+    pub const PERMISSION: Permission = Permission::new("roles.grant");
+}
+
 impl Policy for GrantRoles {
     type Input = laravel::Result<Params<Ulid>>;
     type Target = Self;
@@ -63,7 +68,7 @@ impl Policy for GrantRoles {
     async fn authorize(actor: &UserPermissions, input: Self::Input) -> laravel::Result<Self> {
         if input.is_err() {
             actor
-                .authorize(RolePolicy::has_permission, Permission::GrantRoles)
+                .authorize(RolePolicy::has_permission, GrantRoles::PERMISSION)
                 .await?;
         }
 

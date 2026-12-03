@@ -11,11 +11,18 @@ mod service;
 mod testing;
 
 use laravel::{
-    auth::Authenticatable, container::Registrar, cookie::EncryptCookies, foundation::ServiceProvider,
-    http::middleware::PreventRequestForgery, routing::Router, session::StartSession, str::Ulid,
+    auth::Authenticatable,
+    config::{Config, Env},
+    container::Registrar,
+    cookie::EncryptCookies,
+    foundation::ServiceProvider,
+    http::middleware::PreventRequestForgery,
+    routing::Router,
+    session::StartSession,
+    str::Ulid,
 };
 
-pub use data::{GrantRoles, Permission, RoleGrantData, RoleKey, RolePolicy};
+pub use data::{GrantRoles, Permission, PermissionCatalog, RoleGrantData, RoleKey, RolePolicy};
 pub use http::authorized::Authorized;
 pub use permit::{ActingUser, Permit, Policy, UserPermissions};
 pub use service::RolesService;
@@ -44,6 +51,10 @@ impl RolesServiceProvider {
 }
 
 impl ServiceProvider for RolesServiceProvider {
+    fn config(&self, config: &mut Config, _: &Env) {
+        GrantRoles::PERMISSION.register(config);
+    }
+
     fn register(&self, app: &mut Registrar) {
         app.instance(RolesService::default());
         app.migrations().add(laravel::db::migrations!("database/migrations"));

@@ -63,7 +63,7 @@ mod tests {
             .expect_locked_grant_permissions()
             .with(eq(manager.id))
             .once()
-            .return_once(|_| Ok(vec![crate::Permission::GrantRoles]));
+            .return_once(|_| Ok(vec![crate::GrantRoles::PERMISSION]));
 
         repository
             .expect_grant()
@@ -103,7 +103,7 @@ mod tests {
             .expect_locked_grant_permissions()
             .with(eq(manager.id))
             .once()
-            .return_once(|_| Ok(vec![crate::Permission::GrantRoles]));
+            .return_once(|_| Ok(vec![crate::GrantRoles::PERMISSION]));
 
         repository
             .expect_grant()

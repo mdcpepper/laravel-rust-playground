@@ -7,7 +7,6 @@ use sqlx::{Connection, PgConnection, Postgres};
 
 use support::{acting_user, assign_role, domain_app, revocation_app};
 
-use roles::Permission;
 use users::{ListUsers, User, UsersService};
 
 /// A guest who tries to list users receives a 401 response without user data.
@@ -36,9 +35,9 @@ async fn users_without_roles_cannot_list_users(app: Application) -> laravel::Res
     Ok(())
 }
 
-/// The seeded staff role grants permission to list users.
+/// Installing the packages leaves the staff listing grant to the host application.
 #[laravel::test(app = domain_app)]
-async fn staff_can_list_users_without_being_managers(app: Application) -> laravel::Result<()> {
+async fn staff_membership_alone_does_not_grant_access_in_a_package_host(app: Application) -> laravel::Result<()> {
     let staff = User::factory().create().await?;
 
     assign_role(&staff, "staff").await?;
@@ -46,8 +45,8 @@ async fn staff_can_list_users_without_being_managers(app: Application) -> larave
     app.get("/api/users")
         .acting_as(&staff)
         .await
-        .assert_ok()
-        .assert_json_path("total", 1);
+        .assert_forbidden()
+        .assert_json_missing_path("data");
 
     Ok(())
 }
@@ -113,7 +112,7 @@ async fn assign_custom_reader(user: &User, role: &str) -> laravel::Result<()> {
     db::table("roles").insert(db::values! { key: role }).await?;
 
     db::table("role_permissions")
-        .insert(db::values! { role: role, permission: Permission::ListUsers.key() })
+        .insert(db::values! { role: role, permission: ListUsers::PERMISSION.key() })
         .await?;
 
     db::table("user_roles")
@@ -182,7 +181,7 @@ async fn revoking_users_list_allows_an_open_page_to_finish(app: Application) -> 
         (
             "INSERT INTO role_permissions (role, permission) VALUES ('archivist', $1) ON CONFLICT DO NOTHING",
             "DELETE FROM role_permissions WHERE role = 'archivist' AND permission = $1",
-            Permission::ListUsers.key().to_owned(),
+            ListUsers::PERMISSION.key().to_owned(),
         ),
     ] {
         sqlx::query(grant).bind(&key).execute(&mut writer).await?;

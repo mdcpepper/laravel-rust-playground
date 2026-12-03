@@ -19,7 +19,9 @@ Laravel is accessible, powerful, and provides tools required for large, robust a
 
 ## Workspace
 
-The Cargo workspace contains three crates. `crates/app` is the Laravel application and owns the Inertia frontend. `crates/users` provides the endpoint for listing users and owns the user migrations. `crates/roles` owns role assignments, permission checks, and the role grant endpoint.
+The Laravel application in `crates/app` owns the Inertia frontend. `crates/users` provides the endpoint for listing users and owns the user migrations. `crates/roles` owns role assignments, permission checks, and the role grant endpoint.
+
+To add a permission, declare it on the action that requires it, register it in that package’s service provider, and add its key in a package migration. For example, `users::ListUsers::PERMISSION` declares `users.list`. The app grants it to `staff` in its own migration. Installing the two packages in another host leaves that grant up to the host.
 
 From the repository root, run `cargo test` to test the workspace or `cargo run -p app -- route:list` to list the application's routes. For frontend development, run `npm ci` and `npm run dev` from `crates/app`.
 

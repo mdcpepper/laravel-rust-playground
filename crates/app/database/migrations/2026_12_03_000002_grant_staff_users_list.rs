@@ -12,5 +12,6 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     )
     .insert()
     .await?;
+
     Ok(())
 }

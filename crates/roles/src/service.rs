@@ -67,9 +67,9 @@ impl RolesService {
     ///
     /// ```compile_fail,E0308
     /// # use laravel::db::AnyTransaction;
-    /// # use roles::{Permission, RoleKey, RolesService};
+    /// # use roles::{GrantRoles, RoleKey, RolesService};
     /// # async fn grant(service: &RolesService, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-    /// service.grant_role(&Permission::GrantRoles, tx, RoleKey::new("staff")).await?;
+    /// service.grant_role(&GrantRoles::PERMISSION, tx, RoleKey::new("staff")).await?;
     /// # Ok(())
     /// # }
     /// ```
@@ -110,37 +110,16 @@ impl RolesService {
 #[cfg(test)]
 mod tests {
     use sqlx::{Connection, PgConnection, Postgres};
-    use strum::VariantArray;
 
     use laravel::{db, http::StatusCode, routing::Params, testing::prelude::*};
 
     use crate::{
-        GrantRoles, Permission, RoleKey,
+        GrantRoles, RoleKey,
         permit::acting_user,
-        testing::{TestAccount, roles_app, roles_app_with_manager},
+        testing::{TestAccount, VIEW_REPORTS, roles_app, roles_app_with_manager},
     };
 
     use super::RolesService;
-
-    /// The migrated catalog contains exactly the permissions supported by Rust.
-    #[laravel::test(app = roles_app)]
-    async fn permission_catalog_matches_rust(_app: Application) -> laravel::Result<()> {
-        let keys = db::table("permissions").order_by("key").pluck::<String>("key").await?;
-
-        let mut expected: Vec<&str> = Permission::VARIANTS.iter().copied().map(Permission::key).collect();
-
-        expected.sort_unstable();
-
-        assert_eq!(keys, expected);
-
-        for permission in Permission::VARIANTS {
-            assert_eq!(Permission::from_key(permission.key()), Some(*permission));
-        }
-
-        assert_eq!(Permission::from_key("unknown"), None);
-
-        Ok(())
-    }
 
     /// Each assigned role contributes its permissions once, and an unknown key fails the whole lookup.
     #[laravel::test(app = roles_app)]
@@ -164,15 +143,19 @@ mod tests {
                 .await?;
         }
 
-        for (role, permission) in [("operators", "roles.grant"), ("auditors", "users.list")] {
+        db::table("permissions")
+            .insert(db::values! { key: VIEW_REPORTS.key() })
+            .await?;
+
+        for (role, permission) in [("operators", GrantRoles::PERMISSION), ("auditors", VIEW_REPORTS)] {
             db::table("role_permissions")
-                .insert(db::values! { role: role, permission: permission })
+                .insert(db::values! { role: role, permission: permission.key() })
                 .await?;
         }
 
         assert_eq!(
             service.permissions(account.id).await?,
-            [Permission::GrantRoles, Permission::ListUsers]
+            [VIEW_REPORTS, GrantRoles::PERMISSION]
         );
 
         db::table("role_permissions")
@@ -181,7 +164,7 @@ mod tests {
 
         assert_eq!(
             service.permissions(account.id).await?,
-            [Permission::GrantRoles, Permission::ListUsers]
+            [VIEW_REPORTS, GrantRoles::PERMISSION]
         );
 
         app.get("/api/permission-check").acting_as(&account).await.assert_ok();
@@ -218,13 +201,13 @@ mod tests {
             .expect_account_permissions()
             .with(mockall::predicate::eq(actor_id))
             .times(2)
-            .returning(|_| Ok(vec![Permission::GrantRoles]));
+            .returning(|_| Ok(vec![GrantRoles::PERMISSION]));
 
         repository
             .expect_account_permissions()
             .with(mockall::predicate::eq(actor_id))
             .once()
-            .returning(|_| Ok(vec![Permission::ListUsers]));
+            .returning(|_| Ok(vec![VIEW_REPORTS]));
 
         app.swap(RolesService::with_repository(repository));
 
@@ -298,7 +281,7 @@ mod tests {
         let mut writer = PgConnection::connect_with(&pool.connect_options()).await?;
 
         sqlx::query("INSERT INTO role_permissions (role, permission) VALUES ('delegates', $1) ON CONFLICT DO NOTHING")
-            .bind(Permission::GrantRoles.key())
+            .bind(GrantRoles::PERMISSION.key())
             .execute(&mut writer)
             .await?;
 
@@ -312,7 +295,7 @@ mod tests {
         let mut grant = db::begin().await?;
 
         let removed = sqlx::query("DELETE FROM role_permissions WHERE role = 'delegates' AND permission = $1")
-            .bind(Permission::GrantRoles.key())
+            .bind(GrantRoles::PERMISSION.key())
             .execute(&mut writer)
             .await?;
 
@@ -350,7 +333,7 @@ mod tests {
 
         db::table("role_permissions")
             .filter(db::col("role").eq("manager"))
-            .filter(db::col("permission").eq(Permission::GrantRoles.key()))
+            .filter(db::col("permission").eq(GrantRoles::PERMISSION.key()))
             .delete()
             .await?;
 
@@ -408,7 +391,7 @@ mod tests {
             .outside_transaction()
             .table("role_permissions")
             .filter(db::col("role").eq("manager"))
-            .filter(db::col("permission").eq(Permission::GrantRoles.key()))
+            .filter(db::col("permission").eq(GrantRoles::PERMISSION.key()))
             .lock_for_update()
             .skip_locked();
 
@@ -428,7 +411,7 @@ mod tests {
 
         assert_eq!(
             mapping.pluck::<String>("permission").await?,
-            [Permission::GrantRoles.key()]
+            [GrantRoles::PERMISSION.key()]
         );
 
         Ok(())

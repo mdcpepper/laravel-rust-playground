@@ -73,9 +73,9 @@ impl<P: Policy> Deref for Permit<P> {
 ///
 /// ```compile_fail,E0451
 /// # use laravel::str::Ulid;
-/// # use roles::{Permission, UserPermissions};
+/// # use roles::{GrantRoles, UserPermissions};
 /// # fn claims(id: Ulid) -> UserPermissions {
-/// UserPermissions { id, permissions: vec![Permission::GrantRoles, Permission::ListUsers] }
+/// UserPermissions { id, permissions: vec![GrantRoles::PERMISSION] }
 /// # }
 /// ```
 #[derive(Debug)]

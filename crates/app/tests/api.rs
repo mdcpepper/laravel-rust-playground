@@ -1,8 +1,20 @@
 //! Feature coverage for application API routing.
 
 use laravel::{auth::Auth, db, hash::Password, testing::prelude::*};
-use roles::Permission;
-use users::User;
+use roles::{GrantRoles, PermissionCatalog};
+use users::{ListUsers, User};
+
+/// The installed providers declare exactly the permissions in the migrated database.
+#[laravel::test]
+async fn permission_catalog_matches_installed_packages(app: Application) -> laravel::Result<()> {
+    let catalog = app.config().section::<PermissionCatalog>();
+
+    let stored = db::table("permissions").order_by("key").pluck::<String>("key").await?;
+
+    assert_eq!(stored, catalog.keys().collect::<Vec<_>>());
+
+    Ok(())
+}
 
 /// Checks that the version in the JSON response matches the linked framework.
 #[laravel::test]
@@ -70,7 +82,7 @@ async fn granted_permissions_follow_a_role_through_rename_and_revocation(app: Ap
 
     db::table("roles").insert(db::values! { key: "operators" }).await?;
 
-    for permission in [Permission::ListUsers, Permission::GrantRoles] {
+    for permission in [ListUsers::PERMISSION, GrantRoles::PERMISSION] {
         db::table("role_permissions")
             .insert(db::values! { role: "operators", permission: permission.key() })
             .await?;
@@ -97,7 +109,7 @@ async fn granted_permissions_follow_a_role_through_rename_and_revocation(app: Ap
 
     mappings
         .clone()
-        .filter(db::col("permission").eq(Permission::ListUsers.key()))
+        .filter(db::col("permission").eq(ListUsers::PERMISSION.key()))
         .delete()
         .await?;
 
@@ -114,7 +126,7 @@ async fn granted_permissions_follow_a_role_through_rename_and_revocation(app: Ap
         .assert_status(201);
 
     mappings
-        .filter(db::col("permission").eq(Permission::GrantRoles.key()))
+        .filter(db::col("permission").eq(GrantRoles::PERMISSION.key()))
         .delete()
         .await?;
 

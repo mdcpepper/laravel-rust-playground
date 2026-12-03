@@ -9,7 +9,7 @@ use laravel::{
     model::Users,
 };
 use roles::RolesServiceProvider;
-use users::{User, UsersServiceProvider};
+use users::{ListUsers, User, UsersServiceProvider};
 
 mod actor;
 pub(super) use actor::acting_user;
@@ -34,7 +34,7 @@ async fn revocation_roles() -> laravel::Result<()> {
     }
 
     db::table("role_permissions")
-        .insert(values! { role: "auditor", permission: roles::Permission::ListUsers.key() })
+        .insert(values! { role: "auditor", permission: ListUsers::PERMISSION.key() })
         .await?;
 
     db::table("user_roles")

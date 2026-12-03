@@ -48,6 +48,7 @@ where
         let actor = ActingUser::<U>::from_request_parts(parts, state).await?;
 
         let input = P::Input::from_request_parts(parts, state).await.map_err(Into::into)?;
+
         let permissions = match parts.extensions.get::<Arc<UserPermissions>>() {
             Some(cached) if cached.id == actor.user().auth_id() => Arc::clone(cached),
             _ => {
@@ -56,6 +57,7 @@ where
                 resolved
             }
         };
+
         let permit = Permit::<P>::issue(&permissions, input).await?;
 
         Ok(Self { actor, permit })
@@ -77,7 +79,7 @@ mod tests {
     use laravel::testing::prelude::*;
 
     use crate::{
-        Permission, RolesService,
+        GrantRoles, RolesService,
         repository::MockRolesRepository,
         testing::{TestAccount, roles_app},
     };
@@ -87,13 +89,17 @@ mod tests {
     async fn permit_extractors_share_one_permission_lookup(app: Application) {
         let actor = TestAccount::new();
         let recipient = TestAccount::new();
+
         let mut repository = MockRolesRepository::new();
+
         repository
             .expect_account_permissions()
             .with(mockall::predicate::eq(actor.id))
             .once()
-            .return_once(|_| Ok(vec![Permission::GrantRoles]));
+            .return_once(|_| Ok(vec![GrantRoles::PERMISSION]));
+
         app.swap(RolesService::with_repository(repository));
+
         app.get(format!("/api/grant-checks/{}", recipient.id))
             .acting_as(&actor)
             .await

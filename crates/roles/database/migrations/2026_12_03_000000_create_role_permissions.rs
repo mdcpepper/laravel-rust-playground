@@ -15,7 +15,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
              PRIMARY KEY (role, permission)
          );
          INSERT INTO roles VALUES ('staff'), ('manager');
-         INSERT INTO permissions VALUES ('users.list'), ('roles.grant');
+         INSERT INTO permissions VALUES ('roles.grant');
          INSERT INTO role_permissions VALUES ('manager', 'roles.grant');
          ALTER TABLE user_roles
              DROP CONSTRAINT user_roles_role_check,
