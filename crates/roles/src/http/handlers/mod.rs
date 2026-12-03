@@ -2,4 +2,5 @@
 
 mod grant;
 
-pub use grant::{GrantRole, store};
+pub use grant::GrantRole;
+pub(crate) use grant::store;

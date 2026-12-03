@@ -24,9 +24,9 @@ async fn assign_role(account: &TestAccount, role: Role) -> laravel::Result<()> {
     Ok(())
 }
 
-/// Signed-in non-managers cannot grant roles, even to an existing account.
+/// Signed-in accounts without roles.grant cannot grant roles, even to an existing account.
 #[laravel::test(app = roles_app)]
-async fn granting_roles_requires_a_manager(app: Application) -> laravel::Result<()> {
+async fn granting_roles_requires_the_grant_permission(app: Application) -> laravel::Result<()> {
     let target = TestAccount::persist().await?;
 
     let url = format!("/api/users/{}/roles", target.id);
@@ -53,12 +53,18 @@ async fn granting_roles_requires_a_manager(app: Application) -> laravel::Result<
     Ok(())
 }
 
-/// A manager can grant each role, including on a retry.
+/// An actor with roles.grant can grant each role, including on a retry.
 #[laravel::test(app = roles_app)]
-async fn a_manager_can_grant_any_role_to_another_user(app: Application) -> laravel::Result<()> {
-    let manager = TestAccount::persist().await?;
+async fn a_custom_role_with_grant_permission_can_assign_roles(app: Application) -> laravel::Result<()> {
+    let actor = TestAccount::persist().await?;
 
-    assign_role(&manager, Role::Manager).await?;
+    db::table("roles").insert(db::values! { key: "delegates" }).await?;
+    db::table("role_permissions")
+        .insert(db::values! { role: "delegates", permission: Permission::GrantRoles.key() })
+        .await?;
+    db::table("user_roles")
+        .insert(db::values! { user_id: actor.id, role: "delegates" })
+        .await?;
 
     let target = TestAccount::persist().await?;
 
@@ -70,14 +76,14 @@ async fn a_manager_can_grant_any_role_to_another_user(app: Application) -> larav
         let assignment = json!({ "user_id": target.id, "role": role });
 
         app.post(&url)
-            .acting_as(&manager)
+            .acting_as(&actor)
             .json(&body)
             .await
             .assert_status(201)
             .assert_json(&assignment);
 
         app.post(&url)
-            .acting_as(&manager)
+            .acting_as(&actor)
             .json(&body)
             .await
             .assert_ok()
@@ -88,7 +94,7 @@ async fn a_manager_can_grant_any_role_to_another_user(app: Application) -> larav
 
     let permissions = app.resolve::<RolesService>().await.permissions(target.id).await?;
 
-    assert_eq!(permissions, [Permission::GrantRoles]);
+    assert_eq!(permissions, [Permission::GrantRoles, Permission::ListUsers]);
 
     app.assert_database_count("user_roles", 3).await;
 
@@ -153,6 +159,36 @@ async fn grants_require_a_known_role_and_existing_recipient(app: Application) ->
     }
 
     app.assert_database_count("user_roles", 1).await;
+
+    Ok(())
+}
+
+/// Runs the production cutover with legacy assignments already in place.
+fn legacy_membership_app() -> Application {
+    support::account_app()
+        .with_migrations(db::migrations!("tests/legacy_memberships"))
+        .with_providers(|providers| {
+            providers.add(roles::RolesServiceProvider::for_user::<TestAccount>());
+        })
+        .create()
+}
+
+/// The cutover grants directory access to existing staff, with or without a manager assignment.
+#[laravel::test(app = legacy_membership_app)]
+async fn cutover_grants_users_list_to_existing_staff(app: Application) -> laravel::Result<()> {
+    let roles = app.resolve::<RolesService>().await;
+
+    for (id, expected) in [
+        ("01ARZ3NDEKTSV4RRFFQ69G5FA0", vec![]),
+        ("01ARZ3NDEKTSV4RRFFQ69G5FA1", vec![Permission::ListUsers]),
+        ("01ARZ3NDEKTSV4RRFFQ69G5FA2", vec![Permission::GrantRoles]),
+        (
+            "01ARZ3NDEKTSV4RRFFQ69G5FA3",
+            vec![Permission::GrantRoles, Permission::ListUsers],
+        ),
+    ] {
+        assert_eq!(roles.permissions(id.parse()?).await?, expected);
+    }
 
     Ok(())
 }

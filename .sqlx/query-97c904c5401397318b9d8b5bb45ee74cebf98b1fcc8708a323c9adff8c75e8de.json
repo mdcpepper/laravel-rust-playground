@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT 1 AS \"granted!\"\nFROM user_roles ur\nJOIN role_permissions rp ON rp.role = ur.role\nWHERE ur.user_id = $1 AND rp.permission = $2\nORDER BY ur.role\nLIMIT 1\nFOR SHARE OF ur, rp\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "granted!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bpchar",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "97c904c5401397318b9d8b5bb45ee74cebf98b1fcc8708a323c9adff8c75e8de"
+}

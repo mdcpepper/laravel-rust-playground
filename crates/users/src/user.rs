@@ -8,7 +8,7 @@ use laravel::{
     time::Timestamp,
 };
 
-use roles::{All, CanListUsers, IsStaff, Policy, RequestUser, Requirement, WithQuery};
+use roles::{AccountPermissions, Permission, Policy};
 
 /// A user account that can authenticate with the application.
 #[model]
@@ -43,13 +43,32 @@ pub struct User {
 
 /// A request to read one page of the user directory.
 ///
-/// The approved query is read-only, even for the owner of a permit.
+/// A caller cannot construct a `Permit<ListUsers>` from an approved page.
+///
+/// ```compile_fail,E0451
+/// # use roles::Permit;
+/// # use users::{ApprovedUsersPage, ListUsers};
+/// # fn forge(approved: ApprovedUsersPage) -> Permit<ListUsers> {
+/// Permit { approved, requirement: std::marker::PhantomData }
+/// # }
+/// ```
+///
+/// The approved actor and page are read-only.
 ///
 /// ```compile_fail,E0594
 /// # use roles::Permit;
 /// # use users::ListUsers;
 /// # fn change_page(mut permit: Permit<ListUsers>) {
-/// permit.query = ListUsers { page: 3 };
+/// permit.query.page = 3;
+/// # }
+/// ```
+///
+/// ```compile_fail,E0616
+/// # use laravel::str::ulid;
+/// # use roles::Permit;
+/// # use users::ListUsers;
+/// # fn change_actor(mut permit: Permit<ListUsers>) {
+/// permit.actor_id = ulid();
 /// # }
 /// ```
 ///
@@ -71,21 +90,38 @@ pub struct ListUsers {
 }
 
 impl ListUsers {
-    /// The page number of this directory query.
+    /// Permission required both when approving the page and when reading it.
+    pub(crate) const PERMISSION: Permission = Permission::ListUsers;
+
+    /// The requested page number.
     pub fn page(&self) -> u64 {
         self.page
     }
 }
 
-impl Policy for ListUsers {
-    type Actor = RequestUser<User>;
-    type Input = Self;
-    type Target = WithQuery<Self>;
+/// The account and page approved for a `ListUsers` request.
+#[derive(Debug)]
+pub struct ApprovedUsersPage {
+    /// Account whose authority must still hold in the read transaction.
+    pub(crate) actor_id: Ulid,
 
-    async fn authorize(actor: &Self::Actor, mut query: Self) -> laravel::Result<Self::Target> {
+    /// The approved query with its page clamped to the supported range.
+    pub query: ListUsers,
+}
+
+impl Policy for ListUsers {
+    type Input = Self;
+    type Target = ApprovedUsersPage;
+
+    async fn authorize(actor: &AccountPermissions, mut query: Self) -> laravel::Result<Self::Target> {
         actor.authorize(UserPolicy::view_any, ()).await?;
+
         query.page = query.page.clamp(1, u64::from(u32::MAX));
-        Ok(WithQuery { query })
+
+        Ok(ApprovedUsersPage {
+            actor_id: actor.id(),
+            query,
+        })
     }
 }
 
@@ -95,9 +131,9 @@ pub struct UserPolicy;
 
 #[laravel::auth::policy]
 impl UserPolicy {
-    /// Directory readers need staff membership and permission to list accounts.
-    pub fn view_any(actor: &RequestUser<User>) -> bool {
-        All::<IsStaff, CanListUsers>::is_satisfied_by(actor.roles())
+    /// Whether any assigned role grants permission to list users.
+    pub fn view_any(actor: &AccountPermissions) -> bool {
+        actor.has(ListUsers::PERMISSION)
     }
 }
 
@@ -126,35 +162,31 @@ impl UserFactory {
 #[cfg(test)]
 mod tests {
     use laravel::{auth::Authorizable, http::StatusCode, testing::prelude::*};
-    use roles::{Role, testing::request_user};
+    use roles::testing::acting_user;
+
+    use crate::testing::{assign_reader, users_app};
 
     use super::{ListUsers, User, UserPolicy};
-    use crate::testing::users_app;
 
-    /// The directory policy and permit agree for every combination of roles.
+    /// Issuance uses current permissions each time the same acting user requests a page.
     #[laravel::test(app = users_app)]
-    async fn view_any_requires_staff_membership_and_listing_permission(_app: Application) -> laravel::Result<()> {
+    async fn view_any_and_its_permit_require_users_list(_app: Application) -> laravel::Result<()> {
         let user = User::factory().create().await?;
-
-        let forbidden = Err(StatusCode::FORBIDDEN);
-        for (roles, expected) in [
-            (vec![], forbidden),
-            (vec![Role::Staff], forbidden),
-            (vec![Role::Manager], forbidden),
-            (vec![Role::Staff, Role::Manager], Ok(2)),
-        ] {
-            let actor = request_user(user.clone(), roles);
-            let policy = actor.authorize(UserPolicy::view_any, ()).await.map_err(|e| e.status());
-            let permit = actor
+        let actor = acting_user(user);
+        assert_eq!(
+            actor
                 .permit::<ListUsers>(ListUsers { page: 2 })
                 .await
-                .map(|permit| permit.query.page())
-                .map_err(|e| e.status());
+                .err()
+                .map(|e| e.status()),
+            Some(StatusCode::FORBIDDEN)
+        );
 
-            assert_eq!(policy, expected.map(|_| ()), "policy for {:?}", actor.roles());
-            assert_eq!(permit, expected, "permit for {:?}", actor.roles());
-        }
-
+        assign_reader(actor.user()).await?;
+        actor.permissions().await?.authorize(UserPolicy::view_any, ()).await?;
+        let permit = actor.permit::<ListUsers>(ListUsers { page: 2 }).await?;
+        assert_eq!(permit.actor_id, actor.user().id);
+        assert_eq!(permit.query.page(), 2);
         Ok(())
     }
 }

@@ -19,3 +19,12 @@ pub(crate) fn users_app() -> Application {
         .refresh_database()
         .create()
 }
+
+/// Grants directory access through the staff role.
+pub(crate) async fn assign_reader(user: &User) -> laravel::Result<()> {
+    laravel::db::table("user_roles")
+        .insert(laravel::db::values! { user_id: user.id, role: roles::Role::Staff })
+        .await?;
+
+    Ok(())
+}

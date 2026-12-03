@@ -16,7 +16,7 @@ use laravel::{container::Registrar, cookie::EncryptCookies, foundation::ServiceP
 
 pub use data::{UserData, UserEmail, UserName, UsersPage};
 pub use service::UsersService;
-pub use user::{ListUsers, User, UserFactory, UserPolicy};
+pub use user::{ApprovedUsersPage, ListUsers, User, UserFactory, UserPolicy};
 
 /// Registers the directory service, its read endpoint, and the user and session tables.
 #[derive(Debug, Default)]
@@ -30,8 +30,7 @@ impl ServiceProvider for UsersServiceProvider {
             route
                 .get("/users", http::handlers::index)
                 .middleware(EncryptCookies::default())
-                .middleware(StartSession)
-                .middleware(roles::load_user_roles::<User>());
+                .middleware(StartSession);
         });
     }
 }

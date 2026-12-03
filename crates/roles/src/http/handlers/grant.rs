@@ -15,7 +15,7 @@ use crate::{Role, RolesService, http::responses::RoleGrantResponse};
 #[derive(Debug)]
 #[validate(authenticated)]
 pub struct GrantRole {
-    /// Role requested by the manager.
+    /// Role requested by the actor.
     #[validate(required)]
     pub role: Role,
 }
@@ -25,14 +25,14 @@ pub struct GrantRole {
 /// # Errors
 ///
 /// Returns an authorization, validation, missing-recipient, or database error.
-pub async fn store<U: Authenticatable<Id = Ulid>>(
-    manager: Authenticated<U>,
+pub(crate) async fn store<U: Authenticatable<Id = Ulid>>(
+    actor: Authenticated<U>,
     recipient: laravel::Result<Params<Ulid>>,
     service: Inject<RolesService>,
     input: laravel::Result<Valid<GrantRole>>,
 ) -> laravel::Result<RoleGrantResponse> {
     let grant = service
-        .grant_role_as(&manager, recipient, input.map(|input| input.role))
+        .grant_role_as(&actor, recipient, input.map(|input| input.role))
         .await?;
 
     Ok(RoleGrantResponse::from(grant))
@@ -60,15 +60,15 @@ mod tests {
         let mut repository = MockRolesRepository::new();
 
         repository
-            .expect_locked_account_roles()
+            .expect_locked_grant_permissions()
             .with(eq(manager.id))
             .once()
-            .return_once(|_| Ok(vec![Role::Manager]));
+            .return_once(|_| Ok(vec![crate::Permission::GrantRoles]));
 
         repository
             .expect_grant()
             .withf(move |permit, role| {
-                permit.manager_id == manager.id && permit.recipient_id == recipient.id && *role == Role::Staff
+                permit.actor_id == manager.id && permit.recipient_id == recipient.id && *role == Role::Staff
             })
             .once()
             .returning(|permit, role| {
@@ -100,15 +100,15 @@ mod tests {
         let mut repository = MockRolesRepository::new();
 
         repository
-            .expect_locked_account_roles()
+            .expect_locked_grant_permissions()
             .with(eq(manager.id))
             .once()
-            .return_once(|_| Ok(vec![Role::Manager]));
+            .return_once(|_| Ok(vec![crate::Permission::GrantRoles]));
 
         repository
             .expect_grant()
             .withf(move |permit, role| {
-                permit.manager_id == manager.id && permit.recipient_id == recipient.id && *role == Role::Staff
+                permit.actor_id == manager.id && permit.recipient_id == recipient.id && *role == Role::Staff
             })
             .once()
             .returning(|_, _| Err(laravel::Error::msg("role grant failed")));

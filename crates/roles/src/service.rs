@@ -9,7 +9,7 @@ use laravel::{
 
 use super::{GrantRoles, Permission, Permit, Role, RoleGrantData, repository::Repository};
 
-#[cfg(any(test, feature = "testing"))]
+#[cfg(test)]
 use super::repository::MockRolesRepository;
 
 /// Reads account roles and grants roles to authorized recipients.
@@ -20,15 +20,6 @@ pub struct RolesService {
 }
 
 impl RolesService {
-    /// Reads the authenticated account's roles once for this request.
-    ///
-    /// # Errors
-    ///
-    /// Returns the database error if the role lookup fails.
-    pub(crate) async fn roles(&self, actor_id: Ulid) -> laravel::Result<Vec<Role>> {
-        db::transaction(async |tx| self.repository.roles(tx, actor_id).await).await
-    }
-
     /// Resolves the distinct permissions supplied by the account's current roles.
     ///
     /// # Errors
@@ -45,33 +36,28 @@ impl RolesService {
     /// Propagates authorization, invalid input, missing recipient, and database errors.
     pub(crate) async fn grant_role_as<U: Authenticatable<Id = Ulid>>(
         &self,
-        manager: &Authenticated<U>,
+        actor: &Authenticated<U>,
         recipient: laravel::Result<Params<Ulid>>,
         role: laravel::Result<Role>,
     ) -> laravel::Result<RoleGrantData> {
-        db::transaction(async |tx| self.repository.grant_role_as(manager, recipient, tx, role).await).await
+        db::transaction(async |tx| self.repository.grant_role_as(actor, recipient, tx, role).await).await
     }
 
     /// Rechecks an existing permit against current assignments and grants the role in the caller's transaction.
     ///
-    /// A manager-only permit cannot authorize a grant.
+    /// The HTTP handler is internal to the authenticated route.
     ///
-    /// ```compile_fail,E0308
-    /// # use laravel::db::AnyTransaction;
-    /// # use roles::{IsManager, Permit, Role, RolesService};
-    /// # async fn grant(service: &RolesService, manager: &Permit<IsManager>, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-    /// service.grant_role(manager, tx, Role::Staff).await?;
-    /// # Ok(())
-    /// # }
+    /// ```compile_fail,E0603
+    /// use roles::http::handlers::store;
     /// ```
     ///
-    /// A different recipient does not confer manager authority.
+    /// A permission value alone cannot authorize a grant to a recipient.
     ///
     /// ```compile_fail,E0308
     /// # use laravel::db::AnyTransaction;
-    /// # use roles::{All, DifferentRecipient, IsStaff, Permit, Role, RolesService};
-    /// # async fn grant(service: &RolesService, staff: &Permit<All<IsStaff, DifferentRecipient>>, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-    /// service.grant_role(staff, tx, Role::Staff).await?;
+    /// # use roles::{Permission, Role, RolesService};
+    /// # async fn grant(service: &RolesService, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    /// service.grant_role(&Permission::GrantRoles, tx, Role::Staff).await?;
     /// # Ok(())
     /// # }
     /// ```
@@ -90,7 +76,7 @@ impl RolesService {
     }
 
     /// Builds a roles service backed by a mock repository.
-    #[cfg(any(test, feature = "testing"))]
+    #[cfg(test)]
     pub(crate) fn with_repository(repository: MockRolesRepository) -> Self {
         Self {
             repository: Repository::Mock(repository),
@@ -107,8 +93,8 @@ mod tests {
     use crate::{
         GrantRoles, Permission, Role,
         testing::{
+            acting_user,
             fixtures::{TestAccount, roles_app, roles_app_with_manager},
-            request_user,
         },
     };
 
@@ -194,6 +180,36 @@ mod tests {
         Ok(())
     }
 
+    /// Direct permit issuance uses the registered permission lookup and enforces the recipient rule.
+    #[laravel::test(app = roles_app)]
+    async fn grant_permits_require_current_permission_and_a_different_recipient(
+        app: Application,
+    ) -> laravel::Result<()> {
+        let actor = acting_user(TestAccount::new());
+        let actor_id = actor.user().id;
+        let recipient = TestAccount::new().id;
+        let mut repository = crate::repository::MockRolesRepository::new();
+        repository
+            .expect_account_permissions()
+            .with(mockall::predicate::eq(actor_id))
+            .times(2)
+            .returning(|_| Ok(vec![Permission::GrantRoles]));
+        repository
+            .expect_account_permissions()
+            .with(mockall::predicate::eq(actor_id))
+            .once()
+            .returning(|_| Ok(vec![Permission::ListUsers]));
+        app.swap(RolesService::with_repository(repository));
+
+        let permit = actor.permit::<GrantRoles>(Ok(Params(recipient))).await?;
+        assert_eq!((permit.actor_id, permit.recipient_id), (actor_id, recipient));
+        for target in [actor_id, recipient] {
+            let denied = actor.permit::<GrantRoles>(Ok(Params(target))).await;
+            assert_eq!(denied.err().map(|e| e.status()), Some(StatusCode::FORBIDDEN));
+        }
+        Ok(())
+    }
+
     /// Removing the manager role invalidates a previously issued grant permit for future writes.
     #[laravel::test(app = roles_app)]
     async fn a_revoked_manager_permit_cannot_grant_roles(app: Application) -> laravel::Result<()> {
@@ -208,9 +224,7 @@ mod tests {
                 .await?;
         }
 
-        let roles = service.roles(manager.id).await?;
-
-        let permit = request_user(manager.clone(), roles)
+        let permit = acting_user(manager.clone())
             .permit::<GrantRoles>(Ok(Params(target.id)))
             .await?;
 
@@ -230,9 +244,41 @@ mod tests {
         Ok(())
     }
 
+    /// A manager assignment cannot keep a grant permit valid after its permission mapping is removed.
+    #[laravel::test(app = roles_app)]
+    async fn revoking_roles_grant_invalidates_an_existing_permit(app: Application) -> laravel::Result<()> {
+        let actor = TestAccount::persist().await?;
+        let target = TestAccount::persist().await?;
+        db::table("user_roles")
+            .insert(db::values! { user_id: actor.id, role: Role::Manager })
+            .await?;
+        let permit = acting_user(actor.clone())
+            .permit::<GrantRoles>(Ok(Params(target.id)))
+            .await?;
+        db::table("role_permissions")
+            .filter(db::col("role").eq(Role::Manager))
+            .filter(db::col("permission").eq(Permission::GrantRoles.key()))
+            .delete()
+            .await?;
+
+        let service = app.resolve::<RolesService>().await;
+        let result = db::transaction(async |tx| service.grant_role(&permit, tx, Role::Staff).await).await;
+        assert_eq!(result.err().map(|e| e.status()), Some(StatusCode::FORBIDDEN));
+        app.post(format!("/api/users/{}/roles", target.id))
+            .acting_as(&actor)
+            .json(json!({ "role": "staff" }))
+            .await
+            .assert_forbidden();
+        app.assert_database_missing("user_roles", json!({ "user_id": target.id }))
+            .await;
+        Ok(())
+    }
+
     /// Revocation needs an exclusive lock on the assignments used to authorize the grant.
     #[laravel::test(app = roles_app_with_manager)]
-    async fn grant_holds_the_actors_role_locks_until_the_transaction_ends(app: Application) -> laravel::Result<()> {
+    async fn grant_holds_its_supporting_assignment_and_mapping_until_the_transaction_ends(
+        app: Application,
+    ) -> laravel::Result<()> {
         let manager = TestAccount {
             id: db::table("users")
                 .value("id")
@@ -245,9 +291,7 @@ mod tests {
 
         let service = app.resolve::<RolesService>().await;
 
-        let roles = service.roles(manager_id).await?;
-
-        let permit = request_user(manager, roles)
+        let permit = acting_user(manager)
             .permit::<GrantRoles>(Ok(Params(recipient.id)))
             .await?;
 
@@ -262,13 +306,27 @@ mod tests {
             .lock_for_update()
             .skip_locked();
 
-        assert_eq!(revocable.clone().pluck::<String>("role").await?, Vec::<String>::new());
+        let mapping = db::default_connection()?
+            .outside_transaction()
+            .table("role_permissions")
+            .filter(db::col("role").eq(Role::Manager))
+            .filter(db::col("permission").eq(Permission::GrantRoles.key()))
+            .lock_for_update()
+            .skip_locked();
 
+        assert_eq!(revocable.clone().pluck::<String>("role").await?, ["staff"]);
+        assert!(
+            mapping.clone().pluck::<String>("permission").await?.is_empty(),
+            "grant mapping should be locked"
+        );
         grant.rollback().await?;
-
         assert_eq!(
             revocable.order_by("role").pluck::<String>("role").await?,
             ["manager", "staff"]
+        );
+        assert_eq!(
+            mapping.pluck::<String>("permission").await?,
+            [Permission::GrantRoles.key()]
         );
 
         Ok(())

@@ -46,15 +46,18 @@ mod tests {
         stream::{StreamExt, iter},
         testing::prelude::*,
     };
-    use roles::{Role, testing::with_roles};
 
-    use crate::{User, UserData, UsersPage, UsersService, testing::users_app};
+    use crate::{
+        User, UserData, UsersPage, UsersService,
+        testing::{assign_reader, users_app},
+    };
 
     /// Checks the JSON field selection and page boundaries for the final two accounts.
     #[laravel::test(app = users_app)]
     async fn lists_the_requested_page_as_user_resources(app: Application) -> laravel::Result<()> {
         let reader = User::factory().create().await?;
-        app.swap(with_roles(reader.id, vec![Role::Staff, Role::Manager]));
+
+        assign_reader(&reader).await?;
 
         let users = vec![
             Ok(UserData {
@@ -101,7 +104,8 @@ mod tests {
     #[laravel::test(app = users_app)]
     async fn a_row_error_fails_the_entire_response(app: Application) -> laravel::Result<()> {
         let reader = User::factory().create().await?;
-        app.swap(with_roles(reader.id, vec![Role::Staff, Role::Manager]));
+
+        assign_reader(&reader).await?;
 
         let rows = vec![
             Ok(UserData::from(reader.clone())),
@@ -120,6 +124,7 @@ mod tests {
             .await
             .assert_status(500)
             .assert_json_missing_path("data");
+
         Ok(())
     }
 }

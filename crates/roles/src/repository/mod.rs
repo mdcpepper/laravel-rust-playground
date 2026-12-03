@@ -9,7 +9,7 @@ use laravel::{
     str::Ulid,
 };
 
-use super::{AccountRoles, GrantRoles, Permission, Permit, Role, RoleGrantData};
+use super::{AccountPermissions, GrantRoles, Permission, Permit, Role, RoleGrantData};
 
 /// Selects the role assignment store for the roles service.
 #[derive(Debug, Default)]
@@ -19,19 +19,12 @@ pub(super) enum Repository {
     Database,
 
     /// Supplies controlled role lookups and grant results in tests.
-    #[cfg(any(test, feature = "testing"))]
+    #[cfg(test)]
     Mock(MockRolesRepository),
 }
 
 /// Role assignment queries in the caller's transaction.
 trait RolesRepository {
-    /// Reads the current assignments for a request.
-    fn roles(
-        &self,
-        tx: &mut AnyTransaction<'_>,
-        user_id: Ulid,
-    ) -> impl Future<Output = laravel::Result<Vec<Role>>> + Send;
-
     /// Resolves the permissions supplied by the account's assignments.
     fn permissions(
         &self,
@@ -39,12 +32,12 @@ trait RolesRepository {
         user_id: Ulid,
     ) -> impl Future<Output = laravel::Result<Vec<Permission>>> + Send;
 
-    /// Locks the assignments used to authorize the grant through the end of the transaction.
-    fn lock_roles(
+    /// Resolves the actor's permissions, holding a supporting grant through the write.
+    fn grant_permissions(
         &self,
         tx: &mut AnyTransaction<'_>,
-        user_id: Ulid,
-    ) -> impl Future<Output = laravel::Result<Vec<Role>>> + Send;
+        actor_id: Ulid,
+    ) -> impl Future<Output = laravel::Result<AccountPermissions>> + Send;
 
     /// Inserts the role for the approved recipient.
     fn insert_role(
@@ -63,12 +56,11 @@ trait RolesRepository {
     async fn authorize_and_grant(
         &self,
         tx: &mut AnyTransaction<'_>,
-        manager_id: Ulid,
+        actor_id: Ulid,
         recipient: laravel::Result<Params<Ulid>>,
         role: laravel::Result<Role>,
     ) -> laravel::Result<RoleGrantData> {
-        let roles = self.lock_roles(tx, manager_id).await?;
-        let actor = AccountRoles { id: manager_id, roles };
+        let actor = self.grant_permissions(tx, actor_id).await?;
         let permit = Permit::<GrantRoles>::issue(&actor, recipient).await?;
 
         self.insert_role(&permit, tx, role?).await
@@ -76,19 +68,6 @@ trait RolesRepository {
 }
 
 impl Repository {
-    /// Reads all roles assigned to an account.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the roles cannot be read.
-    pub(super) async fn roles(&self, tx: &mut AnyTransaction<'_>, user_id: Ulid) -> laravel::Result<Vec<Role>> {
-        match self {
-            Self::Database => database::DatabaseRolesRepository.roles(tx, user_id).await,
-            #[cfg(any(test, feature = "testing"))]
-            Self::Mock(repository) => repository.roles(tx, user_id).await,
-        }
-    }
-
     /// Reads the distinct permissions assigned through the account's roles.
     ///
     /// # Errors
@@ -101,7 +80,7 @@ impl Repository {
     ) -> laravel::Result<Vec<Permission>> {
         match self {
             Self::Database => database::DatabaseRolesRepository.permissions(tx, user_id).await,
-            #[cfg(any(test, feature = "testing"))]
+            #[cfg(test)]
             Self::Mock(repository) => repository.permissions(tx, user_id).await,
         }
     }
@@ -113,15 +92,15 @@ impl Repository {
     /// Propagates a policy denial, invalid input, a missing recipient, or a database error.
     pub(super) async fn grant_role_as<U: Authenticatable<Id = Ulid>>(
         &self,
-        manager: &Authenticated<U>,
+        actor: &Authenticated<U>,
         recipient: laravel::Result<Params<Ulid>>,
         tx: &mut AnyTransaction<'_>,
         role: laravel::Result<Role>,
     ) -> laravel::Result<RoleGrantData> {
-        self.authorize_and_grant(tx, manager.0.auth_id(), recipient, role).await
+        self.authorize_and_grant(tx, actor.0.auth_id(), recipient, role).await
     }
 
-    /// Rechecks an existing permit for its original manager and recipient.
+    /// Rechecks an existing permit for its original actor and recipient.
     ///
     /// # Errors
     ///
@@ -132,7 +111,7 @@ impl Repository {
         tx: &mut AnyTransaction<'_>,
         role: Role,
     ) -> laravel::Result<RoleGrantData> {
-        self.authorize_and_grant(tx, permit.manager_id, Ok(Params(permit.recipient_id)), Ok(role))
+        self.authorize_and_grant(tx, permit.actor_id, Ok(Params(permit.recipient_id)), Ok(role))
             .await
     }
 
@@ -145,51 +124,40 @@ impl Repository {
     async fn authorize_and_grant(
         &self,
         tx: &mut AnyTransaction<'_>,
-        manager_id: Ulid,
+        actor_id: Ulid,
         recipient: laravel::Result<Params<Ulid>>,
         role: laravel::Result<Role>,
     ) -> laravel::Result<RoleGrantData> {
         match self {
             Self::Database => {
                 database::DatabaseRolesRepository
-                    .authorize_and_grant(tx, manager_id, recipient, role)
+                    .authorize_and_grant(tx, actor_id, recipient, role)
                     .await
             }
-            #[cfg(any(test, feature = "testing"))]
-            Self::Mock(repository) => repository.authorize_and_grant(tx, manager_id, recipient, role).await,
+            #[cfg(test)]
+            Self::Mock(repository) => repository.authorize_and_grant(tx, actor_id, recipient, role).await,
         }
     }
 }
 
-#[cfg(any(test, feature = "testing"))]
+#[cfg(test)]
 mockall::mock! {
     /// Supplies role lookups and grants for HTTP tests.
     #[derive(Debug)]
     pub(crate) RolesRepository {
-        /// Returns the roles assigned to the given account.
-        pub(crate) fn account_roles(&self, user_id: Ulid) -> laravel::Result<Vec<Role>>;
-
         /// Returns the permissions supplied by the account's assignments.
         pub(crate) fn account_permissions(&self, user_id: Ulid) -> laravel::Result<Vec<Permission>>;
 
-        /// Returns the assignments read under the write transaction's locks.
-        pub(crate) fn locked_account_roles(&self, user_id: Ulid) -> laravel::Result<Vec<Role>>;
+        /// Returns permissions checked in the write transaction.
+        pub(crate) fn locked_grant_permissions(&self, user_id: Ulid) -> laravel::Result<Vec<Permission>>;
 
         /// Returns the result of a manager's requested role grant.
         pub(crate) fn grant(&self, permit: &Permit<GrantRoles>, role: Role) -> laravel::Result<RoleGrantData>;
     }
 }
 
-#[cfg(any(test, feature = "testing"))]
+#[cfg(test)]
 impl RolesRepository for MockRolesRepository {
-    fn roles(
-        &self,
-        _: &mut AnyTransaction<'_>,
-        user_id: Ulid,
-    ) -> impl Future<Output = laravel::Result<Vec<Role>>> + Send {
-        std::future::ready(self.account_roles(user_id))
-    }
-
     fn permissions(
         &self,
         _: &mut AnyTransaction<'_>,
@@ -198,12 +166,15 @@ impl RolesRepository for MockRolesRepository {
         std::future::ready(self.account_permissions(user_id))
     }
 
-    fn lock_roles(
+    fn grant_permissions(
         &self,
         _: &mut AnyTransaction<'_>,
-        user_id: Ulid,
-    ) -> impl Future<Output = laravel::Result<Vec<Role>>> + Send {
-        std::future::ready(self.locked_account_roles(user_id))
+        id: Ulid,
+    ) -> impl Future<Output = laravel::Result<AccountPermissions>> + Send {
+        std::future::ready(
+            self.locked_grant_permissions(id)
+                .map(|permissions| AccountPermissions { id, permissions }),
+        )
     }
 
     fn insert_role(

@@ -6,12 +6,11 @@ rust-version.workspace = true
 publish.workspace = true
 
 [features]
-testing = ["dep:mockall"]
+testing = []
 
 [dependencies]
 kernel = { path = "../kernel" }
 laravel-rust = { version = "0.1", default-features = false, features = ["database-postgres"] }
-mockall = { version = "0.15", optional = true }
 serde = { version = "1", features = ["derive"] }
 sqlx = { version = "0.9", default-features = false, features = ["postgres", "macros", "runtime-tokio"] }
 strum = { version = "0.27", features = ["derive"] }

@@ -3,18 +3,18 @@
 use std::{ops::Deref, sync::Arc};
 
 use laravel::{
-    auth::Authenticatable,
+    auth::{Authenticatable, Authenticated},
     axum::{extract::FromRequestParts, http::request::Parts},
     str::Ulid,
 };
 
-use crate::{Permit, Policy, RequestUser};
+use crate::{AccountPermissions, ActingUser, Permit, Policy, permit::acting_user};
 
-/// The full request user together with the permit declared by the handler.
+/// The acting user together with the permit declared by the handler.
 #[derive(Debug)]
 pub struct Authorized<U, P: Policy> {
-    /// Shared identity and roles loaded by middleware.
-    actor: Arc<RequestUser<U>>,
+    /// The user returned by the authentication guard.
+    actor: ActingUser<U>,
 
     /// Proof for this handler's action and target.
     permit: Permit<P>,
@@ -28,7 +28,7 @@ impl<U, P: Policy> Authorized<U, P> {
 }
 
 impl<U, P: Policy> Deref for Authorized<U, P> {
-    type Target = RequestUser<U>;
+    type Target = ActingUser<U>;
 
     fn deref(&self) -> &Self::Target {
         &self.actor
@@ -39,21 +39,25 @@ impl<U, P, S> FromRequestParts<S> for Authorized<U, P>
 where
     U: Authenticatable<Id = Ulid>,
     P: Policy,
-    RequestUser<U>: AsRef<P::Actor>,
     P::Input: FromRequestParts<S, Rejection: Into<laravel::Error>>,
     S: Send + Sync,
 {
     type Rejection = laravel::Error;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> laravel::Result<Self> {
-        let actor = parts
-            .extensions
-            .get::<Arc<RequestUser<U>>>()
-            .cloned()
-            .ok_or_else(|| laravel::Error::msg("Authorized requires load_user_roles for this account model"))?;
+        let Authenticated(user) = Authenticated::<U>::from_request_parts(parts, state).await?;
+        let actor = acting_user(user);
 
         let input = P::Input::from_request_parts(parts, state).await.map_err(Into::into)?;
-        let permit = actor.permit::<P>(input).await?;
+        let permissions = match parts.extensions.get::<Arc<AccountPermissions>>() {
+            Some(cached) if cached.id == actor.user().auth_id() => Arc::clone(cached),
+            _ => {
+                let resolved = Arc::new(actor.permissions().await?);
+                parts.extensions.insert(Arc::clone(&resolved));
+                resolved
+            }
+        };
+        let permit = Permit::<P>::issue(&permissions, input).await?;
 
         Ok(Self { actor, permit })
     }
@@ -64,33 +68,26 @@ mod tests {
     use laravel::testing::prelude::*;
 
     use crate::{
-        Role,
-        testing::{
-            fixtures::{TestAccount, roles_app},
-            with_roles,
-        },
+        Permission, RolesService,
+        repository::MockRolesRepository,
+        testing::fixtures::{TestAccount, roles_app},
     };
 
-    /// Both declared abilities use the same authenticated account and role lookup.
+    /// Multiple permit extractors for one signed-in account share its permission lookup.
     #[laravel::test(app = roles_app)]
-    async fn handler_permissions_share_one_role_lookup(app: Application) -> laravel::Result<()> {
-        let account = TestAccount::new();
-
-        app.swap(with_roles(account.id, vec![Role::Staff, Role::Manager]));
-
-        app.get("/api/staff-directory-reader")
-            .acting_as(&account)
+    async fn permit_extractors_share_one_permission_lookup(app: Application) {
+        let actor = TestAccount::new();
+        let recipient = TestAccount::new();
+        let mut repository = MockRolesRepository::new();
+        repository
+            .expect_account_permissions()
+            .with(mockall::predicate::eq(actor.id))
+            .once()
+            .return_once(|_| Ok(vec![Permission::GrantRoles]));
+        app.swap(RolesService::with_repository(repository));
+        app.get(format!("/api/grant-checks/{}", recipient.id))
+            .acting_as(&actor)
             .await
-            .assert_ok()
-            .assert_exact_json(json!({ "staff": account.id, "reader": account.id, "roles": ["staff", "manager"] }));
-
-        app.swap(with_roles(account.id, vec![Role::Staff]));
-
-        app.get("/api/staff-directory-reader")
-            .acting_as(&account)
-            .await
-            .assert_forbidden();
-
-        Ok(())
+            .assert_ok();
     }
 }

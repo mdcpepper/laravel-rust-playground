@@ -4,23 +4,13 @@ use kernel::database::postgres_transaction;
 use laravel::{db::AnyTransaction, str::Ulid};
 
 use super::RolesRepository;
-use crate::{GrantRoles, Permission, Permit, Role, RoleGrantData};
+use crate::{AccountPermissions, GrantRoles, Permission, Permit, Role, RoleGrantData};
 
 /// Reads and writes account role assignments in PostgreSQL.
 #[derive(Debug)]
 pub(super) struct DatabaseRolesRepository;
 
 impl RolesRepository for DatabaseRolesRepository {
-    async fn roles(&self, tx: &mut AnyTransaction<'_>, user_id: Ulid) -> laravel::Result<Vec<Role>> {
-        let tx = postgres_transaction(tx)?;
-
-        Ok(
-            sqlx::query_file_scalar!("database/queries/user_roles.sql", user_id.to_string())
-                .fetch_all(&mut *tx.native().await?)
-                .await?,
-        )
-    }
-
     async fn permissions(&self, tx: &mut AnyTransaction<'_>, user_id: Ulid) -> laravel::Result<Vec<Permission>> {
         let tx = postgres_transaction(tx)?;
 
@@ -35,14 +25,29 @@ impl RolesRepository for DatabaseRolesRepository {
             .collect()
     }
 
-    async fn lock_roles(&self, tx: &mut AnyTransaction<'_>, user_id: Ulid) -> laravel::Result<Vec<Role>> {
-        let tx = postgres_transaction(tx)?;
-
-        Ok(
-            sqlx::query_file_scalar!("database/queries/lock_user_roles.sql", user_id.to_string())
-                .fetch_all(&mut *tx.native().await?)
-                .await?,
-        )
+    async fn grant_permissions(
+        &self,
+        tx: &mut AnyTransaction<'_>,
+        actor_id: Ulid,
+    ) -> laravel::Result<AccountPermissions> {
+        loop {
+            let pg = postgres_transaction(tx)?;
+            let grant = sqlx::query_file_scalar!(
+                "database/queries/lock_permission.sql",
+                actor_id.to_string(),
+                Permission::GrantRoles.key()
+            )
+            .fetch_optional(&mut *pg.native().await?)
+            .await?;
+            let actor = AccountPermissions {
+                id: actor_id,
+                permissions: self.permissions(tx, actor_id).await?,
+            };
+            // A concurrent transfer can move roles.grant to another assignment before we lock it.
+            if grant.is_some() || !actor.has(Permission::GrantRoles) {
+                return Ok(actor);
+            }
+        }
     }
 
     async fn insert_role(
@@ -69,6 +74,22 @@ impl RolesRepository for DatabaseRolesRepository {
             }),
             Err(sqlx::Error::Database(error)) if error.is_foreign_key_violation() => Err(laravel::abort(404)),
             Err(error) => Err(error.into()),
+        }
+    }
+}
+
+impl Permission {
+    /// Checks whether the account currently has this permission in the supplied transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns 403 if the account lacks the permission. Lookup and catalog decoding errors propagate.
+    pub async fn require_in(self, tx: &mut AnyTransaction<'_>, actor_id: Ulid) -> laravel::Result<()> {
+        let permissions = DatabaseRolesRepository.permissions(tx, actor_id).await?;
+        if permissions.contains(&self) {
+            Ok(())
+        } else {
+            Err(laravel::abort(403))
         }
     }
 }

@@ -5,6 +5,9 @@ use roles::Permit;
 
 use crate::{ListUsers, UsersPage, repository::Repository};
 
+#[cfg(test)]
+use crate::repository::MockUsersRepository;
+
 /// Provides authorized reads of the user directory.
 #[derive(Debug, Default)]
 pub struct UsersService {
@@ -14,9 +17,22 @@ pub struct UsersService {
 
 impl UsersService {
     /// Counts the directory and returns a stream of up to 15 users in ascending ID order.
+    /// Checks `users.list` once before counting. An open page can finish after revocation.
     /// Page numbers start at 1. Drop the page to use the transaction for another query.
     ///
-    /// Calling the service without a directory permit fails to compile.
+    /// ```no_run
+    /// # use laravel::db::AnyTransaction;
+    /// # use roles::ActingUser;
+    /// # use users::{ListUsers, User, UsersService};
+    /// # async fn read(actor: &ActingUser<User>, service: &UsersService, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    /// let permit = actor.permit::<ListUsers>(ListUsers { page: 2 }).await?;
+    /// let page = service.list_users(&permit, tx).await?;
+    /// assert_eq!(page.current_page(), 2);
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// The service requires a `ListUsers` permit.
     ///
     /// ```compile_fail,E0061
     /// # use laravel::db::AnyTransaction;
@@ -27,23 +43,13 @@ impl UsersService {
     /// # }
     /// ```
     ///
-    /// A permit for either individual requirement is insufficient.
+    /// A role-grant permit cannot authorize a user listing.
     ///
     /// ```compile_fail,E0308
     /// # use laravel::db::AnyTransaction;
-    /// # use roles::{IsStaff, Permit};
+    /// # use roles::{GrantRoles, Permit};
     /// # use users::UsersService;
-    /// # async fn read(service: &UsersService, staff: &Permit<IsStaff>, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-    /// service.list_users(staff, tx).await?;
-    /// # Ok(())
-    /// # }
-    /// ```
-    ///
-    /// ```compile_fail,E0308
-    /// # use laravel::db::AnyTransaction;
-    /// # use roles::{CanListUsers, Permit};
-    /// # use users::UsersService;
-    /// # async fn read(service: &UsersService, grant: &Permit<CanListUsers>, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    /// # async fn read(service: &UsersService, grant: &Permit<GrantRoles>, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     /// service.list_users(grant, tx).await?;
     /// # Ok(())
     /// # }
@@ -51,19 +57,22 @@ impl UsersService {
     ///
     /// # Errors
     ///
-    /// Returns an error if counting fails. Reading a row can fail when the page is polled.
+    /// Returns 403 if the account has lost `users.list`, or an error if the check or count fails.
+    /// Reading a row can fail when the page is polled.
     pub async fn list_users<'tx>(
         &self,
         permit: &Permit<ListUsers>,
         tx: &'tx mut AnyTransaction<'_>,
     ) -> laravel::Result<UsersPage<'tx>> {
+        ListUsers::PERMISSION.require_in(tx, permit.actor_id).await?;
         self.repository.list(permit, tx).await
     }
 
     /// Serves the supplied page once when its page number is requested.
     #[cfg(test)]
     pub(crate) fn with_page(page: UsersPage<'static>) -> Self {
-        let mut repository = crate::repository::MockUsersRepository::new();
+        let mut repository = MockUsersRepository::new();
+
         repository
             .expect_page()
             .with(mockall::predicate::eq(page.current_page()))
@@ -80,9 +89,13 @@ impl UsersService {
 #[cfg(test)]
 mod tests {
     use laravel::{db, stream::TryStreamExt, testing::prelude::*};
-    use roles::{Role, testing::request_user};
 
-    use crate::{ListUsers, User, testing::users_app};
+    use roles::testing::acting_user;
+
+    use crate::{
+        ListUsers, User,
+        testing::{assign_reader, users_app},
+    };
 
     use super::UsersService;
 
@@ -91,7 +104,9 @@ mod tests {
     async fn the_users_service_lists_accounts_without_an_http_request(app: Application) -> laravel::Result<()> {
         let reader = User::factory().create().await?;
 
-        let permit = request_user(reader.clone(), vec![Role::Staff, Role::Manager])
+        assign_reader(&reader).await?;
+
+        let permit = acting_user(reader.clone())
             .permit::<ListUsers>(ListUsers { page: 2 })
             .await?;
 
@@ -133,10 +148,18 @@ mod tests {
 
         let mut tx = db::default_connection()?.outside_transaction().begin().await?;
 
-        let user = tx.scope(async |_| User::factory().create().await).await?;
+        let (user, permit) = tx
+            .scope(async |_| {
+                let user = User::factory().create().await?;
 
-        let permit = request_user(user.clone(), vec![Role::Staff, Role::Manager])
-            .permit::<ListUsers>(ListUsers { page: 1 })
+                assign_reader(&user).await?;
+
+                let permit = acting_user(user.clone())
+                    .permit::<ListUsers>(ListUsers { page: 1 })
+                    .await?;
+
+                Ok((user, permit))
+            })
             .await?;
 
         let page = service.list_users(&permit, &mut tx).await?;
@@ -155,24 +178,34 @@ mod tests {
     /// Replaces an account after opening the page and expects the stream to yield its replacement.
     #[laravel::test(app = users_app)]
     async fn directory_rows_are_read_when_the_page_is_polled(app: Application) -> laravel::Result<()> {
-        let original = User::factory().create().await?;
+        let reader = User::factory().create().await?;
 
-        let permit = request_user(original.clone(), vec![Role::Staff, Role::Manager])
-            .permit::<ListUsers>(ListUsers { page: 1 })
-            .await?;
+        assign_reader(&reader).await?;
+
+        let reader_id = reader.id;
+
+        let permit = acting_user(reader).permit::<ListUsers>(ListUsers { page: 1 }).await?;
+
+        let original = User::factory().create().await?;
 
         let service = app.resolve::<UsersService>().await;
 
         db::transaction(async |tx| {
-            let mut page = service.list_users(&permit, tx).await?;
-            assert_eq!(page.total(), 1);
+            let page = service.list_users(&permit, tx).await?;
+
+            assert_eq!(page.total(), 2);
 
             original.delete().await?;
 
             let replacement = User::factory().create().await?;
 
-            assert_eq!(page.try_next().await?.map(|user| user.id), Some(replacement.id));
-            assert!(page.try_next().await?.is_none(), "expected only the replacement user");
+            let mut expected = [reader_id, replacement.id];
+
+            expected.sort_unstable();
+
+            let ids: Vec<_> = page.map_ok(|user| user.id).try_collect().await?;
+
+            assert_eq!(ids, expected);
 
             Ok(())
         })
@@ -183,24 +216,26 @@ mod tests {
     #[laravel::test(app = users_app)]
     async fn out_of_range_page_numbers_keep_the_directory_pagination_bounds(app: Application) -> laravel::Result<()> {
         let user = User::factory().create().await?;
-        let actor = request_user(user.clone(), vec![Role::Staff, Role::Manager]);
+
+        assign_reader(&user).await?;
+
+        let actor = acting_user(user.clone());
         let service = app.resolve::<UsersService>().await;
 
-        let mut tx = db::begin().await?;
-        let permit = actor.permit::<ListUsers>(ListUsers { page: 0 }).await?;
-        let mut first = service.list_users(&permit, &mut tx).await?;
+        let first_page = actor.permit::<ListUsers>(ListUsers { page: 0 }).await?;
+        let past_end_permit = actor.permit::<ListUsers>(ListUsers { page: u64::MAX }).await?;
 
-        assert_eq!(permit.query.page(), 1);
-        assert_eq!(first.current_page(), permit.query.page());
+        let mut tx = db::begin().await?;
+        let mut first = service.list_users(&first_page, &mut tx).await?;
+
+        assert_eq!(first.current_page(), 1);
         assert_eq!(first.try_next().await?.map(|row| row.id), Some(user.id));
 
         drop(first);
 
-        let permit = actor.permit::<ListUsers>(ListUsers { page: u64::MAX }).await?;
-        let mut past_end = service.list_users(&permit, &mut tx).await?;
+        let mut past_end = service.list_users(&past_end_permit, &mut tx).await?;
 
-        assert_eq!(permit.query.page(), u64::from(u32::MAX));
-        assert_eq!(past_end.current_page(), permit.query.page());
+        assert_eq!(past_end.current_page(), u64::from(u32::MAX));
         assert_eq!(past_end.total(), 1);
 
         assert!(
