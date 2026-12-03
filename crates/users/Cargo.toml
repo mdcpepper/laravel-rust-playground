@@ -11,6 +11,7 @@ kernel = { path = "../kernel" }
 laravel-rust = { version = "0.1", default-features = false, features = ["database-postgres"] }
 roles = { path = "../roles" }
 serde = { version = "1", features = ["derive"] }
+sha2 = "0.11"
 sqlx = { version = "0.9", default-features = false, features = ["postgres", "macros", "runtime-tokio"] }
 tokio = { version = "1", features = ["rt"] }
 

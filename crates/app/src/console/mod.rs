@@ -4,8 +4,9 @@ mod inspire;
 
 use laravel::schedule::{self, Schedule};
 
-/// Runs the quote command once an hour.
+/// Schedules the hourly quote and delivery of pending staff invitations.
 #[schedule::tasks]
 fn schedule(schedule: &mut Schedule) {
+    schedule.call(users::invitations::deliver_pending).every_minute();
     schedule.command("inspire").hourly();
 }

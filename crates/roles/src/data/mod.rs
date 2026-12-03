@@ -6,4 +6,4 @@ mod role_grant;
 
 pub use permission::{Permission, PermissionCatalog};
 pub use role::{RoleKey, RolePolicy};
-pub use role_grant::{GrantRoles, RoleGrantData};
+pub use role_grant::{CreateStaff, GrantRoles, RoleGrantData};

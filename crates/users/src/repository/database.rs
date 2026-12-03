@@ -3,6 +3,7 @@
 use kernel::database::postgres_transaction;
 use laravel::{
     db::AnyTransaction,
+    str::Ulid,
     stream::{StreamExt, TryStreamExt, empty, try_stream},
     validation::InvalidInput,
 };
@@ -22,7 +23,7 @@ const PER_PAGE: u64 = 15;
 pub(super) struct DatabaseUsersRepository;
 
 impl UsersRepository for DatabaseUsersRepository {
-    async fn create(&self, tx: &mut AnyTransaction<'_>, account: NewAccount) -> laravel::Result<UserData> {
+    async fn create(&self, tx: &mut AnyTransaction<'_>, id: Ulid, account: NewAccount) -> laravel::Result<UserData> {
         let tx = postgres_transaction(tx)?;
 
         let now = OffsetDateTime::from_unix_timestamp_nanos(laravel::now().timestamp().as_nanosecond())?;
@@ -30,7 +31,7 @@ impl UsersRepository for DatabaseUsersRepository {
 
         let result = sqlx::query_file!(
             "database/queries/create_user.sql",
-            laravel::str::ulid().to_string(),
+            id.to_string(),
             account.name.as_str(),
             account.email.as_str().trim(),
             account.password.as_str(),

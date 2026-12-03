@@ -7,7 +7,7 @@ use laravel::{
     str::Ulid,
 };
 
-use super::{GrantRoles, Permission, Permit, RoleGrantData, RoleKey, repository::Repository};
+use super::{CreateStaff, GrantRoles, Permission, Permit, RoleGrantData, RoleKey, repository::Repository};
 
 #[cfg(test)]
 use super::repository::MockRolesRepository;
@@ -20,6 +20,44 @@ pub struct RolesService {
 }
 
 impl RolesService {
+    /// Locks the creator's permission, inserts a fresh account, and grants its initial roles.
+    /// The roles service selects the ID so this operation cannot target an existing account.
+    ///
+    /// Staff creation requires its own permit even when the caller already holds a role-grant permit.
+    ///
+    /// ```compile_fail,E0308
+    /// # use laravel::db::AnyTransaction;
+    /// # use roles::{GrantRoles, Permit, RolesService};
+    /// # async fn create(service: &RolesService, tx: &mut AnyTransaction<'_>, grant: &Permit<GrantRoles>) -> laravel::Result<()> {
+    /// service.create_staff_account(grant, tx, false, async |_, _| Ok(())).await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns 403 for a revoked permission, a field error for an unknown role, or a creation or storage error.
+    pub async fn create_staff_account<T>(
+        &self,
+        permit: &Permit<CreateStaff>,
+        tx: &mut AnyTransaction<'_>,
+        include_manager: bool,
+        create: impl AsyncFnOnce(&mut AnyTransaction<'_>, Ulid) -> laravel::Result<T>,
+    ) -> laravel::Result<(T, Vec<RoleKey>)> {
+        if !CreateStaff::PERMISSION.lock_in(tx, **permit).await? {
+            return Err(laravel::abort(403));
+        }
+
+        let id = laravel::str::ulid();
+        let account = create(tx, id).await?;
+        let mut roles = vec![RoleKey::new("staff")];
+        if include_manager {
+            roles.push(RoleKey::new("manager"));
+        }
+        self.repository.grant_initial_roles(tx, id, &roles).await?;
+        Ok((account, roles))
+    }
+
     /// Resolves the distinct permissions supplied by the account's current roles.
     ///
     /// # Errors

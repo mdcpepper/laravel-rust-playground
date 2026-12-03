@@ -1,11 +1,16 @@
 //! Application service for creating and listing user accounts.
 
-use laravel::db::AnyTransaction;
-use roles::Permit;
+use laravel::{
+    db::{self, AnyTransaction},
+    time::ToSpan,
+};
+use roles::{CreateStaff, Permit, RoleKey, RolesService};
 
 use crate::{
     ListUsers, NewAccount, UserData, UsersPage,
-    repository::{Repository, UsersRepository},
+    invitations::Delivery,
+    repository::{InvitationRepository, Repository, UsersRepository},
+    staff::CreateStaffInput,
 };
 
 #[cfg(test)]
@@ -16,6 +21,8 @@ use crate::repository::MockUsersRepository;
 pub struct UsersService {
     /// Storage for user accounts.
     repository: Repository,
+    /// Storage for pending invitation delivery.
+    invitations: InvitationRepository,
 }
 
 impl UsersService {
@@ -25,7 +32,59 @@ impl UsersService {
     ///
     /// Returns an `email` validation error for an equivalent address, or a storage error.
     pub async fn create_account(&self, tx: &mut AnyTransaction<'_>, account: NewAccount) -> laravel::Result<UserData> {
-        self.repository.create(tx, account).await
+        self.repository.create(tx, laravel::str::ulid(), account).await
+    }
+
+    /// Creates an authorized staff account, its roles and invitation as one write.
+    ///
+    /// # Errors
+    ///
+    /// Returns a denial for a revoked permission, a field error for invalid input, or a storage error.
+    pub(crate) async fn create_staff(
+        &self,
+        permit: &Permit<CreateStaff>,
+        input: CreateStaffInput,
+    ) -> laravel::Result<(UserData, Vec<RoleKey>)> {
+        let (account, include_manager) = input.into_account()?;
+        let assignments = laravel::resolve::<RolesService>().await?;
+
+        db::transaction(async |tx| {
+            let (user, roles) = assignments
+                .create_staff_account(permit, tx, include_manager, async |tx, id| {
+                    self.repository.create(tx, id, account).await
+                })
+                .await?;
+            let now = laravel::now().timestamp();
+            let delivery = Delivery::new(&user.email)?;
+            self.invitations
+                .issue(tx, user.id, &delivery, now, now.checked_add(48.hours())?)
+                .await?;
+            Ok((user, roles))
+        })
+        .await
+    }
+
+    /// Sends a batch of due invitations. Failed and interrupted sends become eligible again after five minutes.
+    ///
+    /// # Errors
+    ///
+    /// Returns a storage error or the first delivery failure in the batch.
+    pub(crate) async fn deliver_pending_invitations(&self) -> laravel::Result<()> {
+        let mut first_error = None;
+        for _ in 0..100 {
+            let now = laravel::now().timestamp();
+            let Some(delivery) = self.invitations.claim(now, now.checked_add(5.minutes())?).await? else {
+                break;
+            };
+            let result = match delivery.send().await {
+                Ok(()) => self.invitations.mark_delivered(&delivery.token_hash).await,
+                Err(error) => Err(error),
+            };
+            if let Err(error) = result {
+                first_error.get_or_insert(error);
+            }
+        }
+        first_error.map_or(Ok(()), Err)
     }
 
     /// Counts users and streams up to 15 in ascending ID order.
@@ -33,7 +92,7 @@ impl UsersService {
     /// Page numbers start at 1. Drop the page to use the transaction for another query.
     ///
     /// ```no_run
-    /// # use laravel::db::AnyTransaction;
+    /// # use laravel::{db::{self, AnyTransaction}, time::ToSpan};
     /// # use roles::ActingUser;
     /// # use users::{ListUsers, User, UsersService};
     /// # async fn read(actor: &ActingUser<User>, service: &UsersService, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
@@ -47,7 +106,7 @@ impl UsersService {
     /// The service requires a `ListUsers` permit.
     ///
     /// ```compile_fail,E0061
-    /// # use laravel::db::AnyTransaction;
+    /// # use laravel::{db::{self, AnyTransaction}, time::ToSpan};
     /// # use users::UsersService;
     /// # async fn read(service: &UsersService, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     /// service.list_users(tx).await?;
@@ -58,7 +117,7 @@ impl UsersService {
     /// A role-grant permit cannot authorize a user listing.
     ///
     /// ```compile_fail,E0308
-    /// # use laravel::db::AnyTransaction;
+    /// # use laravel::{db::{self, AnyTransaction}, time::ToSpan};
     /// # use roles::{GrantRoles, Permit};
     /// # use users::UsersService;
     /// # async fn read(service: &UsersService, grant: &Permit<GrantRoles>, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
@@ -93,6 +152,7 @@ impl UsersService {
 
         Self {
             repository: Repository::Mock(repository),
+            ..Self::default()
         }
     }
 }
@@ -108,6 +168,46 @@ mod tests {
     };
 
     use super::UsersService;
+
+    /// A rejected invitation insert rolls back the real account and both initial role grants.
+    #[laravel::test(app = users_app)]
+    async fn an_invitation_write_failure_leaves_no_account_or_delivery(app: Application) -> laravel::Result<()> {
+        use crate::repository::{InvitationRepository, MockInvitationRepository};
+        use roles::CreateStaff;
+
+        let manager = User::factory().create().await?;
+        for key in ["staff", "manager"] {
+            db::table("roles").insert(db::values! { key: key }).await?;
+        }
+        db::table("role_permissions")
+            .insert(db::values! { role: "manager", permission: CreateStaff::PERMISSION.key() })
+            .await?;
+        db::table("user_roles")
+            .insert(db::values! { user_id: manager.id, role: "manager" })
+            .await?;
+
+        let failure = "Invitation storage unavailable";
+        let mut invitations = MockInvitationRepository::new();
+        invitations
+            .expect_issue()
+            .once()
+            .return_once(move |_, _, _, _| Err(laravel::Error::msg(failure)));
+        app.swap(UsersService {
+            invitations: InvitationRepository::Mock(invitations),
+            ..UsersService::default()
+        });
+
+        app.post("/api/staff")
+            .acting_as(&manager)
+            .json(json!({ "name": "Blocked", "email": "blocked@example.test", "roles": ["manager"] }))
+            .await
+            .assert_status(500)
+            .assert_json_path("message", failure);
+        app.assert_database_count("users", 1).await;
+        app.assert_database_count("user_roles", 1).await;
+        app.assert_database_count("staff_invitations", 0).await;
+        Ok(())
+    }
 
     /// Reads the second page directly from the service after filling the first page.
     #[laravel::test(app = users_app)]

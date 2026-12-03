@@ -1,9 +1,8 @@
 //! Guest registration for a new, unverified user account.
 
 use laravel::{db, hash::PasswordHash, model::FillValue, prelude::*};
-use serde::Serialize;
 
-use crate::{AccountPassword, NewAccount, UserEmail, UserName, UsersService, http::resources::UserResource};
+use crate::{AccountPassword, NewAccount, UserEmail, UserName, UsersService, http::resources::CreatedAccount};
 
 /// Public registration fields.
 #[laravel::input]
@@ -22,17 +21,6 @@ pub(crate) struct Registration {
     password: AccountPassword,
 }
 
-/// Public details of an account created without role assignments.
-#[derive(Serialize)]
-pub(crate) struct RegisteredAccount {
-    /// The account's ID, name, and email.
-    #[serde(flatten)]
-    user: UserResource,
-
-    /// Public registrations always start without roles.
-    roles: [roles::RoleKey; 0],
-}
-
 /// Creates an unverified account and leaves the caller signed out.
 ///
 /// # Errors
@@ -41,7 +29,7 @@ pub(crate) struct RegisteredAccount {
 pub(crate) async fn store(
     service: Inject<UsersService>,
     Valid(input): Valid<Registration>,
-) -> laravel::Result<(StatusCode, Json<RegisteredAccount>)> {
+) -> laravel::Result<(StatusCode, Json<CreatedAccount>)> {
     let account = NewAccount {
         name: input.name,
         email: input.email,
@@ -52,9 +40,9 @@ pub(crate) async fn store(
 
     Ok((
         StatusCode::CREATED,
-        Json(RegisteredAccount {
+        Json(CreatedAccount {
             user: user.into(),
-            roles: [],
+            roles: Vec::new(),
         }),
     ))
 }

@@ -5,6 +5,28 @@ use laravel::{db::AnyTransaction, routing::Params, str::Ulid};
 
 use crate::{GrantRoles, Permission, PermissionCatalog, Permit, RoleGrantData, RoleKey, UserPermissions};
 
+/// Writes the initial role assignments for the new account in the caller's transaction.
+///
+/// # Errors
+///
+/// Returns a validation error for an absent role and propagates other database errors.
+pub(super) async fn grant_initial_roles(
+    tx: &mut AnyTransaction<'_>,
+    id: Ulid,
+    roles: &[RoleKey],
+) -> laravel::Result<()> {
+    let tx = postgres_transaction(tx)?;
+    for role in roles {
+        let grant = sqlx::query_file!("database/queries/grant_initial_role.sql", id.to_string(), role.as_str())
+            .execute(&mut *tx.native().await?)
+            .await?;
+        if grant.rows_affected() == 0 {
+            laravel::validation::invalid!(roles => "The selected role is invalid.");
+        }
+    }
+    Ok(())
+}
+
 /// Reads the distinct permissions supplied by the account's assignments.
 ///
 /// # Errors
@@ -43,15 +65,7 @@ impl<'tx, 'conn> LockedGrant<'tx, 'conn> {
         recipient: laravel::Result<Params<Ulid>>,
     ) -> laravel::Result<Self> {
         loop {
-            let pg = postgres_transaction(tx)?;
-
-            let grant = sqlx::query_file_scalar!(
-                "database/queries/lock_permission.sql",
-                actor_id.to_string(),
-                GrantRoles::PERMISSION.key()
-            )
-            .fetch_optional(&mut *pg.native().await?)
-            .await?;
+            let granted = GrantRoles::PERMISSION.lock_in(tx, actor_id).await?;
 
             let actor = UserPermissions {
                 id: actor_id,
@@ -59,7 +73,7 @@ impl<'tx, 'conn> LockedGrant<'tx, 'conn> {
             };
 
             // A concurrent transfer can move roles.grant to another assignment before we lock it.
-            if grant.is_some() || !actor.has(GrantRoles::PERMISSION) {
+            if granted || !actor.has(GrantRoles::PERMISSION) {
                 let permit = Permit::<GrantRoles>::issue(&actor, recipient).await?;
                 return Ok(Self {
                     tx,
@@ -111,6 +125,21 @@ impl<'tx, 'conn> LockedGrant<'tx, 'conn> {
 }
 
 impl Permission {
+    /// Locks one supporting assignment and permission mapping until this transaction ends.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the database cannot check the grant.
+    pub async fn lock_in(self, tx: &mut AnyTransaction<'_>, actor_id: Ulid) -> laravel::Result<bool> {
+        let tx = postgres_transaction(tx)?;
+
+        let grant = sqlx::query_file_scalar!("database/queries/lock_permission.sql", actor_id.to_string(), self.key())
+            .fetch_optional(&mut *tx.native().await?)
+            .await?;
+
+        Ok(grant.is_some())
+    }
+
     /// Checks whether the account currently has this permission in the supplied transaction.
     ///
     /// # Errors

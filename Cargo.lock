@@ -4623,6 +4623,7 @@ dependencies = [
  "mockall",
  "roles",
  "serde",
+ "sha2",
  "sqlx",
  "tokio",
 ]

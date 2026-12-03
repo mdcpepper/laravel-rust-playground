@@ -1,35 +1,15 @@
 //! Public account registration through the application's API and session guard.
 
-use laravel::{auth::Auth, db, mail, prelude::*, testing::prelude::*};
-use users::{AccountPassword, User, UserFactory};
+use laravel::{db, mail, prelude::*, testing::prelude::*};
+use users::{User, UserFactory};
 
-/// Adds a test-only sign-in route using the application's database session guard.
-fn registration_app() -> Application {
-    app::testing::configure()
-        .with_env("SESSION_DRIVER", "database")
-        .with_routing(|routing, _| {
-            routing.web(|route| {
-                route.post("/test/login", async |auth: Auth<User>, Valid(input): Valid<Login>| {
-                    User::sign_in(&auth, &input.email, input.password).await
-                });
-            });
-        })
-        .create()
-}
+#[path = "support/login.rs"]
+mod login;
 
-/// Credentials submitted to the test sign-in route.
-#[laravel::input]
-#[validate(anyone)]
-struct Login {
-    /// Account to look up.
-    email: String,
-
-    /// Password to check.
-    password: AccountPassword,
-}
+use login::app_with_login;
 
 /// A guest chooses a password and must sign in separately to use the account.
-#[laravel::test(app = registration_app)]
+#[laravel::test(app = app_with_login)]
 async fn a_guest_registers_one_unverified_roleless_account(app: Application) -> laravel::Result<()> {
     let mail = mail::fake();
 
@@ -71,7 +51,7 @@ async fn a_guest_registers_one_unverified_roleless_account(app: Application) -> 
 }
 
 /// A session cookie identifies the caller before the registration body is validated.
-#[laravel::test(app = registration_app)]
+#[laravel::test(app = app_with_login)]
 async fn a_signed_in_caller_keeps_their_session_and_cannot_register(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
 
@@ -175,7 +155,7 @@ async fn registration_accepts_the_name_and_email_length_limits(app: Application)
 }
 
 /// A conflicting registration cannot change the existing account's credentials or assignments.
-#[laravel::test(app = registration_app)]
+#[laravel::test(app = app_with_login)]
 async fn an_equivalent_email_preserves_the_existing_account(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().email("Reader@example.test").await?;
 

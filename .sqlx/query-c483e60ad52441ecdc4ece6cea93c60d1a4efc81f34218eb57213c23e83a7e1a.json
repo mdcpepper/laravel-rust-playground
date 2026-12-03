@@ -1,0 +1,53 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE staff_invitations\nSET deliver_at = $1\nWHERE user_id = (\n    SELECT user_id\n    FROM staff_invitations\n    WHERE deliver_at <= $2 AND expires_at > $2\n    ORDER BY deliver_at, user_id\n    LIMIT 1\n    FOR UPDATE SKIP LOCKED\n)\nRETURNING token_hash, email, encrypted_code AS \"encrypted_code!\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "token_hash",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "staff_invitations",
+            "name": "token_hash"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "email",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "staff_invitations",
+            "name": "email"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "encrypted_code!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "staff_invitations",
+            "name": "encrypted_code"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamp",
+        "Timestamp"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "c483e60ad52441ecdc4ece6cea93c60d1a4efc81f34218eb57213c23e83a7e1a"
+}

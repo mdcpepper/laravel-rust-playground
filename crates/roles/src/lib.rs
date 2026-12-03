@@ -22,7 +22,7 @@ use laravel::{
     str::Ulid,
 };
 
-pub use data::{GrantRoles, Permission, PermissionCatalog, RoleGrantData, RoleKey, RolePolicy};
+pub use data::{CreateStaff, GrantRoles, Permission, PermissionCatalog, RoleGrantData, RoleKey, RolePolicy};
 pub use http::authorized::Authorized;
 pub use permit::{ActingUser, Permit, Policy, UserPermissions};
 pub use service::RolesService;
@@ -53,6 +53,7 @@ impl RolesServiceProvider {
 impl ServiceProvider for RolesServiceProvider {
     fn config(&self, config: &mut Config, _: &Env) {
         GrantRoles::PERMISSION.register(config);
+        CreateStaff::PERMISSION.register(config);
     }
 
     fn register(&self, app: &mut Registrar) {

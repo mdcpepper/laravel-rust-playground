@@ -4,11 +4,14 @@
 
 mod data;
 pub mod http;
+pub mod invitations;
 mod password;
 mod repository;
 #[path = "../database/seeders/mod.rs"]
 pub mod seeders;
 mod service;
+mod staff;
+
 #[cfg(test)]
 mod testing;
 mod user;
@@ -46,6 +49,12 @@ impl ServiceProvider for UsersServiceProvider {
                 .middleware(EncryptCookies::default())
                 .middleware(StartSession)
                 .middleware(http::middleware::LimitGuestRegistrations);
+
+            route
+                .post("/staff", http::handlers::staff::store)
+                .middleware(EncryptCookies::default())
+                .middleware(StartSession)
+                .middleware(laravel::http::middleware::PreventRequestForgery::new());
 
             route
                 .get("/users", http::handlers::index)

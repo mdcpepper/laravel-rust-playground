@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE staff_invitations\nSET encrypted_code = NULL, deliver_at = NULL\nWHERE token_hash = $1\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "136aafa5716d01ed22efb1e0053f6e7e70e96646e9ec748a6b81fd3b402af06b"
+}

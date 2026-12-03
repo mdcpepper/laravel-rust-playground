@@ -1,8 +1,13 @@
 //! Storage for user accounts.
 
 mod database;
+mod invitations;
+pub(crate) use invitations::InvitationRepository;
+#[cfg(test)]
+pub(crate) use invitations::MockInvitationRepository;
 
 use laravel::db::AnyTransaction;
+use laravel::str::Ulid;
 use roles::Permit;
 
 use crate::{ListUsers, NewAccount, UserData, UsersPage};
@@ -25,6 +30,7 @@ pub(super) trait UsersRepository {
     fn create(
         &self,
         tx: &mut AnyTransaction<'_>,
+        id: Ulid,
         account: NewAccount,
     ) -> impl Future<Output = laravel::Result<UserData>> + Send;
 
@@ -41,11 +47,11 @@ pub(super) trait UsersRepository {
 }
 
 impl UsersRepository for Repository {
-    async fn create(&self, tx: &mut AnyTransaction<'_>, account: NewAccount) -> laravel::Result<UserData> {
+    async fn create(&self, tx: &mut AnyTransaction<'_>, id: Ulid, account: NewAccount) -> laravel::Result<UserData> {
         match self {
-            Self::Database => database::DatabaseUsersRepository.create(tx, account).await,
+            Self::Database => database::DatabaseUsersRepository.create(tx, id, account).await,
             #[cfg(test)]
-            Self::Mock(repository) => repository.create(tx, account).await,
+            Self::Mock(repository) => repository.create(tx, id, account).await,
         }
     }
 
@@ -80,6 +86,7 @@ impl UsersRepository for MockUsersRepository {
     fn create(
         &self,
         _: &mut AnyTransaction<'_>,
+        _: Ulid,
         account: NewAccount,
     ) -> impl Future<Output = laravel::Result<UserData>> + Send {
         std::future::ready(self.insert(account))

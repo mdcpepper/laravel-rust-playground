@@ -1,6 +1,7 @@
 //! JSON fields returned for each listed user.
 
 use laravel::str::Ulid;
+use roles::RoleKey;
 use serde::Serialize;
 
 use crate::{User, UserData};
@@ -32,4 +33,15 @@ impl From<User> for UserResource {
     fn from(user: User) -> Self {
         UserData::from(user).into()
     }
+}
+
+/// Public account details returned after registering or inviting a user.
+#[derive(Debug, Serialize)]
+pub(crate) struct CreatedAccount {
+    /// The new account's identity.
+    #[serde(flatten)]
+    pub(crate) user: UserResource,
+
+    /// The roles assigned at creation.
+    pub(crate) roles: Vec<RoleKey>,
 }
