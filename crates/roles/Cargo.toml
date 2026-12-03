@@ -18,7 +18,6 @@ strum = { version = "0.27", features = ["derive"] }
 
 [dev-dependencies]
 mockall = "0.15"
-users = { path = "../users" }
 
 [lints]
 workspace = true

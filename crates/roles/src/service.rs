@@ -104,8 +104,6 @@ mod tests {
 
     use laravel::{db, http::StatusCode, routing::Params, testing::prelude::*};
 
-    use users::User;
-
     use crate::{
         GrantRoles, Permission, Role,
         testing::{
@@ -139,16 +137,14 @@ mod tests {
     /// Each assigned role contributes its permissions once, and an unknown key fails the whole lookup.
     #[laravel::test(app = roles_app)]
     async fn resolves_permissions_across_assigned_roles(app: Application) -> laravel::Result<()> {
-        let account = User::factory().create().await?;
+        let account = TestAccount::persist().await?;
 
         let service = app.resolve::<RolesService>().await;
 
         assert_eq!(service.permissions(account.id).await?, []);
 
-        let actor = TestAccount { id: account.id };
-
         app.get("/api/permission-check")
-            .acting_as(&actor)
+            .acting_as(&account)
             .await
             .assert_forbidden();
 
@@ -180,7 +176,7 @@ mod tests {
             [Permission::GrantRoles, Permission::ListUsers]
         );
 
-        app.get("/api/permission-check").acting_as(&actor).await.assert_ok();
+        app.get("/api/permission-check").acting_as(&account).await.assert_ok();
 
         db::table("permissions")
             .insert(db::values! { key: "unrecognized" })
@@ -191,7 +187,7 @@ mod tests {
             .await?;
 
         app.get("/api/permission-check")
-            .acting_as(&actor)
+            .acting_as(&account)
             .await
             .assert_internal_server_error();
 
@@ -201,8 +197,8 @@ mod tests {
     /// Removing the manager role invalidates a previously issued grant permit for future writes.
     #[laravel::test(app = roles_app)]
     async fn a_revoked_manager_permit_cannot_grant_roles(app: Application) -> laravel::Result<()> {
-        let manager = User::factory().create().await?;
-        let target = User::factory().create().await?;
+        let manager = TestAccount::persist().await?;
+        let target = TestAccount::persist().await?;
 
         let service = app.resolve::<RolesService>().await;
 
@@ -237,10 +233,15 @@ mod tests {
     /// Revocation needs an exclusive lock on the assignments used to authorize the grant.
     #[laravel::test(app = roles_app_with_manager)]
     async fn grant_holds_the_actors_role_locks_until_the_transaction_ends(app: Application) -> laravel::Result<()> {
-        let manager = User::query().sole().await?;
+        let manager = TestAccount {
+            id: db::table("users")
+                .value("id")
+                .await?
+                .ok_or_else(|| laravel::Error::msg("missing seeded manager"))?,
+        };
         let manager_id = manager.id;
 
-        let recipient = User::factory().create().email("recipient@example.com").await?;
+        let recipient = TestAccount::persist().await?;
 
         let service = app.resolve::<RolesService>().await;
 

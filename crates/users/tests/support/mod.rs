@@ -1,4 +1,4 @@
-//! Shared HTTP fixtures for the users and roles provider suites.
+//! HTTP fixtures for the user directory suite.
 
 use laravel::{
     Application,

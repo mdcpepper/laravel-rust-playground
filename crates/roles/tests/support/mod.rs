@@ -1,0 +1,55 @@
+//! Account fixtures shared by the roles unit and HTTP tests.
+
+use laravel::{
+    Application,
+    auth::Authenticatable,
+    db,
+    foundation::ApplicationBuilder,
+    hash::PasswordHash,
+    str::{self, Ulid},
+};
+
+/// Configures an isolated database with the account key required by the roles provider.
+pub(crate) fn account_app() -> ApplicationBuilder {
+    Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_migrations(db::migrations!("tests/migrations"))
+        .refresh_database()
+}
+
+/// An account identity for role authorization tests.
+#[derive(Clone, Debug)]
+pub(crate) struct TestAccount {
+    /// ID used to authenticate the request.
+    pub(crate) id: Ulid,
+}
+
+impl TestAccount {
+    /// Inserts an account that can be referenced by persisted role assignments.
+    pub(crate) async fn persist() -> laravel::Result<Self> {
+        let account = Self::new();
+        db::table("users").insert(db::values! { id: account.id }).await?;
+        Ok(account)
+    }
+
+    /// Creates a distinct identity for the test request.
+    pub(crate) fn new() -> Self {
+        Self { id: str::ulid() }
+    }
+}
+
+impl Authenticatable for TestAccount {
+    type Id = Ulid;
+
+    fn auth_id(&self) -> Self::Id {
+        self.id
+    }
+
+    fn auth_password(&self) -> Option<&PasswordHash> {
+        None
+    }
+
+    fn remember_token(&self) -> Option<&str> {
+        None
+    }
+}

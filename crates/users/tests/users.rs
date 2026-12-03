@@ -1,6 +1,5 @@
 //! Feature coverage for directory access.
 
-#[path = "../../../tests/support/domain.rs"]
 mod support;
 
 use laravel::testing::prelude::*;

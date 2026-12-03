@@ -1,25 +1,39 @@
 //! Feature coverage for role assignments.
 
-#[path = "../../../tests/support/domain.rs"]
 mod support;
 
+use laravel::db;
 use laravel::testing::prelude::*;
 use roles::{Permission, Role, RolesService};
-use support::{domain_app, with_roles};
-use users::User;
+use support::TestAccount;
 
-/// Guests and signed-in non-managers cannot grant roles, even to an existing account.
-#[laravel::test(app = domain_app)]
+/// Registers the grant endpoint against the roles crate's test account.
+fn roles_app() -> Application {
+    support::account_app()
+        .with_providers(|providers| {
+            providers.add(roles::RolesServiceProvider::for_user::<TestAccount>());
+        })
+        .create()
+}
+
+/// Gives an account an initial role assignment.
+async fn assign_role(account: &TestAccount, role: Role) -> laravel::Result<()> {
+    db::table("user_roles")
+        .insert(db::values! { user_id: account.id, role: role })
+        .await?;
+    Ok(())
+}
+
+/// Signed-in non-managers cannot grant roles, even to an existing account.
+#[laravel::test(app = roles_app)]
 async fn granting_roles_requires_a_manager(app: Application) -> laravel::Result<()> {
-    let target = User::factory().create().await?;
+    let target = TestAccount::persist().await?;
 
     let url = format!("/api/users/{}/roles", target.id);
 
     let body = json!({ "role": "manager" });
 
-    app.post(&url).json(&body).await.assert_unauthorized();
-
-    let actor = User::factory().create().await?;
+    let actor = TestAccount::persist().await?;
 
     app.post(&url).acting_as(&actor).json(&body).await.assert_forbidden();
 
@@ -29,7 +43,7 @@ async fn granting_roles_requires_a_manager(app: Application) -> laravel::Result<
         .await
         .assert_forbidden();
 
-    with_roles(&actor, &[Role::Staff]).await?;
+    assign_role(&actor, Role::Staff).await?;
 
     app.post(&url).acting_as(&actor).json(&body).await.assert_forbidden();
 
@@ -39,27 +53,16 @@ async fn granting_roles_requires_a_manager(app: Application) -> laravel::Result<
     Ok(())
 }
 
-/// A manager can grant each role using their session cookie, including on a retry.
-#[laravel::test(app = domain_app)]
+/// A manager can grant each role, including on a retry.
+#[laravel::test(app = roles_app)]
 async fn a_manager_can_grant_any_role_to_another_user(app: Application) -> laravel::Result<()> {
-    let manager = User::factory().create().email("reader@example.com").await?;
+    let manager = TestAccount::persist().await?;
 
-    with_roles(&manager, &[Role::Manager]).await?;
+    assign_role(&manager, Role::Manager).await?;
 
-    let target = User::factory().create().await?;
+    let target = TestAccount::persist().await?;
 
     let url = format!("/api/users/{}/roles", target.id);
-
-    let login = app.post("/test/login").await;
-
-    login.assert_ok();
-
-    app.post(&url)
-        .with_cookies_from(&login)
-        .header("sec-fetch-site", "cross-site")
-        .json(json!({ "role": "manager" }))
-        .await
-        .assert_status(419);
 
     for role in ["staff", "manager"] {
         let body = json!({ "role": role });
@@ -67,14 +70,14 @@ async fn a_manager_can_grant_any_role_to_another_user(app: Application) -> larav
         let assignment = json!({ "user_id": target.id, "role": role });
 
         app.post(&url)
-            .with_cookies_from(&login)
+            .acting_as(&manager)
             .json(&body)
             .await
             .assert_status(201)
             .assert_json(&assignment);
 
         app.post(&url)
-            .with_cookies_from(&login)
+            .acting_as(&manager)
             .json(&body)
             .await
             .assert_ok()
@@ -89,17 +92,15 @@ async fn a_manager_can_grant_any_role_to_another_user(app: Application) -> larav
 
     app.assert_database_count("user_roles", 3).await;
 
-    app.get("/api/users").acting_as(&target).await.assert_ok();
-
     Ok(())
 }
 
 /// Manager authority is scoped to accounts other than the actor.
-#[laravel::test(app = domain_app)]
+#[laravel::test(app = roles_app)]
 async fn managers_cannot_grant_roles_to_themselves(app: Application) -> laravel::Result<()> {
-    let manager = User::factory().create().await?;
+    let manager = TestAccount::persist().await?;
 
-    with_roles(&manager, &[Role::Manager]).await?;
+    assign_role(&manager, Role::Manager).await?;
 
     let url = format!("/api/users/{}/roles", manager.id);
 
@@ -122,13 +123,13 @@ async fn managers_cannot_grant_roles_to_themselves(app: Application) -> laravel:
 }
 
 /// Invalid grants report the offending field or the missing recipient without storing a role.
-#[laravel::test(app = domain_app)]
+#[laravel::test(app = roles_app)]
 async fn grants_require_a_known_role_and_existing_recipient(app: Application) -> laravel::Result<()> {
-    let manager = User::factory().create().await?;
+    let manager = TestAccount::persist().await?;
 
-    with_roles(&manager, &[Role::Manager]).await?;
+    assign_role(&manager, Role::Manager).await?;
 
-    let target = User::factory().create().await?;
+    let target = TestAccount::persist().await?;
 
     let url = format!("/api/users/{}/roles", target.id);
 
@@ -141,7 +142,7 @@ async fn grants_require_a_known_role_and_existing_recipient(app: Application) ->
             .assert_invalid(&["role"]);
     }
 
-    target.delete().await?;
+    db::table("users").filter(db::col("id").eq(target.id)).delete().await?;
 
     for missing_recipient in [url.as_str(), "/api/users/42/roles"] {
         app.post(missing_recipient)

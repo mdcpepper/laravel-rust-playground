@@ -23,15 +23,33 @@ async fn a_session_authenticates_requests_to_both_domain_providers(app: Applicat
             .await?;
     }
 
+    let grants = format!("/api/users/{}/roles", recipient.id);
+    app.post(&grants)
+        .json(json!({ "role": "staff" }))
+        .await
+        .assert_unauthorized();
+
     let login = app.post("/test/login").await;
     login.assert_ok();
 
     app.get("/api/users").with_cookies_from(&login).await.assert_ok();
-    app.post(format!("/api/users/{}/roles", recipient.id))
+    app.post(&grants)
+        .with_cookies_from(&login)
+        .header("sec-fetch-site", "cross-site")
+        .json(json!({ "role": "manager" }))
+        .await
+        .assert_status(419);
+    app.post(&grants)
         .with_cookies_from(&login)
         .json(json!({ "role": "staff" }))
         .await
         .assert_status(201);
+    app.post(&grants)
+        .with_cookies_from(&login)
+        .json(json!({ "role": "manager" }))
+        .await
+        .assert_status(201);
+    app.get("/api/users").acting_as(&recipient).await.assert_ok();
     Ok(())
 }
 

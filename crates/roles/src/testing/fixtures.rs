@@ -4,54 +4,24 @@ use std::sync::Arc;
 
 use laravel::{
     Application,
-    auth::{Authenticatable, Authorizable},
+    auth::Authorizable,
     axum::Extension,
     db,
     foundation::ApplicationBuilder,
-    hash::PasswordHash,
     http::{IntoResponse, Json},
-    str::{self, Ulid},
     testing::prelude::json,
 };
 
-use users::User;
+#[path = "../../tests/support/mod.rs"]
+mod support;
+pub(crate) use support::TestAccount;
 
 use crate::{
     AccountRoles, Authorized, CanListUsers, IsStaff, Permission, RequestUser, Role, RolePolicy, RolesServiceProvider,
     load_user_roles,
 };
 
-/// An in-memory identity for requests backed by a mock roles repository.
-#[derive(Clone, Debug)]
-pub(crate) struct TestAccount {
-    /// ID used to authenticate the request.
-    pub(crate) id: Ulid,
-}
-
-impl TestAccount {
-    /// Creates a distinct identity for the test request.
-    pub(crate) fn new() -> Self {
-        Self { id: str::ulid() }
-    }
-}
-
-impl Authenticatable for TestAccount {
-    type Id = Ulid;
-
-    fn auth_id(&self) -> Self::Id {
-        self.id
-    }
-
-    fn auth_password(&self) -> Option<&PasswordHash> {
-        None
-    }
-
-    fn remember_token(&self) -> Option<&str> {
-        None
-    }
-}
-
-/// Runs the roles tests with the production users and roles migrations.
+/// Runs the roles tests with the account fixture and production roles migrations.
 pub(crate) fn roles_app() -> Application {
     configure().create()
 }
@@ -64,7 +34,7 @@ pub(crate) fn roles_app_with_manager() -> Application {
 /// A manager whose assignments are visible to both sides of a concurrent grant.
 #[db::seeder]
 async fn manager_roles() -> laravel::Result<()> {
-    let manager = User::factory().create().email("manager@example.com").await?;
+    let manager = TestAccount::persist().await?;
 
     for role in [Role::Staff, Role::Manager] {
         db::table("user_roles")
@@ -77,9 +47,7 @@ async fn manager_roles() -> laravel::Result<()> {
 
 /// Configures an isolated test database and the role assignment routes.
 fn configure() -> ApplicationBuilder {
-    Application::configure()
-        .for_testing(env!("CARGO_MANIFEST_DIR"))
-        .with_migrations(db::migrations!("../users/database/migrations"))
+    support::account_app()
         .with_providers(|providers| {
             providers.add(RolesServiceProvider::for_user::<TestAccount>());
         })
@@ -93,7 +61,6 @@ fn configure() -> ApplicationBuilder {
                     .middleware(load_user_roles::<TestAccount>());
             });
         })
-        .refresh_database()
 }
 
 /// Reports the account and roles seen by each permission argument.
