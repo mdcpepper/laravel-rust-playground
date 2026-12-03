@@ -21,7 +21,7 @@ use laravel::{
     session::StartSession,
 };
 
-pub use data::{UserData, UserEmail, UserName, UsersPage};
+pub use data::{NewAccount, UserData, UserEmail, UserName, UsersPage};
 pub use password::AccountPassword;
 pub use service::UsersService;
 pub use user::{ApprovedUsersPage, ListUsers, User, UserFactory, UserPolicy};

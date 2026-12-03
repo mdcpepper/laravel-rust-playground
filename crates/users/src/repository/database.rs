@@ -1,23 +1,65 @@
-//! Checked PostgreSQL queries for listing users.
+//! PostgreSQL storage for user accounts.
 
 use kernel::database::postgres_transaction;
 use laravel::{
     db::AnyTransaction,
     stream::{StreamExt, TryStreamExt, empty, try_stream},
+    validation::InvalidInput,
 };
+use sqlx::types::time::{OffsetDateTime, PrimitiveDateTime};
+
 use roles::Permit;
 
+use crate::{ListUsers, NewAccount, UserData, UsersPage};
+
 use super::UsersRepository;
-use crate::{ListUsers, UserData, UsersPage};
 
 /// Number of users requested per page.
 const PER_PAGE: u64 = 15;
 
-/// Lists users stored in PostgreSQL.
+/// Stores user accounts in PostgreSQL.
 #[derive(Debug)]
 pub(super) struct DatabaseUsersRepository;
 
 impl UsersRepository for DatabaseUsersRepository {
+    async fn create(&self, tx: &mut AnyTransaction<'_>, account: NewAccount) -> laravel::Result<UserData> {
+        let tx = postgres_transaction(tx)?;
+
+        let now = OffsetDateTime::from_unix_timestamp_nanos(laravel::now().timestamp().as_nanosecond())?;
+        let timestamp = PrimitiveDateTime::new(now.date(), now.time());
+
+        let result = sqlx::query_file!(
+            "database/queries/create_user.sql",
+            laravel::str::ulid().to_string(),
+            account.name.as_str(),
+            account.email.as_str().trim(),
+            account.password.as_str(),
+            timestamp,
+        )
+        .fetch_one(&mut *tx.native().await?)
+        .await;
+
+        match result {
+            Ok(user) => Ok(UserData {
+                id: user.id.parse()?,
+                name: user.name.into(),
+                email: user.email.into(),
+            }),
+            Err(sqlx::Error::Database(error))
+                if error.is_unique_violation()
+                    && matches!(
+                        error.constraint(),
+                        Some("users_email_unique" | "users_normalized_email_unique")
+                    ) =>
+            {
+                Err(InvalidInput::new()
+                    .with("email", "This email address is already in use.")
+                    .into())
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+
     async fn list<'tx>(
         &self,
         permit: &Permit<ListUsers>,

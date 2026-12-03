@@ -1,21 +1,33 @@
-//! Application service for listing users.
+//! Application service for creating and listing user accounts.
 
 use laravel::db::AnyTransaction;
 use roles::Permit;
 
-use crate::{ListUsers, UsersPage, repository::Repository};
+use crate::{
+    ListUsers, NewAccount, UserData, UsersPage,
+    repository::{Repository, UsersRepository},
+};
 
 #[cfg(test)]
 use crate::repository::MockUsersRepository;
 
-/// Lists users for an authorized actor.
+/// Creates user accounts and lists users for an authorized actor.
 #[derive(Debug, Default)]
 pub struct UsersService {
-    /// Storage for listing users.
+    /// Storage for user accounts.
     repository: Repository,
 }
 
 impl UsersService {
+    /// Inserts an unverified account in the caller's transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns an `email` validation error for an equivalent address, or a storage error.
+    pub async fn create_account(&self, tx: &mut AnyTransaction<'_>, account: NewAccount) -> laravel::Result<UserData> {
+        self.repository.create(tx, account).await
+    }
+
     /// Counts users and streams up to 15 in ascending ID order.
     /// Checks `users.list` once before counting. An open page can finish after revocation.
     /// Page numbers start at 1. Drop the page to use the transaction for another query.

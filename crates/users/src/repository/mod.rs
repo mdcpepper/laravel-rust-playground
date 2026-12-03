@@ -1,16 +1,16 @@
-//! Storage for listing users.
+//! Storage for user accounts.
 
 mod database;
 
 use laravel::db::AnyTransaction;
 use roles::Permit;
 
-use crate::{ListUsers, UsersPage};
+use crate::{ListUsers, NewAccount, UserData, UsersPage};
 
-/// Selects the source of account data for listing users.
+/// Selects the user account store.
 #[derive(Debug, Default)]
 pub(super) enum Repository {
-    /// Reads accounts from the application's database.
+    /// Stores accounts in the application's database.
     #[default]
     Database,
 
@@ -19,8 +19,15 @@ pub(super) enum Repository {
     Mock(MockUsersRepository),
 }
 
-/// Lists user accounts.
+/// Creates and lists user accounts.
 pub(super) trait UsersRepository {
+    /// Inserts the account, returning an email field error for a duplicate address.
+    fn create(
+        &self,
+        tx: &mut AnyTransaction<'_>,
+        account: NewAccount,
+    ) -> impl Future<Output = laravel::Result<UserData>> + Send;
+
     /// Returns the approved page of users in ascending ID order.
     ///
     /// # Errors
@@ -33,13 +40,16 @@ pub(super) trait UsersRepository {
     ) -> impl Future<Output = laravel::Result<UsersPage<'tx>>> + Send;
 }
 
-impl Repository {
-    /// Returns a 1-based page of up to 15 users in ascending ID order.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if counting fails. Row errors are yielded by the page.
-    pub(super) async fn list<'tx>(
+impl UsersRepository for Repository {
+    async fn create(&self, tx: &mut AnyTransaction<'_>, account: NewAccount) -> laravel::Result<UserData> {
+        match self {
+            Self::Database => database::DatabaseUsersRepository.create(tx, account).await,
+            #[cfg(test)]
+            Self::Mock(repository) => repository.create(tx, account).await,
+        }
+    }
+
+    async fn list<'tx>(
         &self,
         permit: &Permit<ListUsers>,
         tx: &'tx mut AnyTransaction<'_>,
@@ -57,6 +67,9 @@ mockall::mock! {
     /// Supplies pages of users for HTTP tests.
     #[derive(Debug)]
     pub(super) UsersRepository {
+        /// Supplies the result of inserting a user account.
+        pub(super) fn insert(&self, account: NewAccount) -> laravel::Result<UserData>;
+
         /// Supplies a page of test rows independent of the database cursor's lifetime.
         pub(super) fn page(&self, page: u64) -> laravel::Result<UsersPage<'static>>;
     }
@@ -64,6 +77,14 @@ mockall::mock! {
 
 #[cfg(test)]
 impl UsersRepository for MockUsersRepository {
+    fn create(
+        &self,
+        _: &mut AnyTransaction<'_>,
+        account: NewAccount,
+    ) -> impl Future<Output = laravel::Result<UserData>> + Send {
+        std::future::ready(self.insert(account))
+    }
+
     fn list<'tx>(
         &self,
         permit: &Permit<ListUsers>,

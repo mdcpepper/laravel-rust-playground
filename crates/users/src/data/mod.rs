@@ -8,4 +8,4 @@ mod user;
 pub use email::UserEmail;
 pub use name::UserName;
 pub use page::UsersPage;
-pub use user::UserData;
+pub use user::{NewAccount, UserData};

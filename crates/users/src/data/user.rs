@@ -1,10 +1,23 @@
-//! Account data returned when listing users.
+//! Account details used when creating and listing users.
 
-use laravel::str::Ulid;
+use laravel::{hash::PasswordHash, str::Ulid};
 
 use crate::User;
 
 use super::{UserEmail, UserName};
+
+/// Details and prepared credential for a new, unverified account.
+#[derive(Debug)]
+pub struct NewAccount {
+    /// The user's display name.
+    pub name: UserName,
+
+    /// The address whose uniqueness is checked on insert.
+    pub email: UserEmail,
+
+    /// The credential to store for the account.
+    pub password: PasswordHash,
+}
 
 /// The account details returned when listing users.
 #[derive(Debug)]
