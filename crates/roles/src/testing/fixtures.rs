@@ -57,7 +57,7 @@ pub(crate) fn roles_app_with_manager() -> Application {
 /// A manager whose assignments are visible to both sides of a concurrent grant.
 #[db::seeder]
 async fn manager_roles() -> laravel::Result<()> {
-    let manager = User::factory().create().await?;
+    let manager = User::factory().create().email("manager@example.com").await?;
     for role in [Role::Staff, Role::Manager] {
         db::table("user_roles")
             .insert(db::values! { user_id: manager.id, role: role })

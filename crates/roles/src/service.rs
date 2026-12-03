@@ -91,29 +91,38 @@ impl RolesService {
 
 #[cfg(test)]
 mod tests {
-    use super::RolesService;
+    use laravel::{db, routing::Params, testing::prelude::*};
+
+    use users::User;
+
     use crate::{
         GrantRoles, Role,
         testing::fixtures::{roles_app, roles_app_with_manager},
     };
-    use laravel::{db, routing::Params, testing::prelude::*};
-    use users::User;
+
+    use super::RolesService;
 
     /// Removing the manager role invalidates a previously issued grant permit for future writes.
     #[laravel::test(app = roles_app)]
     async fn a_revoked_manager_permit_cannot_grant_roles(app: Application) -> laravel::Result<()> {
         let manager = User::factory().create().await?;
+
         let target = User::factory().create().await?;
+
         let service = app.resolve::<RolesService>().await;
+
         for role in [Role::Manager, Role::Staff] {
             db::table("user_roles")
                 .insert(db::values! { user_id: manager.id, role: role })
                 .await?;
         }
+
         let roles = service.roles(manager.id).await?;
+
         let permit = crate::testing::request_user(manager.clone(), roles)
             .permit::<GrantRoles>(Ok(Params(target.id)))
             .await?;
+
         db::table("user_roles")
             .filter(db::col("user_id").eq(manager.id))
             .filter(db::col("role").eq(Role::Manager))
@@ -121,12 +130,15 @@ mod tests {
             .await?;
 
         let result = db::transaction(async |tx| service.grant_role(&permit, tx, Role::Manager).await).await;
+
         assert_eq!(
             result.err().map(|error| error.status()),
             Some(laravel::http::StatusCode::FORBIDDEN)
         );
+
         app.assert_database_missing("user_roles", json!({ "user_id": target.id }))
             .await;
+
         Ok(())
     }
 
@@ -135,14 +147,19 @@ mod tests {
     async fn grant_holds_the_actors_role_locks_until_the_transaction_ends(app: Application) -> laravel::Result<()> {
         let manager = User::query().sole().await?;
         let manager_id = manager.id;
-        let recipient = User::factory().create().await?;
+
+        let recipient = User::factory().create().email("recipient@example.com").await?;
+
         let service = app.resolve::<RolesService>().await;
+
         let roles = service.roles(manager_id).await?;
+
         let permit = crate::testing::request_user(manager, roles)
             .permit::<GrantRoles>(Ok(Params(recipient.id)))
             .await?;
 
         let mut grant = db::begin().await?;
+
         service.grant_role(&permit, &mut grant, Role::Staff).await?;
 
         let revocable = db::default_connection()?
@@ -151,10 +168,16 @@ mod tests {
             .filter(db::col("user_id").eq(manager_id))
             .lock_for_update()
             .skip_locked();
-        assert_eq!(revocable.clone().pluck::<String>("role").await?, Vec::<String>::new());
+
+        assert!(revocable.clone().pluck::<String>("role").await?.is_empty());
 
         grant.rollback().await?;
-        assert_eq!(revocable.pluck::<String>("role").await?.len(), 2);
+
+        assert_eq!(
+            revocable.order_by("role").pluck::<String>("role").await?,
+            ["manager", "staff"]
+        );
+
         Ok(())
     }
 }

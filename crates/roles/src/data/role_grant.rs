@@ -45,7 +45,9 @@ impl Policy for GrantRoles {
         if input.is_err() {
             actor.authorize(RolePolicy::grant_any, ()).await?;
         }
+
         let Params(recipient_id) = input?;
+
         actor.authorize(RolePolicy::grant, recipient_id).await?;
 
         Ok(Self {
