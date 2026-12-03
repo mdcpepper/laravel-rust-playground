@@ -3,7 +3,7 @@
 use laravel::str::Ulid;
 use serde::Serialize;
 
-use crate::{Role, RoleGrantData};
+use crate::{RoleGrantData, RoleKey};
 
 /// The account and role associated by a grant.
 #[derive(Debug, Serialize)]
@@ -12,7 +12,7 @@ pub struct UserRoleResource {
     user_id: Ulid,
 
     /// Role assigned to the account.
-    role: Role,
+    role: RoleKey,
 }
 
 impl From<RoleGrantData> for UserRoleResource {

@@ -70,7 +70,9 @@ async fn a_custom_role_with_grant_permission_can_assign_roles(app: Application) 
 
     let url = format!("/api/users/{}/roles", target.id);
 
-    for role in ["staff", "manager"] {
+    db::table("roles").insert(db::values! { key: "night-auditor" }).await?;
+
+    for role in ["staff", "manager", "night-auditor"] {
         let body = json!({ "role": role });
 
         let assignment = json!({ "user_id": target.id, "role": role });
@@ -80,14 +82,14 @@ async fn a_custom_role_with_grant_permission_can_assign_roles(app: Application) 
             .json(&body)
             .await
             .assert_status(201)
-            .assert_json(&assignment);
+            .assert_exact_json(&assignment);
 
         app.post(&url)
             .acting_as(&actor)
             .json(&body)
             .await
             .assert_ok()
-            .assert_json(&assignment);
+            .assert_exact_json(&assignment);
 
         app.assert_database_has("user_roles", assignment).await;
     }
@@ -96,7 +98,7 @@ async fn a_custom_role_with_grant_permission_can_assign_roles(app: Application) 
 
     assert_eq!(permissions, [Permission::GrantRoles, Permission::ListUsers]);
 
-    app.assert_database_count("user_roles", 3).await;
+    app.assert_database_count("user_roles", 4).await;
 
     Ok(())
 }
@@ -139,7 +141,11 @@ async fn grants_require_a_known_role_and_existing_recipient(app: Application) ->
 
     let url = format!("/api/users/{}/roles", target.id);
 
-    for invalid in [json!({ "role": "owner" }), json!({})] {
+    for invalid in [
+        json!({ "role": "owner" }),
+        json!({ "role": "night\0auditor" }),
+        json!({}),
+    ] {
         app.post(&url)
             .acting_as(&manager)
             .json(invalid)

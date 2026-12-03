@@ -1,4 +1,5 @@
 # Rust
+*.profraw
 /mutants.out
 /target
 

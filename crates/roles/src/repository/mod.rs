@@ -9,7 +9,7 @@ use laravel::{
     str::Ulid,
 };
 
-use super::{AccountPermissions, GrantRoles, Permission, Permit, Role, RoleGrantData};
+use super::{GrantRoles, Permission, Permit, RoleGrantData, RoleKey, UserPermissions};
 
 /// Selects the role assignment store for the roles service.
 #[derive(Debug, Default)]
@@ -37,14 +37,14 @@ trait RolesRepository {
         &self,
         tx: &mut AnyTransaction<'_>,
         actor_id: Ulid,
-    ) -> impl Future<Output = laravel::Result<AccountPermissions>> + Send;
+    ) -> impl Future<Output = laravel::Result<UserPermissions>> + Send;
 
     /// Inserts the role for the approved recipient.
     fn insert_role(
         &self,
         permit: &Permit<GrantRoles>,
         tx: &mut AnyTransaction<'_>,
-        role: Role,
+        role: RoleKey,
     ) -> impl Future<Output = laravel::Result<RoleGrantData>> + Send;
 
     /// Checks the grant against locked assignments and writes in the same transaction.
@@ -58,10 +58,10 @@ trait RolesRepository {
         tx: &mut AnyTransaction<'_>,
         actor_id: Ulid,
         recipient: laravel::Result<Params<Ulid>>,
-        role: laravel::Result<Role>,
+        role: laravel::Result<RoleKey>,
     ) -> laravel::Result<RoleGrantData> {
-        let actor = self.grant_permissions(tx, actor_id).await?;
-        let permit = Permit::<GrantRoles>::issue(&actor, recipient).await?;
+        let permissions = self.grant_permissions(tx, actor_id).await?;
+        let permit = Permit::<GrantRoles>::issue(&permissions, recipient).await?;
 
         self.insert_role(&permit, tx, role?).await
     }
@@ -95,7 +95,7 @@ impl Repository {
         actor: &Authenticated<U>,
         recipient: laravel::Result<Params<Ulid>>,
         tx: &mut AnyTransaction<'_>,
-        role: laravel::Result<Role>,
+        role: laravel::Result<RoleKey>,
     ) -> laravel::Result<RoleGrantData> {
         self.authorize_and_grant(tx, actor.0.auth_id(), recipient, role).await
     }
@@ -109,7 +109,7 @@ impl Repository {
         &self,
         permit: &Permit<GrantRoles>,
         tx: &mut AnyTransaction<'_>,
-        role: Role,
+        role: RoleKey,
     ) -> laravel::Result<RoleGrantData> {
         self.authorize_and_grant(tx, permit.actor_id, Ok(Params(permit.recipient_id)), Ok(role))
             .await
@@ -126,7 +126,7 @@ impl Repository {
         tx: &mut AnyTransaction<'_>,
         actor_id: Ulid,
         recipient: laravel::Result<Params<Ulid>>,
-        role: laravel::Result<Role>,
+        role: laravel::Result<RoleKey>,
     ) -> laravel::Result<RoleGrantData> {
         match self {
             Self::Database => {
@@ -152,7 +152,7 @@ mockall::mock! {
         pub(crate) fn locked_grant_permissions(&self, user_id: Ulid) -> laravel::Result<Vec<Permission>>;
 
         /// Returns the result of a manager's requested role grant.
-        pub(crate) fn grant(&self, permit: &Permit<GrantRoles>, role: Role) -> laravel::Result<RoleGrantData>;
+        pub(crate) fn grant(&self, permit: &Permit<GrantRoles>, role: RoleKey) -> laravel::Result<RoleGrantData>;
     }
 }
 
@@ -170,10 +170,10 @@ impl RolesRepository for MockRolesRepository {
         &self,
         _: &mut AnyTransaction<'_>,
         id: Ulid,
-    ) -> impl Future<Output = laravel::Result<AccountPermissions>> + Send {
+    ) -> impl Future<Output = laravel::Result<UserPermissions>> + Send {
         std::future::ready(
             self.locked_grant_permissions(id)
-                .map(|permissions| AccountPermissions { id, permissions }),
+                .map(|permissions| UserPermissions { id, permissions }),
         )
     }
 
@@ -181,7 +181,7 @@ impl RolesRepository for MockRolesRepository {
         &self,
         permit: &Permit<GrantRoles>,
         _: &mut AnyTransaction<'_>,
-        role: Role,
+        role: RoleKey,
     ) -> impl Future<Output = laravel::Result<RoleGrantData>> + Send {
         std::future::ready(self.grant(permit, role))
     }

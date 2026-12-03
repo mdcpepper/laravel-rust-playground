@@ -3,5 +3,5 @@
 mod role;
 mod role_grant;
 
-pub use role::{Permission, Role, RolePolicy};
+pub use role::{Permission, Role, RoleKey, RolePolicy};
 pub use role_grant::{GrantRoles, RoleGrantData};

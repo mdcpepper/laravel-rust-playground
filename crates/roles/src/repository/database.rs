@@ -4,7 +4,7 @@ use kernel::database::postgres_transaction;
 use laravel::{db::AnyTransaction, str::Ulid};
 
 use super::RolesRepository;
-use crate::{AccountPermissions, GrantRoles, Permission, Permit, Role, RoleGrantData};
+use crate::{GrantRoles, Permission, Permit, RoleGrantData, RoleKey, UserPermissions};
 
 /// Reads and writes account role assignments in PostgreSQL.
 #[derive(Debug)]
@@ -25,11 +25,7 @@ impl RolesRepository for DatabaseRolesRepository {
             .collect()
     }
 
-    async fn grant_permissions(
-        &self,
-        tx: &mut AnyTransaction<'_>,
-        actor_id: Ulid,
-    ) -> laravel::Result<AccountPermissions> {
+    async fn grant_permissions(&self, tx: &mut AnyTransaction<'_>, actor_id: Ulid) -> laravel::Result<UserPermissions> {
         loop {
             let pg = postgres_transaction(tx)?;
             let grant = sqlx::query_file_scalar!(
@@ -39,7 +35,7 @@ impl RolesRepository for DatabaseRolesRepository {
             )
             .fetch_optional(&mut *pg.native().await?)
             .await?;
-            let actor = AccountPermissions {
+            let actor = UserPermissions {
                 id: actor_id,
                 permissions: self.permissions(tx, actor_id).await?,
             };
@@ -54,14 +50,26 @@ impl RolesRepository for DatabaseRolesRepository {
         &self,
         permit: &Permit<GrantRoles>,
         tx: &mut AnyTransaction<'_>,
-        role: Role,
+        role: RoleKey,
     ) -> laravel::Result<RoleGrantData> {
         let tx = postgres_transaction(tx)?;
+
+        // PostgreSQL text cannot contain NUL, so such a key cannot exist in the catalog.
+        let catalog_role = if role.as_str().contains('\0') {
+            None
+        } else {
+            sqlx::query_file_scalar!("database/queries/find_grantable_role.sql", role.as_str())
+                .fetch_optional(&mut *tx.native().await?)
+                .await?
+        };
+        let Some(role) = catalog_role else {
+            laravel::validation::invalid!(role => "The selected role is invalid.");
+        };
 
         let result = sqlx::query_file!(
             "database/queries/grant_role.sql",
             permit.recipient_id.to_string(),
-            role as Role
+            role.as_str()
         )
         .execute(&mut *tx.native().await?)
         .await;
@@ -86,6 +94,7 @@ impl Permission {
     /// Returns 403 if the account lacks the permission. Lookup and catalog decoding errors propagate.
     pub async fn require_in(self, tx: &mut AnyTransaction<'_>, actor_id: Ulid) -> laravel::Result<()> {
         let permissions = DatabaseRolesRepository.permissions(tx, actor_id).await?;
+
         if permissions.contains(&self) {
             Ok(())
         } else {

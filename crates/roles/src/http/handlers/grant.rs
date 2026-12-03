@@ -8,7 +8,7 @@ use laravel::{
     validation::Valid,
 };
 
-use crate::{Role, RolesService, http::responses::RoleGrantResponse};
+use crate::{RoleKey, RolesService, http::responses::RoleGrantResponse};
 
 /// A single role to assign to the account identified by the route.
 #[laravel::input]
@@ -17,7 +17,7 @@ use crate::{Role, RolesService, http::responses::RoleGrantResponse};
 pub struct GrantRole {
     /// Role requested by the actor.
     #[validate(required)]
-    pub role: Role,
+    pub role: RoleKey,
 }
 
 /// Grants the requested role to another account.
@@ -32,7 +32,7 @@ pub(crate) async fn store<U: Authenticatable<Id = Ulid>>(
     input: laravel::Result<Valid<GrantRole>>,
 ) -> laravel::Result<RoleGrantResponse> {
     let grant = service
-        .grant_role_as(&actor, recipient, input.map(|input| input.role))
+        .grant_role_as(&actor, recipient, input.map(|Valid(input)| input.role))
         .await?;
 
     Ok(RoleGrantResponse::from(grant))
@@ -46,7 +46,7 @@ mod tests {
     use laravel::testing::prelude::*;
 
     use crate::{
-        Role, RoleGrantData, RolesService,
+        RoleGrantData, RolesService,
         repository::MockRolesRepository,
         testing::fixtures::{TestAccount, roles_app},
     };
@@ -68,7 +68,7 @@ mod tests {
         repository
             .expect_grant()
             .withf(move |permit, role| {
-                permit.actor_id == manager.id && permit.recipient_id == recipient.id && *role == Role::Staff
+                permit.actor_id == manager.id && permit.recipient_id == recipient.id && role.as_str() == "staff"
             })
             .once()
             .returning(|permit, role| {
@@ -108,7 +108,7 @@ mod tests {
         repository
             .expect_grant()
             .withf(move |permit, role| {
-                permit.actor_id == manager.id && permit.recipient_id == recipient.id && *role == Role::Staff
+                permit.actor_id == manager.id && permit.recipient_id == recipient.id && role.as_str() == "staff"
             })
             .once()
             .returning(|_, _| Err(laravel::Error::msg("role grant failed")));

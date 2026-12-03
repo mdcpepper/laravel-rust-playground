@@ -2,7 +2,7 @@
 
 use laravel::{auth::Authorizable, routing::Params, str::Ulid};
 
-use crate::{AccountPermissions, Permission, Policy, Role, RolePolicy};
+use crate::{Permission, Policy, RoleKey, RolePolicy, UserPermissions};
 
 /// The assignment returned after granting a role to an account.
 #[derive(Debug)]
@@ -11,13 +11,22 @@ pub struct RoleGrantData {
     pub user_id: Ulid,
 
     /// The assigned role.
-    pub role: Role,
+    pub role: RoleKey,
 
     /// Whether this grant inserted a new assignment.
     pub created: bool,
 }
 
 /// The actor and recipient approved for a role grant.
+///
+/// A caller cannot issue a grant permit from account IDs.
+///
+/// ```compile_fail,E0451
+/// # use roles::{GrantRoles, Permit};
+/// # fn forge(approved: GrantRoles) -> Permit<GrantRoles> {
+/// Permit { approved, requirement: std::marker::PhantomData }
+/// # }
+/// ```
 ///
 /// Both account IDs are read-only once the permit is issued.
 ///
@@ -40,7 +49,7 @@ impl Policy for GrantRoles {
     type Input = laravel::Result<Params<Ulid>>;
     type Target = Self;
 
-    async fn authorize(actor: &AccountPermissions, input: Self::Input) -> laravel::Result<Self> {
+    async fn authorize(actor: &UserPermissions, input: Self::Input) -> laravel::Result<Self> {
         if input.is_err() {
             actor
                 .authorize(RolePolicy::has_permission, Permission::GrantRoles)

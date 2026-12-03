@@ -4,11 +4,36 @@ use laravel::{Enum, str::Ulid};
 use serde::{Deserialize, Serialize};
 use strum::VariantArray;
 
-use crate::AccountPermissions;
+use crate::UserPermissions;
+
+/// The key identifying a role in the database catalog.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, laravel::Newtype, sqlx::Type)]
+#[serde(transparent)]
+#[sqlx(transparent)]
+pub struct RoleKey(String);
+
+impl RoleKey {
+    /// Creates a key to look up in the catalog.
+    pub fn new(key: impl Into<String>) -> Self {
+        Self(key.into())
+    }
+
+    /// Borrows the stored key.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<Role> for RoleKey {
+    fn from(role: Role) -> Self {
+        Self::new(role.as_ref())
+    }
+}
 
 /// Roles that can be assigned independently to an account.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum, sqlx::Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum, sqlx::Type, strum::AsRefStr)]
 #[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
 #[sqlx(type_name = "varchar", rename_all = "snake_case")]
 pub enum Role {
     /// A member of staff, granted directory access at cutover.
@@ -55,12 +80,12 @@ pub struct RolePolicy;
 #[laravel::auth::policy]
 impl RolePolicy {
     /// Checks a typed permission against the actor's resolved permissions.
-    pub fn has_permission(actor: &AccountPermissions, permission: Permission) -> bool {
+    pub fn has_permission(actor: &UserPermissions, permission: Permission) -> bool {
         actor.has(permission)
     }
 
     /// An actor with `roles.grant` can assign roles to another account.
-    pub fn grant(actor: &AccountPermissions, recipient: Ulid) -> bool {
+    pub fn grant(actor: &UserPermissions, recipient: Ulid) -> bool {
         actor.has(Permission::GrantRoles) && actor.id != recipient
     }
 }

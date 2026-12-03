@@ -8,7 +8,7 @@ use laravel::{
     str::Ulid,
 };
 
-use crate::{AccountPermissions, ActingUser, Permit, Policy, permit::acting_user};
+use crate::{ActingUser, Permit, Policy, UserPermissions, permit::acting_user};
 
 /// The acting user together with the permit declared by the handler.
 #[derive(Debug)]
@@ -49,7 +49,7 @@ where
         let actor = acting_user(user);
 
         let input = P::Input::from_request_parts(parts, state).await.map_err(Into::into)?;
-        let permissions = match parts.extensions.get::<Arc<AccountPermissions>>() {
+        let permissions = match parts.extensions.get::<Arc<UserPermissions>>() {
             Some(cached) if cached.id == actor.user().auth_id() => Arc::clone(cached),
             _ => {
                 let resolved = Arc::new(actor.permissions().await?);

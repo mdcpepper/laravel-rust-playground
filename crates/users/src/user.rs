@@ -8,7 +8,7 @@ use laravel::{
     time::Timestamp,
 };
 
-use roles::{AccountPermissions, Permission, Policy};
+use roles::{Permission, Policy, UserPermissions};
 
 /// A user account that can authenticate with the application.
 #[model]
@@ -113,7 +113,7 @@ impl Policy for ListUsers {
     type Input = Self;
     type Target = ApprovedUsersPage;
 
-    async fn authorize(actor: &AccountPermissions, mut query: Self) -> laravel::Result<Self::Target> {
+    async fn authorize(actor: &UserPermissions, mut query: Self) -> laravel::Result<Self::Target> {
         actor.authorize(UserPolicy::view_any, ()).await?;
 
         query.page = query.page.clamp(1, u64::from(u32::MAX));
@@ -132,7 +132,7 @@ pub struct UserPolicy;
 #[laravel::auth::policy]
 impl UserPolicy {
     /// Whether any assigned role grants permission to list users.
-    pub fn view_any(actor: &AccountPermissions) -> bool {
+    pub fn view_any(actor: &UserPermissions) -> bool {
         actor.has(ListUsers::PERMISSION)
     }
 }

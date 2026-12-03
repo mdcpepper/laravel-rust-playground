@@ -1,6 +1,7 @@
 //! Feature coverage for application API routing.
 
 use laravel::{auth::Auth, db, hash::Password, testing::prelude::*};
+
 use users::User;
 
 /// Checks that the version in the JSON response matches the linked framework.
@@ -17,6 +18,15 @@ async fn the_api_reports_laravels_version(app: Application) {
 async fn a_session_authenticates_requests_to_both_domain_providers(app: Application) -> laravel::Result<()> {
     let manager = User::factory().create().email("manager@example.com").await?;
     let recipient = User::factory().create().await?;
+
+    db::table("roles")
+        .insert(db::values! { key: "directory-reader" })
+        .await?;
+
+    db::table("role_permissions")
+        .insert(db::values! { role: "directory-reader", permission: roles::Permission::ListUsers.key() })
+        .await?;
+
     for role in [roles::Role::Staff, roles::Role::Manager] {
         db::table("user_roles")
             .insert(db::values! { user_id: manager.id, role: role })
@@ -24,6 +34,7 @@ async fn a_session_authenticates_requests_to_both_domain_providers(app: Applicat
     }
 
     let grants = format!("/api/users/{}/roles", recipient.id);
+
     app.post(&grants)
         .json(json!({ "role": "staff" }))
         .await
@@ -33,23 +44,28 @@ async fn a_session_authenticates_requests_to_both_domain_providers(app: Applicat
     login.assert_ok();
 
     app.get("/api/users").with_cookies_from(&login).await.assert_ok();
+
     app.post(&grants)
         .with_cookies_from(&login)
         .header("sec-fetch-site", "cross-site")
         .json(json!({ "role": "manager" }))
         .await
         .assert_status(419);
+
     app.post(&grants)
         .with_cookies_from(&login)
-        .json(json!({ "role": "staff" }))
+        .json(json!({ "role": "directory-reader" }))
         .await
         .assert_status(201);
+
     app.post(&grants)
         .with_cookies_from(&login)
         .json(json!({ "role": "manager" }))
         .await
         .assert_status(201);
+
     app.get("/api/users").acting_as(&recipient).await.assert_ok();
+
     Ok(())
 }
 

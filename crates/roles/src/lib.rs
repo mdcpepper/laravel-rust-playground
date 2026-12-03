@@ -15,9 +15,9 @@ use laravel::{
     http::middleware::PreventRequestForgery, routing::Router, session::StartSession, str::Ulid,
 };
 
-pub use data::{GrantRoles, Permission, Role, RoleGrantData, RolePolicy};
+pub use data::{GrantRoles, Permission, Role, RoleGrantData, RoleKey, RolePolicy};
 pub use http::authorized::Authorized;
-pub use permit::{AccountPermissions, ActingUser, Permit, Policy};
+pub use permit::{ActingUser, Permit, Policy, UserPermissions};
 pub use service::RolesService;
 
 /// Registers the roles service, its grant endpoint, and the role assignments table.

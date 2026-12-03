@@ -1,6 +1,6 @@
 //! Issuing policy-checked permits for an authenticated account.
 
-use std::{marker::PhantomData, ops::Deref};
+use std::{fmt, marker::PhantomData, ops::Deref};
 
 use laravel::{
     auth::{Authenticatable, Authorizable},
@@ -15,7 +15,7 @@ pub trait Policy: Sized + Send + Sync + 'static {
     type Input: Send;
 
     /// The domain value approved by the policy and retained in the permit.
-    type Target: Send + Sync + std::fmt::Debug;
+    type Target: Send + Sync + fmt::Debug;
 
     /// Checks this action for the given actor and target.
     ///
@@ -23,7 +23,7 @@ pub trait Policy: Sized + Send + Sync + 'static {
     ///
     /// Returns the Laravel policy denial or a failed lookup.
     fn authorize(
-        actor: &AccountPermissions,
+        actor: &UserPermissions,
         input: Self::Input,
     ) -> impl Future<Output = laravel::Result<Self::Target>> + Send;
 }
@@ -44,7 +44,7 @@ impl<P: Policy> Permit<P> {
     /// # Errors
     ///
     /// Propagates the policy's denial or input error.
-    pub(crate) async fn issue(actor: &AccountPermissions, input: P::Input) -> laravel::Result<Self> {
+    pub(crate) async fn issue(actor: &UserPermissions, input: P::Input) -> laravel::Result<Self> {
         Ok(Self {
             approved: P::authorize(actor, input).await?,
             requirement: PhantomData,
@@ -62,7 +62,7 @@ impl<P: Policy> Deref for Permit<P> {
 
 /// Effective permissions resolved for one account at the time of an authorization check.
 #[derive(Debug)]
-pub struct AccountPermissions {
+pub struct UserPermissions {
     /// Account whose assignments supplied these permissions.
     pub(crate) id: Ulid,
 
@@ -70,7 +70,7 @@ pub struct AccountPermissions {
     pub(crate) permissions: Vec<Permission>,
 }
 
-impl AccountPermissions {
+impl UserPermissions {
     /// The account whose permissions were resolved.
     pub fn id(&self) -> Ulid {
         self.id
@@ -82,7 +82,7 @@ impl AccountPermissions {
     }
 }
 
-impl Authorizable for AccountPermissions {}
+impl Authorizable for UserPermissions {}
 
 /// The authenticated user on whose behalf an operation runs.
 #[derive(Debug)]
@@ -111,10 +111,10 @@ impl<U: Authenticatable<Id = Ulid>> ActingUser<U> {
     /// # Errors
     ///
     /// Returns a storage or catalog decoding error.
-    pub async fn permissions(&self) -> laravel::Result<AccountPermissions> {
+    pub async fn permissions(&self) -> laravel::Result<UserPermissions> {
         let id = self.user.auth_id();
         let service = laravel::resolve::<RolesService>().await?;
-        Ok(AccountPermissions {
+        Ok(UserPermissions {
             id,
             permissions: service.permissions(id).await?,
         })

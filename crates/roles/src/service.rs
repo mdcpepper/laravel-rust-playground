@@ -7,7 +7,7 @@ use laravel::{
     str::Ulid,
 };
 
-use super::{GrantRoles, Permission, Permit, Role, RoleGrantData, repository::Repository};
+use super::{GrantRoles, Permission, Permit, RoleGrantData, RoleKey, repository::Repository};
 
 #[cfg(test)]
 use super::repository::MockRolesRepository;
@@ -38,7 +38,7 @@ impl RolesService {
         &self,
         actor: &Authenticated<U>,
         recipient: laravel::Result<Params<Ulid>>,
-        role: laravel::Result<Role>,
+        role: laravel::Result<RoleKey>,
     ) -> laravel::Result<RoleGrantData> {
         db::transaction(async |tx| self.repository.grant_role_as(actor, recipient, tx, role).await).await
     }
@@ -62,17 +62,28 @@ impl RolesService {
     /// # }
     /// ```
     ///
+    /// An account's resolved permissions alone do not approve a recipient.
+    ///
+    /// ```compile_fail,E0308
+    /// # use laravel::db::AnyTransaction;
+    /// # use roles::{UserPermissions, RoleKey, RolesService};
+    /// # async fn grant(service: &RolesService, permissions: &UserPermissions, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    /// service.grant_role(permissions, tx, RoleKey::new("auditor")).await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
     /// # Errors
     ///
-    /// Propagates a write-time policy denial, returns 404 for a missing recipient,
-    /// or returns a database error if the assignment cannot be stored.
+    /// Returns 403 for a policy denial, 422 for an unknown role key, and 404 for a missing recipient.
+    /// Database errors propagate if the assignment cannot be stored.
     pub async fn grant_role(
         &self,
         permit: &Permit<GrantRoles>,
         tx: &mut AnyTransaction<'_>,
-        role: Role,
+        role: impl Into<RoleKey>,
     ) -> laravel::Result<RoleGrantData> {
-        self.repository.grant_role(permit, tx, role).await
+        self.repository.grant_role(permit, tx, role.into()).await
     }
 
     /// Builds a roles service backed by a mock repository.
@@ -86,6 +97,7 @@ impl RolesService {
 
 #[cfg(test)]
 mod tests {
+    use sqlx::{Connection, PgConnection, Postgres};
     use strum::VariantArray;
 
     use laravel::{db, http::StatusCode, routing::Params, testing::prelude::*};
@@ -187,26 +199,35 @@ mod tests {
     ) -> laravel::Result<()> {
         let actor = acting_user(TestAccount::new());
         let actor_id = actor.user().id;
+
         let recipient = TestAccount::new().id;
+
         let mut repository = crate::repository::MockRolesRepository::new();
+
         repository
             .expect_account_permissions()
             .with(mockall::predicate::eq(actor_id))
             .times(2)
             .returning(|_| Ok(vec![Permission::GrantRoles]));
+
         repository
             .expect_account_permissions()
             .with(mockall::predicate::eq(actor_id))
             .once()
             .returning(|_| Ok(vec![Permission::ListUsers]));
+
         app.swap(RolesService::with_repository(repository));
 
         let permit = actor.permit::<GrantRoles>(Ok(Params(recipient))).await?;
+
         assert_eq!((permit.actor_id, permit.recipient_id), (actor_id, recipient));
+
         for target in [actor_id, recipient] {
             let denied = actor.permit::<GrantRoles>(Ok(Params(target))).await;
+
             assert_eq!(denied.err().map(|e| e.status()), Some(StatusCode::FORBIDDEN));
         }
+
         Ok(())
     }
 
@@ -244,17 +265,75 @@ mod tests {
         Ok(())
     }
 
+    /// A concurrent revocation invalidates only permits whose last supporting role lost the permission.
+    #[laravel::test(app = roles_app_with_manager)]
+    async fn grants_recheck_remaining_roles_after_concurrent_revocation(app: Application) -> laravel::Result<()> {
+        let delegate = TestAccount::persist().await?;
+        let manager = TestAccount::persist().await?;
+        let target = TestAccount::persist().await?;
+
+        for (id, role) in [
+            (delegate.id, "delegates"),
+            (manager.id, "delegates"),
+            (manager.id, "manager"),
+        ] {
+            db::table("user_roles")
+                .insert(db::values! { user_id: id, role: role })
+                .await?;
+        }
+
+        // Commit the revocation independently of Laravel's per-test rollback.
+        let pool = db::default_connection()?.typed::<Postgres>()?.native_pool().await?;
+
+        let mut writer = PgConnection::connect_with(&pool.connect_options()).await?;
+
+        sqlx::query("INSERT INTO role_permissions (role, permission) VALUES ('delegates', $1) ON CONFLICT DO NOTHING")
+            .bind(Permission::GrantRoles.key())
+            .execute(&mut writer)
+            .await?;
+
+        let delegate_permit = acting_user(delegate)
+            .permit::<GrantRoles>(Ok(Params(target.id)))
+            .await?;
+        let manager_permit = acting_user(manager).permit::<GrantRoles>(Ok(Params(target.id))).await?;
+
+        let service = app.resolve::<RolesService>().await;
+
+        let mut grant = db::begin().await?;
+
+        let removed = sqlx::query("DELETE FROM role_permissions WHERE role = 'delegates' AND permission = $1")
+            .bind(Permission::GrantRoles.key())
+            .execute(&mut writer)
+            .await?;
+
+        assert_eq!(removed.rows_affected(), 1);
+
+        let denied = service.grant_role(&delegate_permit, &mut grant, Role::Staff).await;
+
+        assert_eq!(denied.err().map(|error| error.status()), Some(StatusCode::FORBIDDEN));
+
+        let assignment = service.grant_role(&manager_permit, &mut grant, Role::Staff).await?;
+
+        assert!(assignment.created, "manager still supplies roles.grant");
+        assert_eq!(assignment.user_id, target.id);
+
+        grant.rollback().await
+    }
+
     /// A manager assignment cannot keep a grant permit valid after its permission mapping is removed.
     #[laravel::test(app = roles_app)]
     async fn revoking_roles_grant_invalidates_an_existing_permit(app: Application) -> laravel::Result<()> {
         let actor = TestAccount::persist().await?;
         let target = TestAccount::persist().await?;
+
         db::table("user_roles")
             .insert(db::values! { user_id: actor.id, role: Role::Manager })
             .await?;
+
         let permit = acting_user(actor.clone())
             .permit::<GrantRoles>(Ok(Params(target.id)))
             .await?;
+
         db::table("role_permissions")
             .filter(db::col("role").eq(Role::Manager))
             .filter(db::col("permission").eq(Permission::GrantRoles.key()))
@@ -263,14 +342,18 @@ mod tests {
 
         let service = app.resolve::<RolesService>().await;
         let result = db::transaction(async |tx| service.grant_role(&permit, tx, Role::Staff).await).await;
+
         assert_eq!(result.err().map(|e| e.status()), Some(StatusCode::FORBIDDEN));
+
         app.post(format!("/api/users/{}/roles", target.id))
             .acting_as(&actor)
             .json(json!({ "role": "staff" }))
             .await
             .assert_forbidden();
+
         app.assert_database_missing("user_roles", json!({ "user_id": target.id }))
             .await;
+
         Ok(())
     }
 
@@ -285,6 +368,7 @@ mod tests {
                 .await?
                 .ok_or_else(|| laravel::Error::msg("missing seeded manager"))?,
         };
+
         let manager_id = manager.id;
 
         let recipient = TestAccount::persist().await?;
@@ -315,15 +399,19 @@ mod tests {
             .skip_locked();
 
         assert_eq!(revocable.clone().pluck::<String>("role").await?, ["staff"]);
+
         assert!(
             mapping.clone().pluck::<String>("permission").await?.is_empty(),
             "grant mapping should be locked"
         );
+
         grant.rollback().await?;
+
         assert_eq!(
             revocable.order_by("role").pluck::<String>("role").await?,
             ["manager", "staff"]
         );
+
         assert_eq!(
             mapping.pluck::<String>("permission").await?,
             [Permission::GrantRoles.key()]
