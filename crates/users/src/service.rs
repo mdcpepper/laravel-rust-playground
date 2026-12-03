@@ -73,7 +73,7 @@ impl UsersService {
 
         db::transaction(async |tx| {
             let (user, roles) = assignments
-                .create_staff_account(permit, tx, include_manager, async |tx, id| {
+                .grant_initial_staff_roles(permit, tx, include_manager, async |tx, id| {
                     self.repository.create(tx, id, account).await
                 })
                 .await?;

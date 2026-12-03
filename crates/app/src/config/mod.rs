@@ -1,5 +1,4 @@
-//! Application settings for HTTP requests, database connections, and external services.
+//! Application settings for HTTP requests and database connections.
 
 mod cors;
 mod database;
-pub mod services;

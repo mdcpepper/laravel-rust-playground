@@ -14,7 +14,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 ///
 /// Returns an I/O error if the process cannot change to the HTTP crate's directory.
 fn main() -> io::Result<ExitCode> {
-    // Cargo keeps the caller's working directory, while Laravel loads .env and assets from it.
+    // Cargo keeps the caller's working directory, while Laravel loads .env from it.
     let app_dir = Path::new("crates/app");
 
     if app_dir.join("Cargo.toml").is_file() {

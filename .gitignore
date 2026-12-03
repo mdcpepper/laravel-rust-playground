@@ -3,17 +3,6 @@
 /mutants.out
 /target
 
-# Node and Vite
-/crates/app/node_modules
-/crates/app/.vite
-
-# Vite build output and dev server hot file
-/crates/app/public/build
-/crates/app/public/hot
-
-# Vite SSR bundle
-/crates/app/bootstrap/ssr
-
 # Local environment
 .env
 /.cargo/config.local.toml

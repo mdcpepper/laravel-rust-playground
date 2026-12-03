@@ -16,13 +16,12 @@ async fn permission_catalog_matches_installed_packages(app: Application) -> lara
     Ok(())
 }
 
-/// Checks that the version in the JSON response matches the linked framework.
+/// The API host exposes its health check and returns 404 for the removed starter routes.
 #[laravel::test]
-async fn the_api_reports_laravels_version(app: Application) {
-    app.get("/api/version")
-        .await
-        .assert_ok()
-        .assert_json(json!({ "laravel": laravel::VERSION }));
+async fn the_api_host_exposes_its_health_check(app: Application) {
+    app.get("/up").await.assert_ok();
+    app.get("/").await.assert_not_found();
+    app.get("/api/version").await.assert_not_found();
 }
 
 /// A signed-in manager can list accounts and grant a role using the recipient's listed ID.

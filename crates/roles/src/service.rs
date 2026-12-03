@@ -20,8 +20,9 @@ pub struct RolesService {
 }
 
 impl RolesService {
-    /// Locks the creator's permission, inserts a fresh account, and grants its initial roles.
-    /// The roles service selects the ID so this operation cannot target an existing account.
+    /// Grants initial staff roles to the account inserted by `create`.
+    /// Locks the creator's permission before calling `create` with a fresh ID
+    /// so the caller cannot target an existing account.
     ///
     /// Staff creation requires its own permit even when the caller already holds a role-grant permit.
     ///
@@ -29,7 +30,7 @@ impl RolesService {
     /// # use laravel::db::AnyTransaction;
     /// # use roles::{GrantRoles, Permit, RolesService};
     /// # async fn create(service: &RolesService, tx: &mut AnyTransaction<'_>, grant: &Permit<GrantRoles>) -> laravel::Result<()> {
-    /// service.create_staff_account(grant, tx, false, async |_, _| Ok(())).await?;
+    /// service.grant_initial_staff_roles(grant, tx, false, async |_, _| Ok(())).await?;
     /// # Ok(())
     /// # }
     /// ```
@@ -37,7 +38,7 @@ impl RolesService {
     /// # Errors
     ///
     /// Returns 403 for a revoked permission, a field error for an unknown role, or a creation or storage error.
-    pub async fn create_staff_account<T>(
+    pub async fn grant_initial_staff_roles<T>(
         &self,
         permit: &Permit<CreateStaff>,
         tx: &mut AnyTransaction<'_>,
@@ -233,7 +234,7 @@ mod tests {
         let mut tx = db::begin().await?;
         let mut created = false;
         let result = service
-            .create_staff_account(&permit, &mut tx, false, async |_, _| {
+            .grant_initial_staff_roles(&permit, &mut tx, false, async |_, _| {
                 created = true;
                 Ok(())
             })

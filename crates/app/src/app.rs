@@ -1,16 +1,10 @@
 //! Application setup shared by the command-line entry point and tests.
 
-use laravel::{Application, foundation::ApplicationBuilder, inertia, model};
-
+use laravel::{Application, foundation::ApplicationBuilder, model};
 use roles::RolesServiceProvider;
 use users::{User, UsersServiceProvider};
 
-use crate::{
-    http::middleware::{HandleInertiaRequests, example_middleware},
-    routes,
-};
-
-/// Configures the users and roles services, database, authentication, routes, and web middleware.
+/// Configures the users and roles services, database, authentication, and health route.
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .with_providers(|providers| {
@@ -26,17 +20,7 @@ pub fn configure() -> ApplicationBuilder {
             auth.session::<model::Users<User>>();
         })
         .with_routing(|routing, _| {
-            routing
-                .web(routes::web::routes)
-                .api(routes::api::routes)
-                .channels(routes::channels::routes)
-                .health("/up");
-        })
-        .with_middleware(|middleware, _| {
-            middleware.web(|web| {
-                web.append(inertia::middleware(HandleInertiaRequests))
-                    .append(example_middleware);
-            });
+            routing.health("/up");
         })
 }
 
