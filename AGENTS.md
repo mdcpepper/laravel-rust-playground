@@ -1,0 +1,70 @@
+# Laravel for Rust JSON API
+
+## Project Layout
+
+The root is a virtual Cargo workspace.
+
+| Crate | Responsibility |
+| --- | --- |
+| `crates/app/` | Hosts the API. `src/app.rs` composes providers, auth, routing, and middleware. Application configuration lives in `src/config/`, commands and schedules in `src/console/`, and application-wide role grants in `database/migrations/`. |
+| `crates/users/` | Owns accounts, registration, user listing, staff creation, and invitations, together with their endpoints and migrations. |
+| `crates/roles/` | Owns role assignments, the permission catalog, authorization permits, and the role-grant endpoint. |
+| `crates/kernel/` | Holds infrastructure shared by domain crates, such as the PostgreSQL transaction adapter in `src/database.rs`. |
+
+## Conventions
+
+### Implementing a feature
+
+- Create a workspace crate under `crates/` for a new domain area. Add it to the root `Cargo.toml` and register its `ServiceProvider` in `crates/app/src/app.rs`. The provider registers the domain's services, API routes, and migrations. Features within an established domain belong in the crate that owns its data and rules.
+- Start with the actor, the operation, its result, and what must remain true on failure. Implement one operation through its normal entry point and add the pieces it needs. Check sibling files for local patterns and use `writing-laravel-rust-apps` to consult the installed framework docs before choosing Laravel APIs.
+- Give each business rule one implementation. Use a model method or domain function for a focused operation and a service to coordinate steps shared by handlers, commands, or jobs. Inject services into handlers with `Inject<T>`. Keep repositories private and re-export the types other crates need from the crate root.
+- Use clear domain names, short cohesive functions, and shallow control flow. Keep a model's factory and policy with its model. Group related events or listeners until their responsibilities justify separate modules. Reserve implementation comments for non-obvious decisions.
+
+### JSON API design
+
+- Use resource actions such as `index`, `show`, `store`, `update`, and `destroy`. Model other actions as sub-resources. For example, `POST /projects/{project}/archive` could map to `project_archives::store` and call `projects::archive`. A command that archives a project can call the same domain operation.
+- Define which fields a client may supply. Obtain the actor from authentication and the target from the route. Carry domain types such as `Ulid`, `UserEmail`, and `RoleKey` through service calls.
+- Select public JSON fields explicitly in `src/http/resources/`. Use `src/http/responses/` when a result determines the status code or needs a pagination envelope. Define what a repeated write returns. For example, granting a role returns `201` for a new assignment and `200` for an existing one.
+
+### Authorization and persistence
+
+- Declare each permission as a `PERMISSION` constant on the action, register it in the owning provider, and add its key in a forward package migration. Define application roles and their default grants in app migrations. Authorize against permission keys so custom and renamed roles work.
+- Require an action-specific `Permit<P>` for protected operations exposed across crates. Bind it to the approved actor and target. Recheck permission in the transaction that uses it, and lock the supporting grant for protected writes. On protected endpoints, return authorization denials before field-validation errors.
+- Pass one `&mut AnyTransaction<'_>` through writes that must succeed together. If external delivery must survive a restart, store the pending work in that transaction, deliver after commit, and record completion after acknowledgement.
+- Enforce uniqueness and referential integrity in PostgreSQL. Translate expected constraint violations into field errors or HTTP statuses and propagate unexpected storage errors. Keep reusable SQL in the owning crate's `database/queries/`. For checked SQLx queries, borrow the existing transaction with `kernel::database::postgres_transaction`.
+
+### Tests and documentation
+
+- Exercise endpoints with HTTP feature tests and assert both the response and the resulting state. Cover failure cases implied by the operation, such as a denied write leaving the target untouched or a second write failing and rolling back the first.
+- Test package behavior with a minimal host that installs the required providers. Put application grants, sessions, and cross-package flows in `crates/app/tests/`. Use real PostgreSQL transactions for constraints, locking, and rollback. Use subsystem fakes or test-only repository mocks for controlled failures. Test jobs, listeners, and scheduled work directly.
+- Document Rust modules and private items as well as public APIs. Include `# Errors` and `# Panics` where applicable. Use a `compile_fail` doctest for restrictions enforced by the type system, such as requiring the correct permit for an operation.
+
+## Commands
+
+- Run workspace tests with `cargo test`, or filter by test name with `cargo test <name>`.
+- Run app commands with `cargo run -p app -- <command>` from the workspace root or `laravel <command>` from `crates/app/`.
+- Format with `cargo fmt` and lint with `cargo clippy --all-targets -- -D warnings`.
+- After changing a checked query or its schema, regenerate the SQLx metadata with `just sqlx-prepare` and verify it with `just sqlx-prepare --check`.
+
+## Agent Skills
+
+Load the relevant skill under `.agents/skills/` for each area.
+
+- `writing-laravel-rust-apps` — Locating version-matched framework docs, application structure, resource handlers, action functions, and Rust style.
+- `database-and-models` — Models, typed queries, relationships, forward-only migrations, schema builder, and factories.
+- `validation-and-input` — Typed request bodies (`Valid<T>`), query structs (`Query<T>`), authorization hooks, and custom rules.
+- `auth-and-authorization` — Session/request authentication, `#[policy]` structs, and permission checks.
+- `queues-and-workflows` — Queued jobs, durable workflows, events, listeners, and scheduled tasks.
+- `testing-laravel-rust-apps` — Writing feature tests, database/factory/seeder setup, faking subsystems, and testing jobs and scheduled code directly.
+
+### Issue tracker
+
+Track specs and issues as Markdown files under `.scratch/`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Use the five default triage labels in each issue’s `Status:` line. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+All crates share the root `GLOSSARY.md` and `docs/adr/`. See `docs/agents/domain.md`.
