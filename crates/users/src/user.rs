@@ -207,7 +207,9 @@ mod tests {
     #[laravel::test(app = users_app)]
     async fn view_any_and_its_permit_require_users_list(app: Application) -> laravel::Result<()> {
         let user = User::factory().create().await?;
+
         let actor = acting_user(&app, &user).await?;
+
         assert_eq!(
             actor
                 .permit::<ListUsers>(ListUsers { page: 2 })
@@ -218,10 +220,14 @@ mod tests {
         );
 
         assign_reader(actor.user()).await?;
+
         actor.permissions().await?.authorize(UserPolicy::view_any, ()).await?;
+
         let permit = actor.permit::<ListUsers>(ListUsers { page: 2 }).await?;
+
         assert_eq!(permit.actor_id, actor.user().id);
         assert_eq!(permit.query.page(), 2);
+
         Ok(())
     }
 }

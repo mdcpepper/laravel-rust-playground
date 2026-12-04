@@ -1,12 +1,14 @@
 //! Application setup shared by the command-line entry point and tests.
 
-use laravel::foundation::ApplicationBuilder;
-use laravel::{Application, inertia, model};
+use laravel::{Application, foundation::ApplicationBuilder, inertia, model};
+
 use roles::RolesServiceProvider;
 use users::{User, UsersServiceProvider};
 
-use crate::http::middleware::{HandleInertiaRequests, example_middleware};
-use crate::routes;
+use crate::{
+    http::middleware::{HandleInertiaRequests, example_middleware},
+    routes,
+};
 
 /// Configures the users and roles services, database, authentication, routes, and web middleware.
 pub fn configure() -> ApplicationBuilder {

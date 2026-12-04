@@ -8,6 +8,11 @@ use sha2::{Digest, Sha256};
 
 use crate::{UserEmail, UsersService};
 
+/// Digest used to identify an issued code without storing its plaintext.
+pub(crate) fn token_hash(code: &str) -> Vec<u8> {
+    Sha256::digest(code.as_bytes()).to_vec()
+}
+
 /// The sealed invitation code and its intended recipient.
 #[derive(Debug)]
 pub(crate) struct Delivery {
@@ -28,7 +33,7 @@ impl Delivery {
     pub(crate) fn new(email: &UserEmail) -> laravel::Result<Self> {
         let code = laravel::str::random(48);
         Ok(Self {
-            token_hash: Sha256::digest(code.as_bytes()).to_vec(),
+            token_hash: token_hash(&code),
             email: email.as_str().to_owned(),
             encrypted_code: crypt::encrypt_string(&code)?,
         })

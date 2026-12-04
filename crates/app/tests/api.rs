@@ -41,16 +41,20 @@ async fn a_manager_grants_a_role_using_the_listed_account_id(app: Application) -
     login.assert_ok();
 
     let response = app.get("/api/users").with_cookies_from(&login).await;
+
     let page = response.assert_ok().json();
+
     let listed_recipient = page["data"]
         .as_array()
         .expect("the page contains an array of accounts")
         .iter()
         .find(|user| user["email"] == recipient.email)
         .expect("the page includes the recipient");
+
     let id = listed_recipient["id"]
         .as_str()
         .expect("the listed account ID is a string");
+
     let grants = format!("/api/users/{id}/roles");
 
     app.post(&grants)

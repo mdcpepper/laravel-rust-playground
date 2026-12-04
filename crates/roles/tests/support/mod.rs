@@ -27,6 +27,7 @@ pub(crate) async fn test_roles() -> laravel::Result<()> {
     for key in ["staff", "manager"] {
         db::table("roles").insert(db::values! { key: key }).await?;
     }
+
     Ok(())
 }
 
@@ -35,6 +36,7 @@ pub(crate) async fn allow_role_grants(role: &str) -> laravel::Result<()> {
     db::table("role_permissions")
         .insert(db::values! { role: role, permission: GrantRoles::PERMISSION.key() })
         .await?;
+
     Ok(())
 }
 
@@ -49,7 +51,9 @@ impl TestAccount {
     /// Inserts an account that can be referenced by persisted role assignments.
     pub(crate) async fn persist() -> laravel::Result<Self> {
         let account = Self::new();
+
         db::table("users").insert(db::values! { id: account.id }).await?;
+
         Ok(account)
     }
 

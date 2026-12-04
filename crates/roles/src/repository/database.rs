@@ -16,14 +16,17 @@ pub(super) async fn grant_initial_roles(
     roles: &[RoleKey],
 ) -> laravel::Result<()> {
     let tx = postgres_transaction(tx)?;
+
     for role in roles {
         let grant = sqlx::query_file!("database/queries/grant_initial_role.sql", id.to_string(), role.as_str())
             .execute(&mut *tx.native().await?)
             .await?;
+
         if grant.rows_affected() == 0 {
             laravel::validation::invalid!(roles => "The selected role is invalid.");
         }
     }
+
     Ok(())
 }
 
@@ -49,6 +52,7 @@ pub(super) async fn permissions(tx: &mut AnyTransaction<'_>, user_id: Ulid) -> l
 pub(super) struct LockedGrant<'tx, 'conn> {
     /// Transaction holding a supporting assignment and role-permission mapping.
     tx: &'tx mut AnyTransaction<'conn>,
+
     /// Recipient approved by the grant policy after the lock was acquired.
     recipient_id: Ulid,
 }
@@ -75,6 +79,7 @@ impl<'tx, 'conn> LockedGrant<'tx, 'conn> {
             // A concurrent transfer can move roles.grant to another assignment before we lock it.
             if granted || !actor.has(GrantRoles::PERMISSION) {
                 let permit = Permit::<GrantRoles>::issue(&actor, recipient).await?;
+
                 return Ok(Self {
                     tx,
                     recipient_id: permit.recipient_id,
@@ -184,7 +189,9 @@ mod tests {
         }
 
         let insert = Grant::insert_role;
+
         accepts_checked_grant(insert);
+
         assert_cannot_call!(insert, (&'static Permit<GrantRoles>, RoleKey));
         assert_cannot_call!(insert, (Grant, Transaction, RoleKey));
         assert_cannot_call!(insert, (Grant, Ulid, RoleKey));

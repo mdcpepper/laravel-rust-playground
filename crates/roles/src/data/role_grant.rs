@@ -19,6 +19,7 @@ impl Policy for CreateStaff {
 
     async fn authorize(actor: &UserPermissions, (): ()) -> laravel::Result<Ulid> {
         actor.authorize(RolePolicy::has_permission, Self::PERMISSION).await?;
+
         Ok(actor.id())
     }
 }

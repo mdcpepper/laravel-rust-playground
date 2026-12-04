@@ -16,6 +16,7 @@ pub(crate) async fn store(
     Valid(input): Valid<CreateStaffInput>,
 ) -> laravel::Result<(StatusCode, Json<CreatedAccount>)> {
     let (user, roles) = service.create_staff(creator.permit(), input).await?;
+
     Ok((
         StatusCode::CREATED,
         Json(CreatedAccount {

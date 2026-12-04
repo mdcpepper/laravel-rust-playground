@@ -16,6 +16,7 @@ mod staff;
 mod testing;
 mod user;
 
+use http::middleware::GuestAttemptLimit;
 use laravel::{
     config::{Config, Env},
     container::Registrar,
@@ -45,10 +46,19 @@ impl ServiceProvider for UsersServiceProvider {
 
         app.routing().api(|route| {
             route
+                .post(
+                    "/staff-invitations/accept",
+                    http::handlers::invitation_acceptances::store,
+                )
+                .middleware(EncryptCookies::default())
+                .middleware(StartSession)
+                .middleware(GuestAttemptLimit::INVITATION_ACCEPTANCE);
+
+            route
                 .post("/register", http::handlers::registrations::store)
                 .middleware(EncryptCookies::default())
                 .middleware(StartSession)
-                .middleware(http::middleware::LimitGuestRegistrations);
+                .middleware(GuestAttemptLimit::REGISTRATION);
 
             route
                 .post("/staff", http::handlers::staff::store)

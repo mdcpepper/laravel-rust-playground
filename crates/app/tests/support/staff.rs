@@ -1,6 +1,7 @@
 //! Staff creation fixtures.
 
 use laravel::db;
+
 use users::User;
 
 /// An account with just the application's manager role.

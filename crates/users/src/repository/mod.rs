@@ -2,12 +2,12 @@
 
 mod database;
 mod invitations;
+
 pub(crate) use invitations::InvitationRepository;
 #[cfg(test)]
 pub(crate) use invitations::MockInvitationRepository;
 
-use laravel::db::AnyTransaction;
-use laravel::str::Ulid;
+use laravel::{db::AnyTransaction, str::Ulid};
 use roles::Permit;
 
 use crate::{ListUsers, NewAccount, UserData, UsersPage};

@@ -1,11 +1,17 @@
 //! Session authentication for account creation feature tests.
 
-use laravel::{auth::Auth, prelude::*};
+use laravel::{auth::Auth, foundation::ApplicationBuilder, prelude::*};
+
 use users::{AccountPassword, User};
 
 /// Adds a test-only sign-in route using the application's database session guard.
 pub(super) fn app_with_login() -> Application {
-    app::testing::configure()
+    with_login(app::testing::configure()).create()
+}
+
+/// Configures the session guard and sign-in route for account lifecycle tests.
+pub(super) fn with_login(builder: ApplicationBuilder) -> ApplicationBuilder {
+    builder
         .with_env("SESSION_DRIVER", "database")
         .with_routing(|routing, _| {
             routing.web(|route| {
@@ -14,7 +20,6 @@ pub(super) fn app_with_login() -> Application {
                 });
             });
         })
-        .create()
 }
 
 /// Credentials submitted to the test sign-in route.

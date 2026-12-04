@@ -53,7 +53,9 @@ where
             Some(cached) if cached.id == actor.user().auth_id() => Arc::clone(cached),
             _ => {
                 let resolved = Arc::new(actor.permissions().await?);
+
                 parts.extensions.insert(Arc::clone(&resolved));
+
                 resolved
             }
         };

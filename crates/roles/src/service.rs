@@ -49,12 +49,17 @@ impl RolesService {
         }
 
         let id = laravel::str::ulid();
+
         let account = create(tx, id).await?;
+
         let mut roles = vec![RoleKey::new("staff")];
+
         if include_manager {
             roles.push(RoleKey::new("manager"));
         }
+
         self.repository.grant_initial_roles(tx, id, &roles).await?;
+
         Ok((account, roles))
     }
 
@@ -154,6 +159,7 @@ mod tests {
     use crate::{
         GrantRoles, RoleKey,
         permit::acting_user,
+        repository::MockRolesRepository,
         testing::{TestAccount, VIEW_REPORTS, allow_role_grants, roles_app, roles_app_with_manager},
     };
 
@@ -233,7 +239,7 @@ mod tests {
 
         let recipient = TestAccount::new().id;
 
-        let mut repository = crate::repository::MockRolesRepository::new();
+        let mut repository = MockRolesRepository::new();
 
         repository
             .expect_account_permissions()
@@ -327,6 +333,7 @@ mod tests {
         let delegate_permit = acting_user(delegate)
             .permit::<GrantRoles>(Ok(Params(target.id)))
             .await?;
+
         let manager_permit = acting_user(manager).permit::<GrantRoles>(Ok(Params(target.id))).await?;
 
         let service = app.resolve::<RolesService>().await;
@@ -363,6 +370,7 @@ mod tests {
         let target = TestAccount::persist().await?;
 
         allow_role_grants("manager").await?;
+
         db::table("user_roles")
             .insert(db::values! { user_id: actor.id, role: "manager" })
             .await?;

@@ -30,9 +30,11 @@ pub(crate) fn roles_app_with_manager() -> Application {
 #[db::seeder]
 async fn manager_roles() -> laravel::Result<()> {
     support::test_roles().await?;
+
     let manager = TestAccount::persist().await?;
 
     allow_role_grants("manager").await?;
+
     db::table("roles").insert(db::values! { key: "delegates" }).await?;
 
     for role in ["staff", "manager"] {

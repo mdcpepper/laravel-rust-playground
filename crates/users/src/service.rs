@@ -2,13 +2,15 @@
 
 use laravel::{
     db::{self, AnyTransaction},
+    hash::PasswordHash,
+    model::FillValue,
     time::ToSpan,
 };
 use roles::{CreateStaff, Permit, RoleKey, RolesService};
 
 use crate::{
-    ListUsers, NewAccount, UserData, UsersPage,
-    invitations::Delivery,
+    AccountPassword, ListUsers, NewAccount, UserData, UsersPage,
+    invitations::{Delivery, token_hash},
     repository::{InvitationRepository, Repository, UsersRepository},
     staff::CreateStaffInput,
 };
@@ -21,7 +23,8 @@ use crate::repository::MockUsersRepository;
 pub struct UsersService {
     /// Storage for user accounts.
     repository: Repository,
-    /// Storage for pending invitation delivery.
+
+    /// Storage for staff invitation acceptance and delivery.
     invitations: InvitationRepository,
 }
 
@@ -54,14 +57,29 @@ impl UsersService {
                     self.repository.create(tx, id, account).await
                 })
                 .await?;
+
             let now = laravel::now().timestamp();
+
             let delivery = Delivery::new(&user.email)?;
+
             self.invitations
                 .issue(tx, user.id, &delivery, now, now.checked_add(48.hours())?)
                 .await?;
+
             Ok((user, roles))
         })
         .await
+    }
+
+    /// Sets the initial password and verifies the email bound to a pending invitation.
+    ///
+    /// # Errors
+    ///
+    /// Returns a field error for an invalid password or unusable code, or a hashing or storage error.
+    pub(crate) async fn accept_invitation(&self, token: &str, password: AccountPassword) -> laravel::Result<()> {
+        let password = FillValue::<PasswordHash>::fill(password).await?;
+
+        self.invitations.accept(&token_hash(token), &password).await
     }
 
     /// Sends a batch of due invitations. Failed and interrupted sends become eligible again after five minutes.
@@ -71,19 +89,24 @@ impl UsersService {
     /// Returns a storage error or the first delivery failure in the batch.
     pub(crate) async fn deliver_pending_invitations(&self) -> laravel::Result<()> {
         let mut first_error = None;
+
         for _ in 0..100 {
             let now = laravel::now().timestamp();
+
             let Some(delivery) = self.invitations.claim(now, now.checked_add(5.minutes())?).await? else {
                 break;
             };
+
             let result = match delivery.send().await {
                 Ok(()) => self.invitations.mark_delivered(&delivery.token_hash).await,
                 Err(error) => Err(error),
             };
+
             if let Err(error) = result {
                 first_error.get_or_insert(error);
             }
         }
+
         first_error.map_or(Ok(()), Err)
     }
 
@@ -136,6 +159,7 @@ impl UsersService {
         tx: &'tx mut AnyTransaction<'_>,
     ) -> laravel::Result<UsersPage<'tx>> {
         ListUsers::PERMISSION.require_in(tx, permit.actor_id).await?;
+
         self.repository.list(permit, tx).await
     }
 
@@ -157,13 +181,17 @@ impl UsersService {
     }
 }
 
-/// Tests ordering, lazy row reads, and pagination bounds when listing users.
+/// Tests invitation storage failures and user listing behavior.
 #[cfg(test)]
 mod tests {
     use laravel::{db, stream::TryStreamExt, testing::prelude::*};
 
+    use roles::CreateStaff;
+
     use crate::{
-        ListUsers, User,
+        ListUsers, User, UserFactory,
+        invitations::token_hash,
+        repository::{InvitationRepository, MockInvitationRepository},
         testing::{acting_user, assign_reader, users_app},
     };
 
@@ -172,26 +200,29 @@ mod tests {
     /// A rejected invitation insert rolls back the real account and both initial role grants.
     #[laravel::test(app = users_app)]
     async fn an_invitation_write_failure_leaves_no_account_or_delivery(app: Application) -> laravel::Result<()> {
-        use crate::repository::{InvitationRepository, MockInvitationRepository};
-        use roles::CreateStaff;
-
         let manager = User::factory().create().await?;
+
         for key in ["staff", "manager"] {
             db::table("roles").insert(db::values! { key: key }).await?;
         }
+
         db::table("role_permissions")
             .insert(db::values! { role: "manager", permission: CreateStaff::PERMISSION.key() })
             .await?;
+
         db::table("user_roles")
             .insert(db::values! { user_id: manager.id, role: "manager" })
             .await?;
 
         let failure = "Invitation storage unavailable";
+
         let mut invitations = MockInvitationRepository::new();
+
         invitations
             .expect_issue()
             .once()
             .return_once(move |_, _, _, _| Err(laravel::Error::msg(failure)));
+
         app.swap(UsersService {
             invitations: InvitationRepository::Mock(invitations),
             ..UsersService::default()
@@ -203,10 +234,35 @@ mod tests {
             .await
             .assert_status(500)
             .assert_json_path("message", failure);
+
         app.assert_database_count("users", 1).await;
         app.assert_database_count("user_roles", 1).await;
         app.assert_database_count("staff_invitations", 0).await;
+
         Ok(())
+    }
+
+    /// A storage failure during acceptance propagates to the guest.
+    #[laravel::test(app = users_app)]
+    async fn invitation_acceptance_propagates_a_repository_error(app: Application) {
+        let token = "issued-code";
+        let failure = "Invitation storage unavailable";
+        let mut invitations = MockInvitationRepository::new();
+        invitations
+            .expect_accept()
+            .withf(move |digest, _| digest == token_hash(token))
+            .once()
+            .return_once(move |_, _| Err(laravel::Error::msg(failure)));
+        app.swap(UsersService {
+            invitations: InvitationRepository::Mock(invitations),
+            ..UsersService::default()
+        });
+
+        app.post("/api/staff-invitations/accept")
+            .json(json!({ "token": token, "password": UserFactory::PASSWORD }))
+            .await
+            .assert_status(500)
+            .assert_json_path("message", failure);
     }
 
     /// Reads the second page directly from the service after filling the first page.

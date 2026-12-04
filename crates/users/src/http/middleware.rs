@@ -1,4 +1,4 @@
-//! Admission rules for public account registration.
+//! Per-IP attempt limits for guest account endpoints.
 
 use laravel::{
     http::{Middleware, Next, header},
@@ -6,23 +6,48 @@ use laravel::{
     rate_limit::{self, Limit},
 };
 
-/// Admits up to five guest attempts from one IP in any hour, before body validation.
+/// Rejects signed-in callers and limits attempts before validating the request body.
 #[derive(Debug)]
-pub(crate) struct LimitGuestRegistrations;
+pub(crate) struct GuestAttemptLimit {
+    /// Namespace for this endpoint's counters.
+    bucket: &'static str,
 
-impl Middleware for LimitGuestRegistrations {
+    /// Number of independent attempts in the window.
+    attempts: u8,
+
+    /// Time before a used attempt becomes available again.
+    slot: Limit,
+}
+
+impl GuestAttemptLimit {
+    /// Five registration attempts per IP per hour.
+    pub(crate) const REGISTRATION: Self = Self {
+        bucket: "registration",
+        attempts: 5,
+        slot: Limit::per_hour(1),
+    };
+
+    /// Ten staff invitation acceptance attempts per IP per minute.
+    pub(crate) const INVITATION_ACCEPTANCE: Self = Self {
+        bucket: "invitation-acceptance",
+        attempts: 10,
+        slot: Limit::per_minute(1),
+    };
+}
+
+impl Middleware for GuestAttemptLimit {
     async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
         if request.authenticated().await? {
             return Err(laravel::abort(403));
         }
 
-        // Each attempt needs its own hourly slot because the framework refills a bucket continuously.
+        // Each attempt needs its own slot because the framework refills a bucket continuously.
         let ip = request.ip();
 
-        let mut retry_after = 3600;
+        let mut retry_after = u128::MAX;
 
-        for slot in 0..5 {
-            match rate_limit::attempt(&format!("registration:{ip}:{slot}"), Limit::per_hour(1)).await? {
+        for slot in 0..self.attempts {
+            match rate_limit::attempt(&format!("{}:{ip}:{slot}", self.bucket), self.slot).await? {
                 Ok(_) => return Ok(next.run(request).await),
                 Err(limit) => {
                     let seconds = limit.retry_after().as_nanos().div_ceil(1_000_000_000);

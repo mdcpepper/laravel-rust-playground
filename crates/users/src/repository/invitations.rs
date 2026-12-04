@@ -1,10 +1,12 @@
-//! PostgreSQL storage for issuing, leasing and acknowledging staff invitations.
+//! Storage for staff invitation acceptance and delivery.
 
 use kernel::database::postgres_transaction;
 use laravel::{
     db::{self, AnyTransaction},
+    hash::PasswordHash,
     str::Ulid,
     time::Timestamp,
+    validation::InvalidInput,
 };
 use sqlx::types::time::{OffsetDateTime, PrimitiveDateTime};
 
@@ -16,6 +18,7 @@ pub(crate) enum InvitationRepository {
     /// Stores invitations together with the account and its grants.
     #[default]
     Database,
+
     /// Supplies controlled invitation storage outcomes in tests.
     #[cfg(test)]
     Mock(MockInvitationRepository),
@@ -41,6 +44,7 @@ impl InvitationRepository {
         }
 
         let tx = postgres_transaction(tx)?;
+
         sqlx::query_file!(
             "database/queries/create_staff_invitation.sql",
             id.to_string(),
@@ -52,7 +56,42 @@ impl InvitationRepository {
         )
         .execute(&mut *tx.native().await?)
         .await?;
+
         Ok(())
+    }
+
+    /// Consumes an unexpired invitation and activates its original account and address atomically.
+    ///
+    /// # Errors
+    ///
+    /// Returns a token field error if no account matched, or a storage error. Either rolls back the write.
+    pub(crate) async fn accept(&self, token_hash: &[u8], password: &PasswordHash) -> laravel::Result<()> {
+        #[cfg(test)]
+        if let Self::Mock(repository) = self {
+            return repository.accept(token_hash, password);
+        }
+
+        db::transaction(async |tx| {
+            let tx = postgres_transaction(tx)?;
+
+            let activated = sqlx::query_file!(
+                "database/queries/accept_staff_invitation.sql",
+                token_hash,
+                timestamp(laravel::now().timestamp())?,
+                password.as_str(),
+            )
+            .execute(&mut *tx.native().await?)
+            .await?;
+
+            if activated.rows_affected() == 0 {
+                return Err(InvalidInput::new()
+                    .with("token", "This invitation code is invalid or expired.")
+                    .into());
+            }
+
+            Ok(())
+        })
+        .await
     }
 
     /// Leases one due invitation, committing the lease before returning to the mail sender.
@@ -68,6 +107,7 @@ impl InvitationRepository {
 
         db::transaction(async |tx| {
             let tx = postgres_transaction(tx)?;
+
             Ok(sqlx::query_file_as!(
                 Delivery,
                 "database/queries/claim_staff_invitation.sql",
@@ -93,9 +133,11 @@ impl InvitationRepository {
 
         db::transaction(async |tx| {
             let tx = postgres_transaction(tx)?;
+
             sqlx::query_file!("database/queries/mark_staff_invitation_delivered.sql", token_hash)
                 .execute(&mut *tx.native().await?)
                 .await?;
+
             Ok(())
         })
         .await
@@ -111,7 +153,9 @@ fn timestamp(value: Timestamp) -> laravel::Result<PrimitiveDateTime> {
     let precision = db::default_connection()?.configuration().time_precision.min(6);
     let step = 10_i128.pow(u32::from(9 - precision));
     let nanos = value.as_nanosecond();
+
     let utc = OffsetDateTime::from_unix_timestamp_nanos(nanos - nanos.rem_euclid(step))?;
+
     Ok(PrimitiveDateTime::new(utc.date(), utc.time()))
 }
 
@@ -122,8 +166,13 @@ mockall::mock! {
     pub(crate) InvitationRepository {
         /// Records the pending invitation.
         pub(crate) fn issue(&self, id: Ulid, delivery: &Delivery, now: Timestamp, expires: Timestamp) -> laravel::Result<()>;
+
+        /// Supplies the outcome of activating the invited account.
+        pub(crate) fn accept(&self, token_hash: &[u8], password: &PasswordHash) -> laravel::Result<()>;
+
         /// Returns the next available delivery.
         pub(crate) fn claim(&self, now: Timestamp, retry_at: Timestamp) -> laravel::Result<Option<Delivery>>;
+
         /// Acknowledges a sent invitation.
         pub(crate) fn mark_delivered(&self, token_hash: &[u8]) -> laravel::Result<()>;
     }

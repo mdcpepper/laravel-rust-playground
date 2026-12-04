@@ -8,5 +8,6 @@ use laravel::schedule::{self, Schedule};
 #[schedule::tasks]
 fn schedule(schedule: &mut Schedule) {
     schedule.call(users::invitations::deliver_pending).every_minute();
+
     schedule.command("inspire").hourly();
 }

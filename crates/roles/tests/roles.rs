@@ -21,9 +21,11 @@ fn unseeded_app() -> Application {
 #[laravel::test(app = unseeded_app)]
 async fn package_installs_its_permissions_with_an_empty_role_catalog(app: Application) -> laravel::Result<()> {
     app.assert_database_empty("roles").await;
+
     let keys = db::table("permissions").order_by("key").pluck::<String>("key").await?;
 
     assert_eq!(keys, [GrantRoles::PERMISSION.key(), CreateStaff::PERMISSION.key()]);
+
     assert_eq!(
         keys,
         app.config().section::<PermissionCatalog>().keys().collect::<Vec<_>>()
@@ -37,6 +39,7 @@ async fn assign_role(account: &TestAccount, role: &str) -> laravel::Result<()> {
     db::table("user_roles")
         .insert(db::values! { user_id: account.id, role: role })
         .await?;
+
     Ok(())
 }
 
@@ -129,6 +132,7 @@ async fn managers_cannot_grant_roles_to_themselves(app: Application) -> laravel:
     let manager = TestAccount::persist().await?;
 
     allow_role_grants("manager").await?;
+
     assign_role(&manager, "manager").await?;
 
     let url = format!("/api/users/{}/roles", manager.id);
@@ -157,6 +161,7 @@ async fn grants_require_a_known_role_and_existing_recipient(app: Application) ->
     let manager = TestAccount::persist().await?;
 
     allow_role_grants("manager").await?;
+
     assign_role(&manager, "manager").await?;
 
     let target = TestAccount::persist().await?;
