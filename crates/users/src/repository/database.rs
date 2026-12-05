@@ -20,8 +20,8 @@ use super::UsersRepository;
 const PER_PAGE: u64 = 15;
 
 /// Stores user accounts in PostgreSQL.
-#[derive(Debug)]
-pub(super) struct DatabaseUsersRepository;
+#[derive(Debug, Default)]
+pub struct DatabaseUsersRepository;
 
 impl UsersRepository for DatabaseUsersRepository {
     async fn create(&self, tx: &mut AnyTransaction<'_>, id: Ulid, account: NewAccount) -> laravel::Result<UserData> {

@@ -9,9 +9,10 @@ use laravel::{
     },
     mail,
     model::update,
+    prelude::route,
     testing::{TestResponse, prelude::*},
 };
-use users::{User, UserFactory, invitations::deliver_pending};
+use users::{User, UserFactory, http::handlers::Users, invitations::deliver_pending};
 
 #[path = "support/login.rs"]
 mod login;
@@ -26,6 +27,12 @@ const ACCEPT: &str = "/api/invitations/accept";
 
 /// Recipient of an account invitation.
 const EMAIL: &str = "recipient@example.test";
+
+/// Locks only the recipient's account in a separate transaction.
+const LOCK_ACCOUNT: &str = "SELECT id FROM users WHERE email = $1 FOR UPDATE";
+
+/// Locks only the code that acceptance must consume.
+const LOCK_INVITATION: &str = "SELECT user_id FROM invitations WHERE email = $1 FOR UPDATE";
 
 /// Enables the mail fake to capture delivery and the test session guard to check sign-in.
 fn invitation_app() -> Application {
@@ -78,7 +85,7 @@ async fn a_guest_accepts_the_emailed_code_and_then_signs_in(app: Application) ->
     let accepted = accept(&app, &code, &password).await;
     accepted.assert_no_content().assert_guest();
 
-    app.get("/api/users")
+    app.get(route!(Users::index)?)
         .with_cookies_from(&accepted)
         .await
         .assert_unauthorized();
@@ -101,7 +108,10 @@ async fn a_guest_accepts_the_emailed_code_and_then_signs_in(app: Application) ->
 
     login.assert_ok().assert_authenticated_as(&user);
 
-    app.get("/api/users").with_cookies_from(&login).await.assert_forbidden();
+    app.get(route!(Users::index)?)
+        .with_cookies_from(&login)
+        .await
+        .assert_forbidden();
 
     app.post("/api/invitations")
         .with_cookies_from(&login)
@@ -355,7 +365,7 @@ async fn concurrent_acceptances_allow_only_the_winning_password(fixture: Applica
     app.scope(async || {
         let pool = db::default_connection()?.typed::<Postgres>()?.native_pool().await?;
 
-        let lock = lock_invited_account(&pool).await?;
+        let lock = lock_row(&pool, LOCK_ACCOUNT).await?;
 
         let first = "first invitation password";
         let second = "second invitation password";
@@ -413,9 +423,20 @@ async fn concurrent_acceptances_allow_only_the_winning_password(fixture: Applica
 /// A code that expires while acceptance waits on the account lock leaves the account pending.
 #[laravel::test(app = invitation_app)]
 async fn acceptance_rechecks_expiry_after_waiting_for_the_account(fixture: Application) -> laravel::Result<()> {
+    assert_expiry_after_lock_wait(&fixture, LOCK_ACCOUNT).await
+}
+
+/// A code that expires while acceptance waits on the invitation lock cannot be consumed.
+#[laravel::test(app = invitation_app)]
+async fn acceptance_rechecks_expiry_after_waiting_for_the_invitation(fixture: Application) -> laravel::Result<()> {
+    assert_expiry_after_lock_wait(&fixture, LOCK_INVITATION).await
+}
+
+/// Advances to the expiry instant once PostgreSQL confirms the acceptance request is blocked.
+async fn assert_expiry_after_lock_wait(fixture: &Application, lock_query: &'static str) -> laravel::Result<()> {
     fixture.freeze_second();
 
-    let code = invite(&fixture).await?;
+    let code = invite(fixture).await?;
     let expires_at = laravel::now().plus(48.hours()).timestamp();
     let app = app_with_committed_invitation().await?;
 
@@ -423,7 +444,7 @@ async fn acceptance_rechecks_expiry_after_waiting_for_the_account(fixture: Appli
 
     app.scope(async || {
         let pool = db::default_connection()?.typed::<Postgres>()?.native_pool().await?;
-        let lock = lock_invited_account(&pool).await?;
+        let lock = lock_row(&pool, lock_query).await?;
 
         let (response, released) = tokio::join!(accept(&app, &code, UserFactory::PASSWORD), async {
             wait_for_blocked_requests(&pool, 1).await?;
@@ -465,14 +486,11 @@ async fn app_with_committed_invitation() -> laravel::Result<Application> {
     Ok(app)
 }
 
-/// Holds the invitee row so independently submitted acceptances have to wait.
-async fn lock_invited_account(pool: &PgPool) -> laravel::Result<sqlx::Transaction<'static, Postgres>> {
+/// Holds the selected row so independently submitted acceptances have to wait.
+async fn lock_row(pool: &PgPool, query: &'static str) -> laravel::Result<sqlx::Transaction<'static, Postgres>> {
     let mut lock = pool.begin().await?;
 
-    sqlx::query("SELECT id FROM users WHERE email = $1 FOR UPDATE")
-        .bind(EMAIL)
-        .fetch_one(&mut *lock)
-        .await?;
+    sqlx::query(query).bind(EMAIL).fetch_one(&mut *lock).await?;
 
     Ok(lock)
 }

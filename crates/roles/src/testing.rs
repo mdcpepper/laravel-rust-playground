@@ -11,7 +11,10 @@ use laravel::{
 mod support;
 pub(crate) use support::{TestAccount, allow_role_grants};
 
-use crate::{Authorized, GrantRoles, Permission, RolePolicy, RolesServiceProvider, permit::acting_user};
+use crate::{
+    ActingUser, GrantRoles, Permission, RolePolicy, RolesServiceProvider, http::authorized::AuthorizedUser,
+    provider::Provider, repository::MockRolesRepository, service::Service,
+};
 
 /// Permission contributed by this test host.
 pub(crate) const VIEW_REPORTS: Permission = Permission::new("reports.view");
@@ -19,6 +22,21 @@ pub(crate) const VIEW_REPORTS: Permission = Permission::new("reports.view");
 /// Runs the roles tests with the account fixture and production roles migrations.
 pub(crate) fn roles_app() -> Application {
     configure().seed_once(support::test_roles).create()
+}
+
+/// Registers the mock service for role grant and authorization tests.
+pub(crate) fn mock_roles_app() -> Application {
+    type Check = AuthorizedUser<TestAccount, GrantRoles, MockRolesRepository>;
+    let provider = Provider::<Service<MockRolesRepository>>::for_user::<TestAccount>();
+    support::package_app(provider)
+        .with_config(|config, _| VIEW_REPORTS.register(config))
+        .with_routing(|routes, _| {
+            routes.api(|route| {
+                route.get("/grant-checks/{user}", async |_: Check, _: Check| {});
+            });
+        })
+        .seed_once(support::test_roles)
+        .create()
 }
 
 /// Seeds committed assignments so two database sessions can access the same roles.
@@ -48,22 +66,18 @@ async fn manager_roles() -> laravel::Result<()> {
 
 /// Configures an isolated test database and the role assignment routes.
 fn configure() -> ApplicationBuilder {
-    support::package_app()
+    support::package_app(RolesServiceProvider::for_user::<TestAccount>())
         .with_config(|config, _| VIEW_REPORTS.register(config))
         .with_routing(|routes, _| {
             routes.api(|route| {
                 route.get("/permission-check", permission_check);
-                route.get(
-                    "/grant-checks/{user}",
-                    async |_: Authorized<TestAccount, GrantRoles>, _: Authorized<TestAccount, GrantRoles>| {},
-                );
             });
         })
 }
 
 /// Exercises a typed permission check for the signed-in account.
 async fn permission_check(Authenticated(user): Authenticated<TestAccount>) -> laravel::Result<()> {
-    acting_user(user)
+    ActingUser::new(user)
         .permissions()
         .await?
         .authorize(RolePolicy::has_permission, VIEW_REPORTS)

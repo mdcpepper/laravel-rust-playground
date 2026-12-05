@@ -9,12 +9,14 @@ use support::{TestAccount, allow_role_grants};
 
 /// Runs endpoint tests with roles chosen by the test host.
 fn roles_app() -> Application {
-    support::package_app().seed_once(support::test_roles).create()
+    support::package_app(RolesServiceProvider::for_user::<TestAccount>())
+        .seed_once(support::test_roles)
+        .create()
 }
 
 /// Installs the package without any host-defined roles.
 fn unseeded_app() -> Application {
-    support::package_app().create()
+    support::package_app(RolesServiceProvider::for_user::<TestAccount>()).create()
 }
 
 /// Installing the package registers its permissions and leaves the choice of roles to the host.

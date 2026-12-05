@@ -1,8 +1,8 @@
 //! Feature coverage for application API routing.
 
-use laravel::{auth::Auth, db, testing::prelude::*};
+use laravel::{auth::Auth, db, prelude::route, testing::prelude::*};
 use roles::{GrantRoles, PermissionCatalog};
-use users::{AccountPassword, InviteUsers, ListUsers, User, UserFactory};
+use users::{AccountPassword, InviteUsers, ListUsers, User, UserFactory, http::handlers::Users};
 
 #[path = "support/roles.rs"]
 mod role_fixtures;
@@ -76,7 +76,7 @@ async fn a_manager_grants_a_role_using_the_listed_account_id(app: Application) -
     let login = app.post("/test/login").await;
     login.assert_ok();
 
-    let response = app.get("/api/users").with_cookies_from(&login).await;
+    let response = app.get(route!(Users::index)?).with_cookies_from(&login).await;
 
     let page = response.assert_ok().json();
 
@@ -114,7 +114,7 @@ async fn a_manager_grants_a_role_using_the_listed_account_id(app: Application) -
     app.assert_database_has("user_roles", json!({ "user_id": recipient.id, "role": "readers" }))
         .await;
 
-    app.get("/api/users").acting_as(&recipient).await.assert_ok();
+    app.get(route!(Users::index)?).acting_as(&recipient).await.assert_ok();
 
     Ok(())
 }
@@ -140,7 +140,10 @@ async fn granted_permissions_follow_a_role_through_rename_and_revocation(app: Ap
             .await?;
     }
 
-    app.get("/api/users").acting_as(&delegate).await.assert_forbidden();
+    app.get(route!(Users::index)?)
+        .acting_as(&delegate)
+        .await
+        .assert_forbidden();
 
     app.post(format!("/api/users/{}/roles", delegate.id))
         .acting_as(&manager)
@@ -148,14 +151,14 @@ async fn granted_permissions_follow_a_role_through_rename_and_revocation(app: Ap
         .await
         .assert_status(201);
 
-    app.get("/api/users").acting_as(&delegate).await.assert_ok();
+    app.get(route!(Users::index)?).acting_as(&delegate).await.assert_ok();
 
     db::table("roles")
         .filter(db::col("key").eq("operators"))
         .update(db::values! { key: "coordinators" })
         .await?;
 
-    app.get("/api/users").acting_as(&delegate).await.assert_ok();
+    app.get(route!(Users::index)?).acting_as(&delegate).await.assert_ok();
 
     let mappings = db::table("role_permissions").filter(db::col("role").eq("coordinators"));
 
@@ -165,7 +168,7 @@ async fn granted_permissions_follow_a_role_through_rename_and_revocation(app: Ap
         .delete()
         .await?;
 
-    app.get("/api/users")
+    app.get(route!(Users::index)?)
         .acting_as(&delegate)
         .await
         .assert_forbidden()

@@ -1,5 +1,12 @@
 //! Checked PostgreSQL queries for account role assignments.
 
+#![cfg_attr(
+    test,
+    expect(clippy::unused_async_trait_impl, reason = "Mockall generates ready futures")
+)]
+
+use super::RolesRepository;
+
 use kernel::database::postgres_transaction;
 use laravel::{
     db::{AnyTransaction, Transaction},
@@ -10,32 +17,24 @@ use sqlx::Postgres;
 
 use crate::{GrantRoles, Permission, PermissionCatalog, Permit, RoleGrantData, RoleKey, UserPermissions};
 
-/// PostgreSQL role storage bound to the transaction performing the operation.
-pub(super) struct DatabaseRolesRepository<'tx, 'conn> {
-    /// The caller's transaction, shared by authorization and any subsequent writes.
-    tx: &'tx mut Transaction<'conn, Postgres>,
-}
+/// Reads and grants roles in PostgreSQL.
+#[derive(Debug, Default)]
+pub struct DatabaseRolesRepository;
 
-impl<'tx, 'conn> DatabaseRolesRepository<'tx, 'conn> {
-    /// Borrows the caller's PostgreSQL transaction.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the transaction belongs to another backend.
-    pub(super) fn new(tx: &'tx mut AnyTransaction<'conn>) -> laravel::Result<Self> {
-        Ok(Self {
-            tx: postgres_transaction(tx)?,
-        })
-    }
-
-    /// Reads the distinct permissions supplied by the account's assignments.
-    ///
-    /// # Errors
-    ///
-    /// Propagates database and permission catalog errors.
-    pub(super) async fn permissions(&mut self, user_id: Ulid) -> laravel::Result<Vec<Permission>> {
+#[expect(
+    clippy::elidable_lifetime_names,
+    reason = "Mockall needs a named transaction lifetime"
+)]
+#[cfg_attr(test, mockall::automock)]
+impl RolesRepository for DatabaseRolesRepository {
+    async fn permissions<'conn>(
+        &self,
+        tx: &mut AnyTransaction<'conn>,
+        user_id: Ulid,
+    ) -> laravel::Result<Vec<Permission>> {
+        let tx = postgres_transaction(tx)?;
         let keys = sqlx::query_file_scalar!("database/queries/account_permissions.sql", user_id.to_string())
-            .fetch_all(&mut *self.tx.native().await?)
+            .fetch_all(&mut *tx.native().await?)
             .await?;
 
         let config = laravel::config();
@@ -44,50 +43,68 @@ impl<'tx, 'conn> DatabaseRolesRepository<'tx, 'conn> {
         keys.iter().map(|key| catalog.decode(key)).collect()
     }
 
-    /// Locks one supporting assignment and permission mapping until this transaction ends.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error if the grant cannot be checked.
-    pub(super) async fn lock_permission(&mut self, actor_id: Ulid, permission: Permission) -> laravel::Result<bool> {
+    async fn lock_permission<'conn>(
+        &self,
+        tx: &mut AnyTransaction<'conn>,
+        actor_id: Ulid,
+        permission: Permission,
+    ) -> laravel::Result<bool> {
+        let tx = postgres_transaction(tx)?;
         let grant = sqlx::query_file_scalar!(
             "database/queries/lock_permission.sql",
             actor_id.to_string(),
             permission.key()
         )
-        .fetch_optional(&mut *self.tx.native().await?)
+        .fetch_optional(&mut *tx.native().await?)
         .await?;
 
         Ok(grant.is_some())
     }
 
+    async fn authorize_and_grant<'conn>(
+        &self,
+        tx: &mut AnyTransaction<'conn>,
+        actor_id: Ulid,
+        recipient: laravel::Result<Params<Ulid>>,
+        role: laravel::Result<RoleKey>,
+    ) -> laravel::Result<RoleGrantData> {
+        let grant = self.authorize_grant(tx, actor_id, recipient).await?;
+
+        grant.insert_role(role?).await
+    }
+}
+
+impl DatabaseRolesRepository {
     /// Locks a supporting permission and checks the actor's policy for this recipient.
     ///
     /// # Errors
     ///
     /// Propagates lookup errors, policy denials, and invalid recipient input.
-    pub(super) async fn authorize_grant(
-        mut self,
+    async fn authorize_grant<'tx, 'conn>(
+        &self,
+        tx: &'tx mut AnyTransaction<'conn>,
         actor_id: Ulid,
         recipient: laravel::Result<Params<Ulid>>,
     ) -> laravel::Result<LockedGrant<'tx, 'conn>> {
         loop {
-            let granted = self.lock_permission(actor_id, GrantRoles::PERMISSION).await?;
+            let granted = self.lock_permission(tx, actor_id, GrantRoles::PERMISSION).await?;
 
             let actor = UserPermissions {
                 id: actor_id,
-                permissions: self.permissions(actor_id).await?,
+                permissions: self.permissions(tx, actor_id).await?,
             };
 
             // A concurrent transfer can move roles.grant to another assignment before we lock it.
             if granted || !actor.has(GrantRoles::PERMISSION) {
                 let permit = Permit::<GrantRoles>::issue(&actor, recipient).await?;
 
+                let tx = postgres_transaction(tx)?;
+
                 let recipient = sqlx::query_file_scalar!(
                     "database/queries/lock_grant_recipient.sql",
                     permit.recipient_id.to_string()
                 )
-                .fetch_optional(&mut *self.tx.native().await?)
+                .fetch_optional(&mut *tx.native().await?)
                 .await?;
 
                 if recipient.is_none() {
@@ -95,7 +112,7 @@ impl<'tx, 'conn> DatabaseRolesRepository<'tx, 'conn> {
                 }
 
                 return Ok(LockedGrant {
-                    tx: self.tx,
+                    tx,
                     recipient_id: permit.recipient_id,
                 });
             }
@@ -104,7 +121,7 @@ impl<'tx, 'conn> DatabaseRolesRepository<'tx, 'conn> {
 }
 
 /// A role grant for one recipient, holding the transaction that locked the actor's permission.
-pub(super) struct LockedGrant<'tx, 'conn> {
+struct LockedGrant<'tx, 'conn> {
     /// Transaction holding a supporting assignment and role-permission mapping.
     tx: &'tx mut Transaction<'conn, Postgres>,
 
@@ -118,7 +135,7 @@ impl LockedGrant<'_, '_> {
     /// # Errors
     ///
     /// Returns 422 for an unknown role or 404 for a missing recipient. Other database errors propagate.
-    pub(super) async fn insert_role(self, role: RoleKey) -> laravel::Result<RoleGrantData> {
+    async fn insert_role(self, role: RoleKey) -> laravel::Result<RoleGrantData> {
         // PostgreSQL text cannot contain NUL, so such a key cannot exist in the catalog.
         let catalog_role = if role.as_str().contains('\0') {
             None

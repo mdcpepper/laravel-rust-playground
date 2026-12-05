@@ -12,7 +12,7 @@ use roles::Permit;
 use crate::{
     AccountPassword, InviteUsers, ListUsers, NewAccount, UserData, UserEmail, UserName, UsersPage,
     invitations::{Delivery, invalid_token, token_hash},
-    repository::{InvitationRepository, Repository, UsersRepository},
+    repository::{DatabaseInvitationRepository, DatabaseUsersRepository, InvitationRepository, UsersRepository},
 };
 
 #[cfg(test)]
@@ -29,13 +29,16 @@ use crate::repository::MockUsersRepository;
 /// fn session_provider<P: UserProvider<User = User>>() {}
 /// session_provider::<UsersService>();
 /// ```
+pub type UsersService = Service<DatabaseUsersRepository, DatabaseInvitationRepository>;
+
+/// Manages accounts and invitations using the selected repositories.
 #[derive(Debug, Default)]
-pub struct UsersService {
+pub struct Service<R, I> {
     /// Storage for user accounts.
-    repository: Repository,
+    repository: R,
 
     /// Storage for invitation acceptance and delivery.
-    invitations: InvitationRepository,
+    invitations: I,
 }
 
 /// Fields required to reserve a new account for an invitation.
@@ -50,7 +53,7 @@ struct InvitationDetails {
     email: UserEmail,
 }
 
-impl UsersService {
+impl<R: UsersRepository, I: InvitationRepository> Service<R, I> {
     /// Registers an unverified account with the guest's chosen password.
     ///
     /// # Errors
@@ -243,9 +246,11 @@ impl UsersService {
 
         self.repository.list(permit, tx).await
     }
+}
 
+#[cfg(test)]
+impl Service<MockUsersRepository, DatabaseInvitationRepository> {
     /// Serves the supplied page once when its page number is requested.
-    #[cfg(test)]
     pub(crate) fn with_page(page: UsersPage<'static>) -> Self {
         let mut repository = MockUsersRepository::new();
 
@@ -256,28 +261,81 @@ impl UsersService {
             .return_once(move |_| Ok(page));
 
         Self {
-            repository: Repository::Mock(repository),
-            ..Self::default()
+            repository,
+            invitations: DatabaseInvitationRepository,
         }
     }
 }
 
-/// Tests invitation storage failures and user listing behavior.
+/// Tests registration and invitation storage failures and user listing behavior.
 #[cfg(test)]
 mod tests {
-    use laravel::{db, stream::TryStreamExt, testing::prelude::*};
+    use laravel::{db, prelude::route, stream::TryStreamExt, testing::prelude::*};
 
     use crate::{
         InviteUsers, ListUsers, User, UserFactory,
+        http::handlers::{
+            invitation_acceptances::InvitationAcceptances, invitations::Invitations, registrations::Registrations,
+        },
         invitations::token_hash,
-        repository::{InvitationRepository, MockInvitationRepository},
-        testing::{acting_user, assign_reader, users_app},
+        repository::{
+            DatabaseInvitationRepository, DatabaseUsersRepository, MockInvitationRepository, MockUsersRepository,
+        },
+        testing::{
+            MockAccounts, MockInvitations, acting_user, assign_reader, mock_accounts_app, mock_invitations_app,
+            users_app,
+        },
     };
 
-    use super::UsersService;
+    use super::{Service, UsersService};
+
+    /// A failed registration propagates the storage error and leaves no account.
+    #[laravel::test(app = mock_accounts_app)]
+    async fn registration_propagates_an_account_storage_error(app: Application) -> laravel::Result<()> {
+        let failure = "Account storage unavailable";
+        let mut repository = MockUsersRepository::new();
+        repository
+            .expect_insert()
+            .once()
+            .return_once(move |_| Err(laravel::Error::msg(failure)));
+        app.swap(Service {
+            repository,
+            invitations: DatabaseInvitationRepository,
+        });
+
+        app.post(route!(Registrations::<MockAccounts>::store)?)
+            .json(json!({ "name": "Guest", "email": "guest@example.test", "password": UserFactory::PASSWORD }))
+            .await
+            .assert_status(500)
+            .assert_json_path("message", failure);
+
+        app.assert_database_empty("users").await;
+
+        Ok(())
+    }
+
+    /// A delivery batch reports a failed lease without acknowledging a delivery.
+    #[laravel::test(app = mock_invitations_app)]
+    async fn invitation_delivery_propagates_a_lease_error(app: Application) {
+        let failure = "Invitation lease unavailable";
+        let mut invitations = MockInvitationRepository::new();
+        invitations
+            .expect_claim()
+            .once()
+            .return_once(move |_, _| Err(laravel::Error::msg(failure)));
+        invitations.expect_mark_delivered().never();
+        app.swap(Service {
+            repository: DatabaseUsersRepository,
+            invitations,
+        });
+
+        let service = app.resolve::<MockInvitations>().await;
+        let result = service.deliver_pending_invitations().await;
+        assert_eq!(result.err().map(|e| e.to_string()).as_deref(), Some(failure));
+    }
 
     /// A rejected invitation insert rolls back the pending account and queued work.
-    #[laravel::test(app = users_app)]
+    #[laravel::test(app = mock_invitations_app)]
     async fn an_invitation_write_failure_leaves_no_account_or_delivery(app: Application) -> laravel::Result<()> {
         let inviter = User::factory().create().await?;
 
@@ -294,14 +352,14 @@ mod tests {
         invitations
             .expect_issue()
             .once()
-            .return_once(move |_, _, _, _| Err(laravel::Error::msg(failure)));
+            .return_once(move |_, _, _, _, _| Err(laravel::Error::msg(failure)));
 
-        app.swap(UsersService {
-            invitations: InvitationRepository::Mock(invitations),
-            ..UsersService::default()
+        app.swap(Service {
+            repository: DatabaseUsersRepository,
+            invitations,
         });
 
-        app.post("/api/invitations")
+        app.post(route!(Invitations::<MockInvitations>::store)?)
             .acting_as(&inviter)
             .json(json!({ "name": "Blocked", "email": "blocked@example.test" }))
             .await
@@ -316,8 +374,8 @@ mod tests {
     }
 
     /// A storage failure during acceptance propagates to the guest.
-    #[laravel::test(app = users_app)]
-    async fn invitation_acceptance_propagates_a_repository_error(app: Application) {
+    #[laravel::test(app = mock_invitations_app)]
+    async fn invitation_acceptance_propagates_a_repository_error(app: Application) -> laravel::Result<()> {
         let token = "issued-code";
 
         let failure = "Invitation storage unavailable";
@@ -326,20 +384,22 @@ mod tests {
 
         invitations
             .expect_find_inviter()
-            .withf(move |digest| digest == token_hash(token))
+            .withf(move |_, digest| digest == token_hash(token))
             .once()
-            .return_once(move |_| Err(laravel::Error::msg(failure)));
+            .return_once(move |_, _| Err(laravel::Error::msg(failure)));
 
-        app.swap(UsersService {
-            invitations: InvitationRepository::Mock(invitations),
-            ..UsersService::default()
+        app.swap(Service {
+            repository: DatabaseUsersRepository,
+            invitations,
         });
 
-        app.post("/api/invitations/accept")
+        app.post(route!(InvitationAcceptances::<MockInvitations>::store)?)
             .json(json!({ "token": token, "password": UserFactory::PASSWORD }))
             .await
             .assert_status(500)
             .assert_json_path("message", failure);
+
+        Ok(())
     }
 
     /// Reads the second page directly from the service after filling the first page.

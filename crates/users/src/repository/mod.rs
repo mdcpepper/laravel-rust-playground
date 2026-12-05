@@ -4,30 +4,23 @@ pub(super) mod authentication;
 mod database;
 mod invitations;
 
-pub(crate) use invitations::InvitationRepository;
+pub(super) use database::DatabaseUsersRepository;
 #[cfg(test)]
-pub(crate) use invitations::MockInvitationRepository;
+pub(super) use invitations::MockDatabaseInvitationRepository as MockInvitationRepository;
+pub(super) use invitations::{DatabaseInvitationRepository, InvitationRepository};
 
 use laravel::{db::AnyTransaction, str::Ulid};
 use roles::Permit;
 
 use crate::{ListUsers, NewAccount, UserData, UsersPage};
 
-/// Selects the user account store.
-#[derive(Debug, Default)]
-pub(super) enum Repository {
-    /// Stores accounts in the application's database.
-    #[default]
-    Database,
-
-    /// Supplies controlled results for service consumers in tests.
-    #[cfg(test)]
-    Mock(MockUsersRepository),
-}
-
 /// Creates and lists user accounts.
-pub(super) trait UsersRepository {
-    /// Inserts the account, returning an email field error for a duplicate address.
+pub trait UsersRepository: Send + Sync + 'static {
+    /// Inserts the account with the supplied ID.
+    ///
+    /// # Errors
+    ///
+    /// Returns an email field error for a duplicate address, or a storage or decoding error.
     fn create(
         &self,
         tx: &mut AnyTransaction<'_>,
@@ -45,28 +38,6 @@ pub(super) trait UsersRepository {
         permit: &Permit<ListUsers>,
         tx: &'tx mut AnyTransaction<'_>,
     ) -> impl Future<Output = laravel::Result<UsersPage<'tx>>> + Send;
-}
-
-impl UsersRepository for Repository {
-    async fn create(&self, tx: &mut AnyTransaction<'_>, id: Ulid, account: NewAccount) -> laravel::Result<UserData> {
-        match self {
-            Self::Database => database::DatabaseUsersRepository.create(tx, id, account).await,
-            #[cfg(test)]
-            Self::Mock(repository) => repository.create(tx, id, account).await,
-        }
-    }
-
-    async fn list<'tx>(
-        &self,
-        permit: &Permit<ListUsers>,
-        tx: &'tx mut AnyTransaction<'_>,
-    ) -> laravel::Result<UsersPage<'tx>> {
-        match self {
-            Self::Database => database::DatabaseUsersRepository.list(permit, tx).await,
-            #[cfg(test)]
-            Self::Mock(repository) => repository.list(permit, tx).await,
-        }
-    }
 }
 
 #[cfg(test)]

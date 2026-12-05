@@ -1,6 +1,6 @@
 //! The authenticated user listing endpoint.
 
-use std::future::ready;
+use std::{future::ready, marker::PhantomData};
 
 use laravel::{
     axum::{extract::FromRequestParts, http::request::Parts},
@@ -10,23 +10,34 @@ use laravel::{
 
 use roles::Authorized;
 
-use crate::{ListUsers, User, UsersService, http::responses::UserListPageResponse};
+use crate::{
+    ListUsers, User,
+    http::responses::UserListPageResponse,
+    repository::{InvitationRepository, UsersRepository},
+    service::Service,
+};
 
-/// Lists users in ascending ID order, 15 per page.
-///
-/// # Errors
-///
-/// Returns a database error if counting or loading the users fails.
-pub async fn index(
-    reader: Authorized<User, ListUsers>,
-    service: Inject<UsersService>,
-) -> laravel::Result<UserListPageResponse> {
-    db::transaction(async |tx| {
-        let page = service.list_users(reader.permit(), tx).await?;
+/// User listing handlers for the injected account service.
+#[derive(Debug)]
+pub struct Users<S>(PhantomData<S>);
 
-        UserListPageResponse::from_page(page).await
-    })
-    .await
+impl<R: UsersRepository, I: InvitationRepository> Users<Service<R, I>> {
+    /// Lists users in ascending ID order, 15 per page.
+    ///
+    /// # Errors
+    ///
+    /// Returns a permission, storage or row decoding error.
+    pub async fn index(
+        reader: Authorized<User, ListUsers>,
+        service: Inject<Service<R, I>>,
+    ) -> laravel::Result<UserListPageResponse> {
+        db::transaction(async |tx| {
+            let page = service.list_users(reader.permit(), tx).await?;
+
+            UserListPageResponse::from_page(page).await
+        })
+        .await
+    }
 }
 
 impl<S: Send + Sync> FromRequestParts<S> for ListUsers {
@@ -43,17 +54,22 @@ impl<S: Send + Sync> FromRequestParts<S> for ListUsers {
 #[cfg(test)]
 mod tests {
     use laravel::{
+        prelude::route,
         stream::{StreamExt, iter},
         testing::prelude::*,
     };
 
     use crate::{
-        User, UserData, UsersPage, UsersService,
-        testing::{assign_reader, users_app},
+        User, UserData, UsersPage,
+        service::Service,
+        testing::{MockAccounts, assign_reader, mock_accounts_app},
     };
 
+    /// The user handler registered by the mock account provider.
+    type Users = super::Users<MockAccounts>;
+
     /// Checks the JSON field selection and page boundaries for the final two accounts.
-    #[laravel::test(app = users_app)]
+    #[laravel::test(app = mock_accounts_app)]
     async fn lists_the_requested_page_as_user_resources(app: Application) -> laravel::Result<()> {
         let reader = User::factory().create().await?;
 
@@ -72,14 +88,14 @@ mod tests {
             }),
         ];
 
-        app.swap(UsersService::with_page(UsersPage {
+        app.swap(Service::with_page(UsersPage {
             rows: iter(users).boxed(),
             current_page: 2,
             per_page: 15,
             total: 17,
         }));
 
-        app.get("/api/users?page=2")
+        app.get(route!(Users::index, page = 2)?)
             .acting_as(&reader)
             .await
             .assert_ok()
@@ -101,7 +117,7 @@ mod tests {
     }
 
     /// Checks that a failed row read returns a server error without exposing a partial page.
-    #[laravel::test(app = users_app)]
+    #[laravel::test(app = mock_accounts_app)]
     async fn a_row_error_fails_the_entire_response(app: Application) -> laravel::Result<()> {
         let reader = User::factory().create().await?;
 
@@ -112,14 +128,14 @@ mod tests {
             Err(laravel::Error::msg("row read failed")),
         ];
 
-        app.swap(UsersService::with_page(UsersPage {
+        app.swap(Service::with_page(UsersPage {
             rows: iter(rows).boxed(),
             current_page: 1,
             per_page: 15,
             total: 2,
         }));
 
-        app.get("/api/users")
+        app.get(route!(Users::index)?)
             .acting_as(&reader)
             .await
             .assert_status(500)

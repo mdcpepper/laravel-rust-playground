@@ -1,20 +1,48 @@
 //! Application configuration shared by the resource tests.
 
-use laravel::{Application, db};
+use laravel::{Application, db, foundation::ServiceProvider};
 use roles::RolesServiceProvider;
 
-use crate::{ListUsers, User, UsersServiceProvider, configure_session_auth};
+use crate::{
+    ListUsers, User, UsersServiceProvider, configure_session_auth,
+    provider::Provider,
+    repository::{
+        DatabaseInvitationRepository, DatabaseUsersRepository, MockInvitationRepository, MockUsersRepository,
+    },
+    service::Service,
+};
 
 #[path = "../tests/support/actor.rs"]
 mod actor;
 pub(crate) use actor::acting_user;
 
+/// Uses controlled account results and real invitation storage.
+pub(crate) type MockAccounts = Service<MockUsersRepository, DatabaseInvitationRepository>;
+
+/// Uses real accounts and controlled invitation storage.
+pub(crate) type MockInvitations = Service<DatabaseUsersRepository, MockInvitationRepository>;
+
 /// Builds the users application with session authentication for request tests.
 pub(crate) fn users_app() -> Application {
+    users_app_with(UsersServiceProvider::default())
+}
+
+/// Uses a mock for account creation and listing.
+pub(crate) fn mock_accounts_app() -> Application {
+    users_app_with(Provider::<MockAccounts>::default())
+}
+
+/// Uses real account writes so an invitation failure must roll them back.
+pub(crate) fn mock_invitations_app() -> Application {
+    users_app_with(Provider::<MockInvitations>::default())
+}
+
+/// Installs the users provider with real authentication and grants.
+fn users_app_with(provider: impl ServiceProvider) -> Application {
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_providers(|providers| {
-            providers.add(UsersServiceProvider);
+            providers.add(provider);
             providers.add(RolesServiceProvider::for_user::<User>());
         })
         .with_auth(configure_session_auth)

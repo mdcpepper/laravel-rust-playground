@@ -8,34 +8,41 @@ use laravel::{
     str::Ulid,
 };
 
-use crate::{ActingUser, Permit, Policy, UserPermissions};
+use crate::{
+    Permit, Policy, UserPermissions,
+    permit::Actor,
+    repository::{DatabaseRolesRepository, RolesRepository},
+};
 
 /// The acting user together with the permit declared by the handler.
+pub type Authorized<U, P> = AuthorizedUser<U, P, DatabaseRolesRepository>;
+
+/// Extracts the actor and policy proof using the selected role store.
 #[derive(Debug)]
-pub struct Authorized<U, P: Policy> {
+pub struct AuthorizedUser<U, P: Policy, R> {
     /// The user returned by the authentication guard.
-    actor: ActingUser<U>,
+    actor: Actor<U, R>,
 
     /// Proof for this handler's action and target.
     permit: Permit<P>,
 }
 
-impl<U, P: Policy> Authorized<U, P> {
+impl<U, P: Policy, R> AuthorizedUser<U, P, R> {
     /// Borrows the policy proof for the service call.
     pub fn permit(&self) -> &Permit<P> {
         &self.permit
     }
 }
 
-impl<U, P: Policy> Deref for Authorized<U, P> {
-    type Target = ActingUser<U>;
+impl<U, P: Policy, R> Deref for AuthorizedUser<U, P, R> {
+    type Target = Actor<U, R>;
 
     fn deref(&self) -> &Self::Target {
         &self.actor
     }
 }
 
-impl<U, P, S> FromRequestParts<S> for Authorized<U, P>
+impl<U, P, R: RolesRepository, S> FromRequestParts<S> for AuthorizedUser<U, P, R>
 where
     U: Authenticatable<Id = Ulid>,
     P: Policy,
@@ -45,7 +52,7 @@ where
     type Rejection = laravel::Error;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> laravel::Result<Self> {
-        let actor = ActingUser::<U>::from_request_parts(parts, state).await?;
+        let actor = Actor::<U, R>::from_request_parts(parts, state).await?;
 
         let input = P::Input::from_request_parts(parts, state).await.map_err(Into::into)?;
 
@@ -66,13 +73,13 @@ where
     }
 }
 
-impl<U: Authenticatable<Id = Ulid>, S: Send + Sync> FromRequestParts<S> for ActingUser<U> {
+impl<U: Authenticatable<Id = Ulid>, R: RolesRepository, S: Send + Sync> FromRequestParts<S> for Actor<U, R> {
     type Rejection = laravel::Error;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> laravel::Result<Self> {
         let Authenticated(user) = Authenticated::<U>::from_request_parts(parts, state).await?;
 
-        Ok(crate::permit::acting_user(user))
+        Ok(Self::new(user))
     }
 }
 
@@ -81,13 +88,14 @@ mod tests {
     use laravel::testing::prelude::*;
 
     use crate::{
-        GrantRoles, RolesService,
+        GrantRoles,
         repository::MockRolesRepository,
-        testing::{TestAccount, roles_app},
+        service::Service,
+        testing::{TestAccount, mock_roles_app},
     };
 
     /// Multiple permit extractors for one signed-in account share its permission lookup.
-    #[laravel::test(app = roles_app)]
+    #[laravel::test(app = mock_roles_app)]
     async fn permit_extractors_share_one_permission_lookup(app: Application) {
         let actor = TestAccount::new();
         let recipient = TestAccount::new();
@@ -95,12 +103,12 @@ mod tests {
         let mut repository = MockRolesRepository::new();
 
         repository
-            .expect_account_permissions()
-            .with(mockall::predicate::eq(actor.id))
+            .expect_permissions()
+            .withf(move |_, id| *id == actor.id)
             .once()
-            .return_once(|_| Ok(vec![GrantRoles::PERMISSION]));
+            .return_once(|_, _| Ok(vec![GrantRoles::PERMISSION]));
 
-        app.swap(RolesService::with_repository(repository));
+        app.swap(Service { repository });
 
         app.get(format!("/api/grant-checks/{}", recipient.id))
             .acting_as(&actor)

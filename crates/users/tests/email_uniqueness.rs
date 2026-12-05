@@ -3,8 +3,9 @@
 use std::time::Duration;
 
 use laravel::{db, testing::prelude::*, validation::InvalidInput};
-use roles::RolesServiceProvider;
 use sqlx::{Connection, PgConnection, Postgres};
+
+use roles::RolesServiceProvider;
 use users::{NewAccount, User, UsersService, UsersServiceProvider};
 
 #[path = "../database/migrations/2026_12_03_000003_enforce_normalized_email_uniqueness.rs"]
@@ -15,7 +16,7 @@ fn accounts_app() -> Application {
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_providers(|providers| {
-            providers.add(UsersServiceProvider);
+            providers.add(UsersServiceProvider::default());
             providers.add(RolesServiceProvider::for_user::<User>());
         })
         .refresh_database()

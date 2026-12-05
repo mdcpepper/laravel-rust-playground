@@ -7,19 +7,22 @@ use laravel::{
     str::Ulid,
 };
 
-use super::{GrantRoles, Permission, Permit, RoleGrantData, RoleKey, repository::Repository};
-
-#[cfg(test)]
-use super::repository::MockRolesRepository;
+use super::{
+    GrantRoles, Permission, Permit, RoleGrantData, RoleKey,
+    repository::{DatabaseRolesRepository, RolesRepository},
+};
 
 /// Reads account roles and grants roles to authorized recipients.
+pub type RolesService = Service<DatabaseRolesRepository>;
+
+/// Checks permissions and grants roles using the selected repository.
 #[derive(Debug, Default)]
-pub struct RolesService {
+pub struct Service<R> {
     /// Storage for account role assignments.
-    repository: Repository,
+    pub(crate) repository: R,
 }
 
-impl RolesService {
+impl<R: RolesRepository> Service<R> {
     /// Resolves the distinct permissions supplied by the account's current roles.
     ///
     /// # Errors
@@ -72,7 +75,12 @@ impl RolesService {
         recipient: laravel::Result<Params<Ulid>>,
         role: laravel::Result<RoleKey>,
     ) -> laravel::Result<RoleGrantData> {
-        db::transaction(async |tx| self.repository.grant_role_as(actor, recipient, tx, role).await).await
+        db::transaction(async |tx| {
+            self.repository
+                .authorize_and_grant(tx, actor.0.auth_id(), recipient, role)
+                .await
+        })
+        .await
     }
 
     /// Rechecks an existing permit against current assignments and grants the role in the caller's transaction.
@@ -92,7 +100,7 @@ impl RolesService {
     /// The HTTP handler is internal to the authenticated route.
     ///
     /// ```compile_fail,E0603
-    /// use roles::http::handlers::store;
+    /// use roles::http::handlers::RoleGrants;
     /// ```
     ///
     /// A permission value alone cannot authorize a grant to a recipient.
@@ -127,15 +135,9 @@ impl RolesService {
         tx: &mut AnyTransaction<'_>,
         role: RoleKey,
     ) -> laravel::Result<RoleGrantData> {
-        self.repository.grant_role(permit, tx, role).await
-    }
-
-    /// Builds a roles service backed by a mock repository.
-    #[cfg(test)]
-    pub(crate) fn with_repository(repository: MockRolesRepository) -> Self {
-        Self {
-            repository: Repository::Mock(repository),
-        }
+        self.repository
+            .authorize_and_grant(tx, permit.actor_id, Ok(Params(permit.recipient_id)), Ok(role))
+            .await
     }
 }
 
@@ -146,27 +148,61 @@ mod tests {
     use laravel::{db, http::StatusCode, routing::Params, testing::prelude::*};
 
     use crate::{
-        GrantRoles, RoleKey,
-        permit::acting_user,
+        ActingUser, GrantRoles, RoleKey,
+        permit::Actor,
         repository::MockRolesRepository,
-        testing::{TestAccount, VIEW_REPORTS, allow_role_grants, roles_app, roles_app_with_manager},
+        testing::{TestAccount, VIEW_REPORTS, allow_role_grants, mock_roles_app, roles_app, roles_app_with_manager},
     };
 
-    use super::RolesService;
+    use super::{RolesService, Service};
 
-    /// A read inside an existing transaction uses the permissions supplied by the registered store.
-    #[laravel::test(app = roles_app)]
+    /// A transactional permission check uses the repository registered for this service.
+    #[laravel::test(app = mock_roles_app)]
     async fn transactional_permission_checks_use_the_registered_store(app: Application) -> laravel::Result<()> {
         let actor_id = TestAccount::new().id;
         let mut repository = MockRolesRepository::new();
         repository
-            .expect_account_permissions()
-            .with(mockall::predicate::eq(actor_id))
-            .return_once(|_| Ok(vec![VIEW_REPORTS]));
-        app.swap(RolesService::with_repository(repository));
+            .expect_permissions()
+            .withf(move |_, id| *id == actor_id)
+            .once()
+            .return_once(|_, _| Ok(vec![VIEW_REPORTS]));
+        app.swap(Service { repository });
 
+        let service = app.resolve::<Service<MockRolesRepository>>().await;
         let mut tx = db::begin().await?;
-        VIEW_REPORTS.require_in(&mut tx, actor_id).await
+        service.require_permission_in(&mut tx, actor_id, VIEW_REPORTS).await
+    }
+
+    /// A permission check sees grants and revocations in the caller's uncommitted transaction.
+    #[laravel::test(app = roles_app)]
+    async fn transactional_permission_checks_use_the_callers_transaction(_app: Application) -> laravel::Result<()> {
+        let mut tx = db::default_connection()?.outside_transaction().begin().await?;
+        let account = tx
+            .scope(async |_| {
+                let account = TestAccount::persist().await?;
+                allow_role_grants("manager").await?;
+
+                db::table("user_roles")
+                    .insert(db::values! { user_id: account.id, role: "manager" })
+                    .await?;
+                Ok(account)
+            })
+            .await?;
+
+        let permission = GrantRoles::PERMISSION;
+        permission.require_in(&mut tx, account.id).await?;
+
+        tx.scope(async |_| {
+            db::table("user_roles")
+                .filter(db::col("user_id").eq(account.id))
+                .delete()
+                .await?;
+            Ok(())
+        })
+        .await?;
+        let denied = permission.require_in(&mut tx, account.id).await;
+        assert_eq!(denied.err().map(|e| e.status()), Some(StatusCode::FORBIDDEN));
+        tx.rollback().await
     }
 
     /// Each assigned role contributes its permissions once, and an unknown key fails the whole lookup.
@@ -234,11 +270,11 @@ mod tests {
     }
 
     /// Direct permit issuance uses the registered permission lookup and enforces the recipient rule.
-    #[laravel::test(app = roles_app)]
+    #[laravel::test(app = mock_roles_app)]
     async fn grant_permits_require_current_permission_and_a_different_recipient(
         app: Application,
     ) -> laravel::Result<()> {
-        let actor = acting_user(TestAccount::new());
+        let actor = Actor::<_, MockRolesRepository>::new(TestAccount::new());
         let actor_id = actor.user().id;
 
         let recipient = TestAccount::new().id;
@@ -246,18 +282,18 @@ mod tests {
         let mut repository = MockRolesRepository::new();
 
         repository
-            .expect_account_permissions()
-            .with(mockall::predicate::eq(actor_id))
+            .expect_permissions()
+            .withf(move |_, id| *id == actor_id)
             .times(2)
-            .returning(|_| Ok(vec![GrantRoles::PERMISSION]));
+            .returning(|_, _| Ok(vec![GrantRoles::PERMISSION]));
 
         repository
-            .expect_account_permissions()
-            .with(mockall::predicate::eq(actor_id))
+            .expect_permissions()
+            .withf(move |_, id| *id == actor_id)
             .once()
-            .returning(|_| Ok(vec![VIEW_REPORTS]));
+            .returning(|_, _| Ok(vec![VIEW_REPORTS]));
 
-        app.swap(RolesService::with_repository(repository));
+        app.swap(Service { repository });
 
         let permit = actor.permit::<GrantRoles>(Ok(Params(recipient))).await?;
 
@@ -287,7 +323,7 @@ mod tests {
                 .await?;
         }
 
-        let permit = acting_user(manager.clone())
+        let permit = ActingUser::new(manager.clone())
             .permit::<GrantRoles>(Ok(Params(target.id)))
             .await?;
 
@@ -334,11 +370,13 @@ mod tests {
             .execute(&mut writer)
             .await?;
 
-        let delegate_permit = acting_user(delegate)
+        let delegate_permit = ActingUser::new(delegate)
             .permit::<GrantRoles>(Ok(Params(target.id)))
             .await?;
 
-        let manager_permit = acting_user(manager).permit::<GrantRoles>(Ok(Params(target.id))).await?;
+        let manager_permit = ActingUser::new(manager)
+            .permit::<GrantRoles>(Ok(Params(target.id)))
+            .await?;
 
         let service = app.resolve::<RolesService>().await;
 
@@ -379,7 +417,7 @@ mod tests {
             .insert(db::values! { user_id: actor.id, role: "manager" })
             .await?;
 
-        let permit = acting_user(actor.clone())
+        let permit = ActingUser::new(actor.clone())
             .permit::<GrantRoles>(Ok(Params(target.id)))
             .await?;
 
@@ -424,7 +462,7 @@ mod tests {
 
         let service = app.resolve::<RolesService>().await;
 
-        let permit = acting_user(manager)
+        let permit = ActingUser::new(manager)
             .permit::<GrantRoles>(Ok(Params(recipient.id)))
             .await?;
 

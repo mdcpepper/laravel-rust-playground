@@ -1,7 +1,7 @@
 //! Public account registration through the application's API and session guard.
 
 use laravel::{db, mail, prelude::*, testing::prelude::*};
-use users::{User, UserFactory};
+use users::{User, UserFactory, http::handlers::Users};
 
 #[path = "support/login.rs"]
 mod login;
@@ -37,7 +37,7 @@ async fn a_guest_registers_one_unverified_roleless_account(app: Application) -> 
 
     mail.assert_nothing_sent();
 
-    app.get("/api/users")
+    app.get(route!(Users::index)?)
         .with_cookies_from(&response)
         .await
         .assert_unauthorized();
@@ -71,7 +71,7 @@ async fn a_signed_in_caller_keeps_their_session_and_cannot_register(app: Applica
 
     denied.assert_forbidden().assert_authenticated_as(&user);
 
-    app.get("/api/users")
+    app.get(route!(Users::index)?)
         .with_cookies_from(&denied)
         .await
         .assert_authenticated_as(&user);

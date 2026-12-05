@@ -1,21 +1,21 @@
 //! Account fixtures shared by the roles unit and HTTP tests.
 
-use super::{GrantRoles, RolesServiceProvider};
+use super::GrantRoles;
 use laravel::{
     Application,
     auth::Authenticatable,
     db,
-    foundation::ApplicationBuilder,
+    foundation::{ApplicationBuilder, ServiceProvider},
     hash::PasswordHash,
     str::{self, Ulid},
 };
 
 /// Installs the roles package with an account table supplied by the test host.
-pub(crate) fn package_app() -> ApplicationBuilder {
+pub(crate) fn package_app(provider: impl ServiceProvider) -> ApplicationBuilder {
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_providers(|providers| {
-            providers.add(RolesServiceProvider::for_user::<TestAccount>());
+            providers.add(provider);
         })
         .with_migrations(db::migrations!("tests/migrations"))
         .refresh_database()

@@ -2,20 +2,25 @@
 
 mod support;
 
-use laravel::{db, http::StatusCode, stream::TryStreamExt, testing::prelude::*};
+use laravel::{db, http::StatusCode, prelude::route, stream::TryStreamExt, testing::prelude::*};
 use sqlx::{Connection, PgConnection, Postgres};
 
 use support::{acting_user, assign_new_role, domain_app, revocation_app};
 
-use users::{ListUsers, User, UsersService};
+use users::{ListUsers, User, UsersService, http::handlers::Users};
 
 /// A guest who tries to list users receives a 401 response without user data.
 #[laravel::test(app = domain_app)]
-async fn guests_cannot_list_users(app: Application) {
-    app.get("/api/users")
+async fn guests_cannot_list_users(app: Application) -> laravel::Result<()> {
+    let url = route!(Users::index)?;
+    assert_eq!(url.parse::<laravel::axum::http::Uri>()?.path(), "/api/users");
+
+    app.get(url)
         .await
         .assert_unauthorized()
         .assert_json_missing_path("data");
+
+    Ok(())
 }
 
 /// A signed-in user with no role assignments cannot list users.
@@ -26,7 +31,7 @@ async fn users_without_roles_cannot_list_users(app: Application) -> laravel::Res
     app.assert_database_missing("user_roles", json!({ "user_id": user.id }))
         .await;
 
-    app.get("/api/users")
+    app.get(route!(Users::index)?)
         .acting_as(&user)
         .await
         .assert_forbidden()
@@ -42,7 +47,7 @@ async fn role_membership_alone_does_not_grant_users_list(app: Application) -> la
 
     assign_new_role(&user, "reviewers").await?;
 
-    app.get("/api/users")
+    app.get(route!(Users::index)?)
         .acting_as(&user)
         .await
         .assert_forbidden()
@@ -74,14 +79,14 @@ async fn a_custom_role_with_users_list_can_read_consecutive_pages(app: Applicati
 
     login.assert_ok();
 
-    app.get("/api/users")
+    app.get(route!(Users::index)?)
         .with_cookies_from(&login)
         .await
         .assert_ok()
         .assert_json_path("total", 16)
         .assert_json_path("data", json!(first_page));
 
-    app.get("/api/users?page=2")
+    app.get(route!(Users::index, page = 2)?)
         .with_cookies_from(&login)
         .await
         .assert_ok()
@@ -190,7 +195,7 @@ async fn revoking_users_list_allows_an_open_page_to_finish(app: Application) -> 
 
         later_read.rollback().await?;
 
-        app.get("/api/users")
+        app.get(route!(Users::index)?)
             .acting_as(&reader)
             .await
             .assert_forbidden()

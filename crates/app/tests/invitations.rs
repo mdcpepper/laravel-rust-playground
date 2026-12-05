@@ -1,9 +1,9 @@
 //! User invitations through the application API.
 
-use laravel::{model::update, testing::prelude::*};
+use laravel::{model::update, prelude::route, testing::prelude::*};
 
 use roles::GrantRoles;
-use users::{AccountPassword, ListUsers, User, UserFactory};
+use users::{AccountPassword, ListUsers, User, UserFactory, http::handlers::Users};
 
 #[path = "support/login.rs"]
 mod login;
@@ -218,7 +218,7 @@ async fn pending_accounts_are_excluded_from_sign_in_listing_and_role_grants(app:
     })
     .await?;
 
-    app.get("/api/users")
+    app.get(route!(Users::index)?)
         .with_cookies_from(&login)
         .await
         .assert_unauthorized();
@@ -231,7 +231,7 @@ async fn pending_accounts_are_excluded_from_sign_in_listing_and_role_grants(app:
 
     let registrant = User::factory().unverified().create().await?;
 
-    let page = app.get("/api/users").acting_as(&inviter).await;
+    let page = app.get(route!(Users::index)?).acting_as(&inviter).await;
 
     page.assert_ok()
         .assert_json_path("total", 2)

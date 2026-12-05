@@ -7,7 +7,11 @@ use laravel::{
     str::Ulid,
 };
 
-use crate::{Permission, RolesService};
+use crate::{
+    Permission,
+    repository::{DatabaseRolesRepository, RolesRepository},
+    service::Service,
+};
 
 /// Selects the Laravel policy method and inputs required by a handler.
 pub trait Policy: Sized + Send + Sync + 'static {
@@ -102,13 +106,27 @@ impl UserPermissions {
 impl Authorizable for UserPermissions {}
 
 /// The authenticated user on whose behalf an operation runs.
+pub type ActingUser<U> = Actor<U, DatabaseRolesRepository>;
+
+/// Resolves permissions using the same role store as the authenticated route.
 #[derive(Debug)]
-pub struct ActingUser<U> {
+pub struct Actor<U, R> {
+    /// Selects the service that supplies this actor's permissions.
+    repository: PhantomData<R>,
+
     /// The model returned by the authentication guard.
     user: U,
 }
 
-impl<U: Authenticatable<Id = Ulid>> ActingUser<U> {
+impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Actor<U, R> {
+    /// Wraps an account obtained from the authentication guard.
+    pub(crate) fn new(user: U) -> Self {
+        Self {
+            user,
+            repository: PhantomData,
+        }
+    }
+
     /// The authenticated account model.
     pub fn user(&self) -> &U {
         &self.user
@@ -130,16 +148,11 @@ impl<U: Authenticatable<Id = Ulid>> ActingUser<U> {
     /// Returns a storage or catalog decoding error.
     pub async fn permissions(&self) -> laravel::Result<UserPermissions> {
         let id = self.user.auth_id();
-        let service = laravel::resolve::<RolesService>().await?;
+        let service = laravel::resolve::<Service<R>>().await?;
 
         Ok(UserPermissions {
             id,
             permissions: service.permissions(id).await?,
         })
     }
-}
-
-/// Wraps an account obtained from the authentication guard.
-pub(crate) fn acting_user<U: Authenticatable<Id = Ulid>>(user: U) -> ActingUser<U> {
-    ActingUser { user }
 }

@@ -18,11 +18,14 @@ The root is a virtual Cargo workspace.
 - Create a workspace crate under `crates/` for a new domain area. Add it to the root `Cargo.toml` and register its `ServiceProvider` in `crates/app/src/app.rs`. The provider registers the domain's services, API routes, and migrations. Features within an established domain belong in the crate that owns its data and rules.
 - Start with the actor, the operation, its result, and what must remain true on failure. Implement one operation through its normal entry point and add the pieces it needs. Check sibling files for local patterns and use `writing-laravel-rust-apps` to consult the installed framework docs before choosing Laravel APIs.
 - Give each business rule one implementation. Use a model method or domain function for a focused operation and a service to coordinate steps shared by handlers, commands, or jobs. Inject services into handlers with `Inject<T>`. Keep repositories private and re-export the types other crates need from the crate root.
+- When storage needs both PostgreSQL and mock implementations, use a repository trait and static dispatch. Give `Service` one type parameter per independently replaceable repository. Expose the PostgreSQL specialization through a domain alias such as `UsersService`. Async trait methods return `impl Future<Output = laravel::Result<T>> + Send`. Avoid repository trait objects and enums that forward each method through a `match`.
 - Use clear domain names, short cohesive functions, and shallow control flow. Keep a model's factory and policy with its model. Group related events or listeners until their responsibilities justify separate modules. Reserve implementation comments for non-obvious decisions.
 
 ### JSON API design
 
-- Use resource actions such as `index`, `show`, `store`, `update`, and `destroy`. Model other actions as sub-resources. For example, `POST /projects/{project}/archive` could map to `project_archives::store` and call `projects::archive`. A command that archives a project can call the same domain operation.
+- Use resource actions such as `index`, `show`, `store`, `update`, and `destroy`. Model other actions as sub-resources. For example, `POST /projects/{project}/archive` could map to `ProjectArchives::store` and call `projects::archive`. A command that archives a project can call the same domain operation.
+- For a generic service, define actions as associated functions on a resource type such as `Users<S>`. In `ServiceProvider::register`, bind the service and register the matching handler, such as `Users::<Service<R, I>>::index`. Use the same registration for production and tests. See `crates/users/src/provider.rs`.
+- When other crates need a route URL, expose a concrete alias such as `pub type Users = list::Users<crate::UsersService>;` in `http::handlers`. This lets `route!(Users::index)` name the registered handler without a forwarding function or public repository types. Keep internal actions crate-private.
 - Define which fields a client may supply. Obtain the actor from authentication and the target from the route. Carry domain types such as `Ulid`, `UserEmail`, and `RoleKey` through service calls.
 - Select public JSON fields explicitly in `src/http/resources/`. Use `src/http/responses/` when a result determines the status code or needs a pagination envelope. Define what a repeated write returns. For example, granting a role returns `201` for a new assignment and `200` for an existing one.
 
@@ -37,6 +40,7 @@ The root is a virtual Cargo workspace.
 
 - Exercise endpoints with HTTP feature tests and assert both the response and the resulting state. Cover failure cases implied by the operation, such as a denied write leaving the target untouched or a second write failing and rolling back the first.
 - Test package behavior with a minimal host that installs the required providers. Put application grants, sessions, and cross-package flows in `crates/app/tests/`. Use real PostgreSQL transactions for constraints, locking, and rollback. Use subsystem fakes or test-only repository mocks for controlled failures. Test jobs, listeners, and scheduled work directly.
+- Select the mock service type in the test host's provider. `app.swap` must supply the same concrete type that the handler injects. Use that specialization in `route!` too. See `MockInvitations` in `crates/users/src/testing.rs` for a mock that keeps account writes in PostgreSQL.
 - Document Rust modules and private items as well as public APIs. Include `# Errors` and `# Panics` where applicable. Use a `compile_fail` doctest for restrictions enforced by the type system, such as requiring the correct permit for an operation.
 
 ## Commands

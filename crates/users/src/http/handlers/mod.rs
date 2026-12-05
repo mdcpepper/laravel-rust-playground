@@ -2,7 +2,8 @@
 
 pub(crate) mod invitation_acceptances;
 pub(crate) mod invitations;
-mod list;
+pub(crate) mod list;
 pub(crate) mod registrations;
 
-pub use list::index;
+/// User routes registered by the database-backed users provider.
+pub type Users = list::Users<crate::UsersService>;

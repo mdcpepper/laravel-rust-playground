@@ -1,6 +1,7 @@
 //! Application setup shared by the command-line entry point and tests.
 
 use laravel::{Application, foundation::ApplicationBuilder};
+
 use roles::RolesServiceProvider;
 use users::{User, UsersServiceProvider, configure_session_auth};
 
@@ -8,7 +9,7 @@ use users::{User, UsersServiceProvider, configure_session_auth};
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .with_providers(|providers| {
-            providers.add(UsersServiceProvider);
+            providers.add(UsersServiceProvider::default());
             providers.add(RolesServiceProvider::for_user::<User>());
         })
         .with_migrations(laravel::db::migrations!("database/migrations"))

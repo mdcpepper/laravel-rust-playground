@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT users.id::text AS \"id!\"\nFROM users\nJOIN invitations ON invitations.user_id = users.id\nWHERE invitations.token_hash = $1\nFOR UPDATE OF users\n",
+  "query": "SELECT users.id::text AS \"id!\"\nFROM users\nJOIN invitations ON invitations.user_id = users.id\nWHERE invitations.token_hash = $1\nFOR UPDATE OF users, invitations\n",
   "describe": {
     "columns": [
       {
@@ -19,5 +19,5 @@
       null
     ]
   },
-  "hash": "2bb1c91552e2684fad00ecce63cbd849ae31dd1c1c8c804d8b5b325c74e1dd55"
+  "hash": "980a49b30ddd6feeec9447db7dc74ccdaf35cdc87809f6dea74a402ac4c52b70"
 }
