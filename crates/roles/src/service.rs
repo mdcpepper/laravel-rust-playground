@@ -5,24 +5,119 @@ use laravel::{
     db::{self, AnyTransaction},
     routing::Params,
     str::Ulid,
+    validation::Sometimes,
 };
 
 use super::{
-    GrantRoles, Permission, Permit, RoleGrantData, RoleKey,
+    EditRole, GrantRoles, ManageRoles, Permission, PermissionCatalog, Permit, RoleGrantData, RoleKey,
+    data::{RoleChanges, RoleDefinition},
     repository::{DatabaseRolesRepository, RolesRepository},
 };
 
-/// Reads account roles and grants roles to authorized recipients.
+/// Manages role definitions and grants roles to authorized recipients.
 pub type RolesService = Service<DatabaseRolesRepository>;
 
-/// Checks permissions and grants roles using the selected repository.
+/// Authorizes role management and assignments using the selected repository.
 #[derive(Debug, Default)]
 pub struct Service<R> {
-    /// Storage for account role assignments.
+    /// Storage for role definitions and assignments.
     pub(crate) repository: R,
 }
 
 impl<R: RolesRepository> Service<R> {
+    /// Returns the complete role catalog to a current role manager.
+    ///
+    /// # Errors
+    ///
+    /// Returns 403 when authority was lost, or a catalog or storage error.
+    pub(crate) async fn definitions(&self, permit: &Permit<ManageRoles>) -> laravel::Result<Vec<RoleDefinition>> {
+        db::transaction(async |tx| {
+            self.require_permission_in(tx, permit.actor_id, ManageRoles::PERMISSION)
+                .await?;
+
+            self.repository.definitions(tx).await
+        })
+        .await
+    }
+
+    /// Creates a role and its permission mappings atomically.
+    ///
+    /// # Errors
+    ///
+    /// Returns 403 when authority was lost, field errors or a storage error.
+    pub(crate) async fn create_role(
+        &self,
+        permit: &Permit<ManageRoles>,
+        role: laravel::Result<RoleDefinition>,
+    ) -> laravel::Result<RoleDefinition> {
+        db::transaction(async |tx| {
+            self.lock_manager(tx, permit.actor_id).await?;
+
+            let mut role = role?;
+            if !role.key.is_valid() {
+                laravel::validation::invalid!(key => "Use 1–255 ASCII letters, digits, dots, hyphens or underscores. Start with a letter or digit.");
+            }
+
+            RoleDefinition::validate_name(&role.name)?;
+
+            role.permissions = laravel::config().section::<PermissionCatalog>().select(role.permissions)?;
+
+            self.repository.create(tx, &role).await?;
+
+            Ok(role)
+        }).await
+    }
+
+    /// Updates only the supplied policy fields of the role approved by the permit.
+    ///
+    /// # Errors
+    ///
+    /// Returns 403 for lost authority or 404 for a missing target before reporting
+    /// invalid changes. Storage errors roll back the entire edit.
+    pub(crate) async fn edit_role(
+        &self,
+        permit: &Permit<EditRole>,
+        changes: laravel::Result<RoleChanges>,
+    ) -> laravel::Result<RoleDefinition> {
+        db::transaction(async |tx| {
+            // Managers can revoke their own grant, so take the edit lock before sharing the grant.
+            let exists = self.repository.lock_role(tx, &permit.role).await?;
+
+            self.lock_manager(tx, permit.actor_id).await?;
+
+            if !exists {
+                return Err(laravel::abort(404));
+            }
+
+            let mut changes = changes?;
+
+            if let Sometimes::Present(name) = &changes.name {
+                RoleDefinition::validate_name(name)?;
+            }
+
+            if let Sometimes::Present(keys) = changes.permissions {
+                changes.permissions =
+                    Sometimes::Present(laravel::config().section::<PermissionCatalog>().select(keys)?);
+            }
+
+            self.repository.edit(tx, &permit.role, changes).await
+        })
+        .await
+    }
+
+    /// Locks the assignment and mapping that authorize a policy change.
+    ///
+    /// # Errors
+    ///
+    /// Returns 403 if management authority was lost or a storage error.
+    async fn lock_manager(&self, tx: &mut AnyTransaction<'_>, actor_id: Ulid) -> laravel::Result<()> {
+        if !self.lock_permission_in(tx, actor_id, ManageRoles::PERMISSION).await? {
+            return Err(laravel::abort(403));
+        }
+
+        Ok(())
+    }
+
     /// Resolves the distinct permissions supplied by the account's current roles.
     ///
     /// # Errors
@@ -129,6 +224,10 @@ impl<R: RolesRepository> Service<R> {
     ///
     /// Returns 403 for a policy denial, 422 for an unknown role key, and 404 for a missing recipient.
     /// Database errors propagate if the assignment cannot be stored.
+    #[expect(
+        rustdoc::private_doc_tests,
+        reason = "The doctests use the public RolesService alias."
+    )]
     pub async fn grant_role(
         &self,
         permit: &Permit<GrantRoles>,
@@ -148,13 +247,80 @@ mod tests {
     use laravel::{db, http::StatusCode, routing::Params, testing::prelude::*};
 
     use crate::{
-        ActingUser, GrantRoles, RoleKey,
+        ActingUser, EditRole, GrantRoles, ManageRoles, RoleKey,
+        data::RoleChanges,
         permit::Actor,
         repository::MockRolesRepository,
         testing::{TestAccount, VIEW_REPORTS, allow_role_grants, mock_roles_app, roles_app, roles_app_with_manager},
     };
 
     use super::{RolesService, Service};
+
+    /// Revoking the manager's authority invalidates previously issued edit and creation permits.
+    #[laravel::test(app = roles_app)]
+    async fn stale_management_permits_cannot_overwrite_policy(app: Application) -> laravel::Result<()> {
+        use laravel::validation::Sometimes::Present;
+
+        let manager = TestAccount::persist().await?;
+
+        db::table("user_roles")
+            .insert(db::values! { user_id: manager.id, role: "manager" })
+            .await?;
+
+        db::table("role_permissions")
+            .insert(db::values! { role: "manager", permission: ManageRoles::PERMISSION.key() })
+            .await?;
+
+        let actor = ActingUser::new(manager.clone());
+
+        let create = actor.permit::<ManageRoles>(()).await?;
+        let edit = actor.permit::<EditRole>(Ok(Params(RoleKey::new("manager")))).await?;
+
+        app.patch("/api/roles/manager")
+            .acting_as(&manager)
+            .json(json!({"name":"Former managers","permissions":["roles.grant"]}))
+            .await
+            .assert_ok();
+
+        let service = app.resolve::<RolesService>().await;
+
+        let denied = service
+            .edit_role(
+                &edit,
+                Ok(RoleChanges {
+                    name: Present("Restored".into()),
+                    permissions: Present(vec!["roles.manage".into()]),
+                }),
+            )
+            .await;
+
+        assert_eq!(denied.err().map(|e| e.status()), Some(StatusCode::FORBIDDEN));
+
+        let denied = service
+            .create_role(
+                &create,
+                Ok(crate::data::RoleDefinition {
+                    key: RoleKey::new("other"),
+                    name: "Other".into(),
+                    permissions: vec![],
+                }),
+            )
+            .await;
+
+        assert_eq!(denied.err().map(|e| e.status()), Some(StatusCode::FORBIDDEN));
+
+        app.assert_database_missing("roles", json!({"key":"other"})).await;
+
+        app.assert_database_has("roles", json!({"key":"manager","name":"Former managers"}))
+            .await;
+
+        app.assert_database_has("user_roles", json!({"user_id":manager.id,"role":"manager"}))
+            .await;
+
+        assert_eq!(service.permissions(manager.id).await?, [GrantRoles::PERMISSION]);
+
+        Ok(())
+    }
 
     /// A transactional permission check uses the repository registered for this service.
     #[laravel::test(app = mock_roles_app)]
@@ -220,7 +386,7 @@ mod tests {
             .assert_forbidden();
 
         for role in ["operators", "auditors"] {
-            db::table("roles").insert(db::values! { key: role }).await?;
+            db::table("roles").insert(db::values! { key: role, name: role }).await?;
 
             db::table("user_roles")
                 .insert(db::values! { user_id: account.id, role: role })

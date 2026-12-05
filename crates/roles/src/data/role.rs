@@ -1,9 +1,16 @@
 //! Account roles and the permissions they grant.
 
-use laravel::str::Ulid;
+use std::future::ready;
+
+use laravel::{
+    auth::Authorizable,
+    routing::Params,
+    str::Ulid,
+    validation::{Field, RuleError, Sometimes, ValidationRule},
+};
 use serde::{Deserialize, Serialize};
 
-use crate::{GrantRoles, Permission, UserPermissions};
+use crate::{GrantRoles, Permission, Policy, UserPermissions};
 
 /// The key identifying a role in the database catalog.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, laravel::Newtype, sqlx::Type)]
@@ -21,9 +28,149 @@ impl RoleKey {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// Whether this key fits storage and can be used as a literal route segment.
+    pub(crate) fn is_valid(&self) -> bool {
+        let mut bytes = self.0.bytes();
+
+        self.0.len() <= 255
+            && bytes.next().is_some_and(|b| b.is_ascii_alphanumeric())
+            && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    }
 }
 
-/// Policies governing assignment of roles to accounts.
+/// A runtime role and its selected permission keys.
+#[laravel::input]
+#[validate(authenticated)]
+#[serde(deny_unknown_fields)]
+#[derive(Debug)]
+pub struct RoleDefinition {
+    /// Stable identifier shared by assignments and API routes.
+    pub key: RoleKey,
+
+    /// Editable display name.
+    pub name: String,
+
+    /// Required selection, stored as distinct permission keys in lexical order.
+    #[validate(present, PermissionArray)]
+    pub permissions: Vec<String>,
+}
+
+impl RoleDefinition {
+    /// Checks the display name against the limits of a single-line catalog entry.
+    ///
+    /// # Errors
+    ///
+    /// Returns a name field error for blank, oversized or control-containing names.
+    pub(crate) fn validate_name(name: &str) -> laravel::Result<()> {
+        if name.trim().is_empty() || name.chars().count() > 255 || name.chars().any(char::is_control) {
+            laravel::validation::invalid!(name => "Enter a display name of up to 255 characters without control characters.");
+        }
+
+        Ok(())
+    }
+}
+
+/// Authority to inspect and create role definitions in the host's catalog.
+///
+/// Management alone cannot authorize an assignment.
+///
+/// ```compile_fail,E0308
+/// # use laravel::db::AnyTransaction;
+/// # use roles::{ManageRoles, Permit, RoleKey, RolesService};
+/// # async fn grant(service: &RolesService, permit: &Permit<ManageRoles>, tx: &mut AnyTransaction<'_>) {
+/// service.grant_role(permit, tx, RoleKey::new("reviewers")).await;
+/// # }
+/// ```
+#[derive(Debug)]
+pub struct ManageRoles {
+    /// Account authorized to manage role policy.
+    pub actor_id: Ulid,
+}
+
+impl ManageRoles {
+    /// Full authority over role definitions. Assignments require a separate grant.
+    pub const PERMISSION: Permission = Permission::new("roles.manage");
+}
+
+impl Policy for ManageRoles {
+    type Input = ();
+    type Target = Self;
+
+    async fn authorize(actor: &UserPermissions, (): ()) -> laravel::Result<Self> {
+        actor.authorize(RolePolicy::has_permission, Self::PERMISSION).await?;
+
+        Ok(Self { actor_id: actor.id() })
+    }
+}
+
+/// Management authority bound to the role named in the route.
+///
+/// The target cannot be changed after authorization.
+///
+/// ```compile_fail,E0594
+/// # use roles::{EditRole, Permit, RoleKey};
+/// # fn redirect(mut permit: Permit<EditRole>) {
+/// permit.role = RoleKey::new("another");
+/// # }
+/// ```
+#[derive(Debug)]
+pub struct EditRole {
+    /// Account authorized to edit policy.
+    pub actor_id: Ulid,
+
+    /// Stable key of the role to edit.
+    pub role: RoleKey,
+}
+
+impl Policy for EditRole {
+    type Input = laravel::Result<Params<RoleKey>>;
+    type Target = Self;
+
+    async fn authorize(actor: &UserPermissions, input: Self::Input) -> laravel::Result<Self> {
+        let manager = ManageRoles::authorize(actor, ()).await?;
+
+        let Params(role) = input?;
+
+        if !role.is_valid() {
+            return Err(laravel::abort(404));
+        }
+
+        Ok(Self {
+            actor_id: manager.actor_id,
+            role,
+        })
+    }
+}
+
+/// Policy changes requested for an existing role.
+#[laravel::input]
+#[validate(authenticated)]
+#[serde(deny_unknown_fields)]
+#[derive(Debug)]
+pub struct RoleChanges {
+    /// New display name, if supplied.
+    pub name: Sometimes<String>,
+
+    /// Replacement selection, including an empty set to remove all permissions.
+    #[validate(PermissionArray)]
+    pub permissions: Sometimes<Vec<String>>,
+}
+
+/// Prevents the form decoder from treating an empty JSON object as a request to clear permissions.
+struct PermissionArray;
+
+impl ValidationRule for PermissionArray {
+    fn validate(&self, field: &Field<'_>) -> impl Future<Output = Result<(), RuleError>> + Send {
+        ready(if field.value.is_some_and(|value| value.as_array().is_some()) {
+            Ok(())
+        } else {
+            Err(field.reject("The permissions field must be an array."))
+        })
+    }
+}
+
+/// Policies governing role definitions and assignments.
 #[derive(Debug)]
 pub struct RolePolicy;
 

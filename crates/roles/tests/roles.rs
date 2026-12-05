@@ -1,4 +1,4 @@
-//! Feature coverage for role assignments.
+//! Feature coverage for role management and assignments.
 
 mod support;
 
@@ -26,7 +26,7 @@ async fn package_installs_its_permissions_with_an_empty_role_catalog(app: Applic
 
     let keys = db::table("permissions").order_by("key").pluck::<String>("key").await?;
 
-    assert_eq!(keys, [GrantRoles::PERMISSION.key()]);
+    assert_eq!(keys, [GrantRoles::PERMISSION.key(), "roles.manage"]);
 
     assert_eq!(
         keys,
@@ -36,11 +36,361 @@ async fn package_installs_its_permissions_with_an_empty_role_catalog(app: Applic
     Ok(())
 }
 
+/// Installs an extra permission declared by the host, without relying on the users package.
+fn management_app() -> Application {
+    support::package_app(RolesServiceProvider::for_user::<TestAccount>())
+        .with_config(|config, _| roles::Permission::new("reports.view").register(config))
+        .create()
+}
+
+/// Gives an account only management authority through a host-defined role.
+async fn policy_manager() -> laravel::Result<TestAccount> {
+    let actor = TestAccount::persist().await?;
+
+    db::table("permissions")
+        .insert(db::values! { key: "reports.view" })
+        .await?;
+
+    db::table("roles")
+        .insert(db::values! { key: "curators", name: "Curators" })
+        .await?;
+
+    db::table("role_permissions")
+        .insert(db::values! { role: "curators", permission: "roles.manage" })
+        .await?;
+
+    assign_role(&actor, "curators").await?;
+
+    Ok(actor)
+}
+
+/// Commits the supporting grants so a second connection can test their locks.
+#[db::seeder]
+async fn committed_manager() -> laravel::Result<()> {
+    policy_manager().await?;
+    Ok(())
+}
+
+/// A minimal host with a manager visible to both database sessions.
+fn locking_app() -> Application {
+    support::package_app(RolesServiceProvider::for_user::<TestAccount>())
+        .with_config(|config, _| roles::Permission::new("reports.view").register(config))
+        .seed_once(committed_manager)
+        .create()
+}
+
+/// A rename locks both grants even though neither grant is being modified.
+#[laravel::test(app = locking_app)]
+async fn policy_edits_hold_the_supporting_assignment_and_permission(app: Application) -> laravel::Result<()> {
+    let actor = TestAccount {
+        id: db::table("users").value("id").await?.expect("seeded manager"),
+    };
+    app.patch("/api/roles/curators")
+        .acting_as(&actor)
+        .json(json!({ "name": "Editors" }))
+        .await
+        .assert_ok();
+
+    // The request's writes remain inside the test transaction until rollback.
+    for table in ["user_roles", "role_permissions"] {
+        let grants = db::default_connection()?.outside_transaction().table(table);
+        assert_eq!(grants.clone().pluck::<String>("role").await?, ["curators"]);
+        let unlocked = grants.lock_for_update().skip_locked().pluck::<String>("role").await?;
+        assert!(unlocked.is_empty(), "the edit must hold the grant in {table}");
+    }
+    Ok(())
+}
+
+/// Discovery reflects provider declarations even if there are unrelated keys in storage.
+#[laravel::test(app = management_app)]
+async fn managers_discover_the_hosts_permissions(app: Application) -> laravel::Result<()> {
+    let actor = policy_manager().await?;
+
+    db::table("permissions")
+        .insert(db::values! { key: "unregistered" })
+        .await?;
+
+    app.get("/api/permissions")
+        .acting_as(&actor)
+        .await
+        .assert_ok()
+        .assert_exact_json(json!(["reports.view", "roles.grant", "roles.manage"]));
+
+    Ok(())
+}
+
 /// Gives an account an initial role assignment.
 async fn assign_role(account: &TestAccount, role: &str) -> laravel::Result<()> {
     db::table("user_roles")
         .insert(db::values! { user_id: account.id, role: role })
         .await?;
+
+    Ok(())
+}
+
+/// Managers can delegate management in a new role without gaining assignment authority.
+#[laravel::test(app = management_app)]
+async fn managers_create_and_list_runtime_roles(app: Application) -> laravel::Result<()> {
+    let actor = policy_manager().await?;
+
+    let definition = json!({
+        "key": "Audit.team_7-west", "name": "Équipe d’audit",
+        "permissions": ["reports.view", "roles.manage"]
+    });
+
+    app.post("/api/roles")
+        .acting_as(&actor)
+        .json(json!({
+            "key": "Audit.team_7-west", "name": "Équipe d’audit",
+            "permissions": ["roles.manage", "reports.view", "roles.manage"]
+        }))
+        .await
+        .assert_status(201)
+        .assert_exact_json(&definition);
+
+    let empty = json!({ "key": "visitors", "name": "Visitors", "permissions": [] });
+
+    app.post("/api/roles")
+        .acting_as(&actor)
+        .json(&empty)
+        .await
+        .assert_status(201);
+
+    app.get("/api/roles")
+        .acting_as(&actor)
+        .await
+        .assert_ok()
+        .assert_exact_json(json!([
+            definition,
+            { "key": "curators", "name": "Curators", "permissions": ["roles.manage"] },
+            empty
+        ]));
+
+    let target = TestAccount::persist().await?;
+
+    app.post(format!("/api/users/{}/roles", target.id))
+        .acting_as(&actor)
+        .json(json!({ "role": "Audit.team_7-west" }))
+        .await
+        .assert_forbidden();
+
+    app.assert_database_count("user_roles", 1).await;
+
+    Ok(())
+}
+
+/// Partial edits preserve omitted fields and can remove even the actor's own authority.
+#[laravel::test(app = management_app)]
+async fn managers_edit_their_own_role_without_changing_its_key(app: Application) -> laravel::Result<()> {
+    let actor = policy_manager().await?;
+
+    let url = "/api/roles/curators";
+
+    for (patch, expected) in [
+        (json!({"name": "Editors"}), json!(["roles.manage"])),
+        (
+            json!({"permissions": ["roles.manage", "reports.view", "reports.view"]}),
+            json!(["reports.view", "roles.manage"]),
+        ),
+        (json!({}), json!(["reports.view", "roles.manage"])),
+        (json!({"permissions": []}), json!([])),
+    ] {
+        app.patch(url)
+            .acting_as(&actor)
+            .json(patch)
+            .await
+            .assert_ok()
+            .assert_exact_json(json!({"key":"curators", "name":"Editors", "permissions":expected}));
+    }
+
+    app.patch(url)
+        .acting_as(&actor)
+        .json(json!({"permissions":["roles.manage"]}))
+        .await
+        .assert_forbidden();
+
+    app.assert_database_empty("role_permissions").await;
+
+    app.assert_database_has("user_roles", json!({"user_id":actor.id, "role":"curators"}))
+        .await;
+
+    Ok(())
+}
+
+/// Invalid patches leave both the role definition and its assignments intact.
+#[laravel::test(app = management_app)]
+async fn rejected_edits_preserve_the_original_policy(app: Application) -> laravel::Result<()> {
+    let actor = policy_manager().await?;
+
+    for (field, value) in [
+        ("key", json!("other")),
+        ("actor_id", json!(actor.id)),
+        ("name", json!(null)),
+        ("name", json!(7)),
+        ("name", json!("  ")),
+        ("name", json!("a\0b")),
+        ("name", json!("é".repeat(256))),
+        ("permissions", json!(null)),
+        ("permissions", json!({})),
+        ("permissions", json!({"0":"roles.manage"})),
+        ("permissions", json!(["roles.manage", "undeclared"])),
+    ] {
+        let mut patch = json!({ "name": "Changed", "permissions": ["reports.view"] });
+        patch[field] = value;
+
+        app.patch("/api/roles/curators")
+            .acting_as(&actor)
+            .json(patch)
+            .await
+            .assert_unprocessable()
+            .assert_invalid(&[field]);
+    }
+
+    app.patch("/api/roles/other")
+        .acting_as(&actor)
+        .json(json!({"name":"Other"}))
+        .await
+        .assert_not_found();
+
+    app.get("/api/roles")
+        .acting_as(&actor)
+        .await
+        .assert_ok()
+        .assert_exact_json(json!([
+            { "key": "curators", "name": "Curators", "permissions": ["roles.manage"] }
+        ]));
+
+    app.assert_database_has("user_roles", json!({"user_id":actor.id, "role":"curators"}))
+        .await;
+
+    Ok(())
+}
+
+/// A missing host migration causes a foreign key failure after the role write.
+#[laravel::test(app = management_app)]
+async fn failed_permission_writes_roll_back_the_whole_definition(app: Application) -> laravel::Result<()> {
+    let actor = policy_manager().await?;
+
+    db::table("permissions")
+        .filter(db::col("key").eq("reports.view"))
+        .delete()
+        .await?;
+
+    app.patch("/api/roles/curators")
+        .acting_as(&actor)
+        .json(json!({ "name": "Changed", "permissions": ["reports.view"] }))
+        .await
+        .assert_internal_server_error();
+
+    app.post("/api/roles")
+        .acting_as(&actor)
+        .json(json!({ "key": "other", "name": "Other", "permissions": ["reports.view"] }))
+        .await
+        .assert_internal_server_error();
+
+    app.get("/api/roles")
+        .acting_as(&actor)
+        .await
+        .assert_ok()
+        .assert_exact_json(json!([
+            { "key": "curators", "name": "Curators", "permissions": ["roles.manage"] }
+        ]));
+
+    app.assert_database_has("user_roles", json!({"user_id":actor.id, "role":"curators"}))
+        .await;
+
+    Ok(())
+}
+
+/// All management actions deny non-managers before disclosing field or target errors.
+#[laravel::test(app = roles_app)]
+async fn management_requires_its_own_permission(app: Application) -> laravel::Result<()> {
+    let actor = TestAccount::persist().await?;
+
+    assign_role(&actor, "manager").await?;
+    allow_role_grants("manager").await?;
+
+    for url in ["/api/roles", "/api/permissions"] {
+        app.get(url).acting_as(&actor).await.assert_forbidden();
+    }
+
+    app.post("/api/roles")
+        .acting_as(&actor)
+        .json(json!({}))
+        .await
+        .assert_forbidden();
+
+    for url in ["/api/roles/manager", "/api/roles/missing"] {
+        app.patch(url)
+            .acting_as(&actor)
+            .json(json!({"permissions":["*"]}))
+            .await
+            .assert_forbidden();
+    }
+
+    app.assert_database_count("roles", 2).await;
+    app.assert_database_count("role_permissions", 1).await;
+
+    Ok(())
+}
+
+/// Invalid definitions cannot reserve a key or introduce a new permission.
+#[laravel::test(app = management_app)]
+async fn invalid_role_definitions_report_field_errors(app: Application) -> laravel::Result<()> {
+    let actor = policy_manager().await?;
+
+    db::table("permissions")
+        .insert(db::values! { key: "undeclared" })
+        .await?;
+
+    let valid = json!({ "key": "audit", "name": "Audit", "permissions": [] });
+
+    for (field, value) in [
+        ("key", json!("curators")),
+        ("key", json!(false)),
+        ("key", json!("  ")),
+        ("key", json!("daily review")),
+        ("key", json!("../admin")),
+        ("key", json!("..")),
+        ("key", json!("audit%2Fadmin")),
+        ("key", json!("a".repeat(256))),
+        ("name", json!("  ")),
+        ("name", json!("a\0b")),
+        ("name", json!("a\nb")),
+        ("name", json!("é".repeat(256))),
+        ("permissions", json!(["*"])),
+        ("permissions", json!(["undeclared"])),
+        ("permissions", json!({})),
+        ("permissions", json!({"0":"reports.view"})),
+        ("permissions", json!(null)),
+        ("user_id", json!(actor.id)),
+    ] {
+        let mut input = valid.clone();
+        input[field] = value;
+
+        app.post("/api/roles")
+            .acting_as(&actor)
+            .json(input)
+            .await
+            .assert_status(422)
+            .assert_invalid(&[field]);
+    }
+
+    for field in ["key", "name", "permissions"] {
+        let mut input = valid.clone();
+        input.as_object_mut().expect("role object").remove(field);
+
+        app.post("/api/roles")
+            .acting_as(&actor)
+            .json(input)
+            .await
+            .assert_status(422)
+            .assert_invalid(&[field]);
+    }
+
+    app.assert_database_count("roles", 1).await;
+    app.assert_database_count("role_permissions", 1).await;
+    app.assert_database_missing("permissions", json!({ "key": "*" })).await;
 
     Ok(())
 }
@@ -83,7 +433,9 @@ async fn granting_roles_requires_the_grant_permission(app: Application) -> larav
 async fn a_custom_role_with_grant_permission_can_assign_roles(app: Application) -> laravel::Result<()> {
     let actor = TestAccount::persist().await?;
 
-    db::table("roles").insert(db::values! { key: "delegates" }).await?;
+    db::table("roles")
+        .insert(db::values! { key: "delegates", name: "delegates" })
+        .await?;
 
     allow_role_grants("delegates").await?;
 
@@ -95,7 +447,9 @@ async fn a_custom_role_with_grant_permission_can_assign_roles(app: Application) 
 
     let url = format!("/api/users/{}/roles", target.id);
 
-    db::table("roles").insert(db::values! { key: "night-auditor" }).await?;
+    db::table("roles")
+        .insert(db::values! { key: "night-auditor", name: "night-auditor" })
+        .await?;
 
     for role in ["reviewers", "manager", "night-auditor"] {
         let body = json!({ "role": role });

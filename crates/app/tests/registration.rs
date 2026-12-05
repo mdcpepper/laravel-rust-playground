@@ -160,7 +160,9 @@ async fn registration_accepts_the_name_and_email_length_limits(app: Application)
 async fn an_equivalent_email_preserves_the_existing_account(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().email("Reader@example.test").await?;
 
-    db::table("roles").insert(db::values! { key: "auditors" }).await?;
+    db::table("roles")
+        .insert(db::values! { key: "auditors", name: "auditors" })
+        .await?;
 
     db::table("user_roles")
         .insert(db::values! { user_id: user.id, role: "auditors" })

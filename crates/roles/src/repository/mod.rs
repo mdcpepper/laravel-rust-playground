@@ -1,8 +1,11 @@
-//! Storage for account role assignments.
+//! Storage for role definitions and assignments.
 
 use laravel::{db::AnyTransaction, routing::Params, str::Ulid};
 
-use crate::{Permission, RoleGrantData, RoleKey};
+use crate::{
+    Permission, RoleGrantData, RoleKey,
+    data::{RoleChanges, RoleDefinition},
+};
 
 mod database;
 
@@ -10,8 +13,52 @@ pub(super) use database::DatabaseRolesRepository;
 #[cfg(test)]
 pub(super) use database::MockDatabaseRolesRepository as MockRolesRepository;
 
-/// Resolves and locks account permissions and grants roles in the caller's transaction.
+/// Reads and writes role policy and assignments in the caller's transaction.
 pub trait RolesRepository: Send + Sync + 'static {
+    /// Lists the host's roles in key order, including those with no permissions.
+    ///
+    /// # Errors
+    ///
+    /// Returns a storage error if the definitions cannot be read.
+    fn definitions(
+        &self,
+        tx: &mut AnyTransaction<'_>,
+    ) -> impl Future<Output = laravel::Result<Vec<RoleDefinition>>> + Send;
+
+    /// Inserts a definition and its selected permissions in the same transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns a field error on a key collision or a storage error.
+    fn create(
+        &self,
+        tx: &mut AnyTransaction<'_>,
+        role: &RoleDefinition,
+    ) -> impl Future<Output = laravel::Result<()>> + Send;
+
+    /// Serializes edits to this definition and reports whether it exists.
+    ///
+    /// # Errors
+    ///
+    /// Returns a storage error if the lock cannot be acquired.
+    fn lock_role(
+        &self,
+        tx: &mut AnyTransaction<'_>,
+        key: &RoleKey,
+    ) -> impl Future<Output = laravel::Result<bool>> + Send;
+
+    /// Applies changes to a locked role and reads back its complete definition.
+    ///
+    /// # Errors
+    ///
+    /// Returns a storage error if any write or the final read fails.
+    fn edit(
+        &self,
+        tx: &mut AnyTransaction<'_>,
+        key: &RoleKey,
+        changes: RoleChanges,
+    ) -> impl Future<Output = laravel::Result<RoleDefinition>> + Send;
+
     /// Reads the distinct permissions assigned through the account's roles.
     ///
     /// # Errors

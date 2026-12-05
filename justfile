@@ -5,6 +5,10 @@ set positional-arguments := true
 default:
     @just --list
 
+# Build and open documentation for every workspace crate, including private items.
+docs:
+    SQLX_OFFLINE=true cargo doc --workspace --no-deps --document-private-items --open
+
 # Regenerate the users and roles query metadata, or pass --check to verify it.
 sqlx-prepare *args:
     cargo sqlx prepare --workspace "$@" -- --locked -p users -p roles

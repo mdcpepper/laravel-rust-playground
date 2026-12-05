@@ -25,7 +25,7 @@ pub(crate) fn package_app(provider: impl ServiceProvider) -> ApplicationBuilder 
 #[db::seeder]
 pub(crate) async fn test_roles() -> laravel::Result<()> {
     for key in ["reviewers", "manager"] {
-        db::table("roles").insert(db::values! { key: key }).await?;
+        db::table("roles").insert(db::values! { key: key, name: key }).await?;
     }
 
     Ok(())

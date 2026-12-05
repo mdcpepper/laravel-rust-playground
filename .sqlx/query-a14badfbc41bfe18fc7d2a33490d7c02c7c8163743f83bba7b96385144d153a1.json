@@ -1,0 +1,47 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.key AS \"key: RoleKey\", r.name,\n       ARRAY(SELECT permission::text FROM role_permissions\n             WHERE role = r.key ORDER BY permission COLLATE \"C\") AS \"permissions!\"\nFROM roles r\nWHERE $1::text IS NULL OR r.key = $1\nORDER BY r.key COLLATE \"C\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "key: RoleKey",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "roles",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "roles",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "permissions!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "a14badfbc41bfe18fc7d2a33490d7c02c7c8163743f83bba7b96385144d153a1"
+}

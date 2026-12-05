@@ -9,6 +9,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("roles", |table| {
             table.string("key").primary();
+            table.string("name");
         })
         .await?;
 

@@ -69,6 +69,22 @@ impl PermissionCatalog {
         self.0.iter().copied()
     }
 
+    /// Resolves a manager's selection to a sorted set of declared keys.
+    ///
+    /// # Errors
+    ///
+    /// Returns a permissions field error for any key the host hasn't declared.
+    pub(crate) fn select(&self, mut keys: Vec<String>) -> laravel::Result<Vec<String>> {
+        if keys.iter().any(|key| !self.0.contains(key.as_str())) {
+            laravel::validation::invalid!(permissions => "Choose only permissions declared by the application.");
+        }
+
+        keys.sort_unstable();
+        keys.dedup();
+
+        Ok(keys)
+    }
+
     /// Looks up a stored grant among the declarations known to this host.
     ///
     /// # Errors

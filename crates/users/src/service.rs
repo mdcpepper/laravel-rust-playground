@@ -100,6 +100,10 @@ impl<R: UsersRepository, I: InvitationRepository> Service<R, I> {
     ///
     /// Returns 403 for revoked permission, field errors for invalid details or an equivalent email,
     /// or a storage or encryption error.
+    #[expect(
+        rustdoc::private_doc_tests,
+        reason = "The doctest uses the public UsersService alias."
+    )]
     pub async fn invite(
         &self,
         permit: &Permit<InviteUsers>,
@@ -237,6 +241,10 @@ impl<R: UsersRepository, I: InvitationRepository> Service<R, I> {
     ///
     /// Returns 403 if the account has lost `users.list`, or an error if the check or count fails.
     /// Reading a row can fail when the page is polled.
+    #[expect(
+        rustdoc::private_doc_tests,
+        reason = "The doctests use the public UsersService alias."
+    )]
     pub async fn list_users<'tx>(
         &self,
         permit: &Permit<ListUsers>,

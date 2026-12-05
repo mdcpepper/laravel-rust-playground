@@ -1,4 +1,4 @@
-//! Checked PostgreSQL queries for account role assignments.
+//! Checked PostgreSQL queries for role definitions and assignments.
 
 #![cfg_attr(
     test,
@@ -15,9 +15,10 @@ use laravel::{
 };
 use sqlx::Postgres;
 
+use crate::data::{RoleChanges, RoleDefinition};
 use crate::{GrantRoles, Permission, PermissionCatalog, Permit, RoleGrantData, RoleKey, UserPermissions};
 
-/// Reads and grants roles in PostgreSQL.
+/// Stores role policy and grants in PostgreSQL.
 #[derive(Debug, Default)]
 pub struct DatabaseRolesRepository;
 
@@ -27,6 +28,65 @@ pub struct DatabaseRolesRepository;
 )]
 #[cfg_attr(test, mockall::automock)]
 impl RolesRepository for DatabaseRolesRepository {
+    async fn definitions<'conn>(&self, tx: &mut AnyTransaction<'conn>) -> laravel::Result<Vec<RoleDefinition>> {
+        let tx = postgres_transaction(tx)?;
+
+        Ok(
+            sqlx::query_file_as!(RoleDefinition, "database/queries/role_definitions.sql", None::<&str>)
+                .fetch_all(&mut *tx.native().await?)
+                .await?,
+        )
+    }
+
+    async fn create<'conn>(&self, tx: &mut AnyTransaction<'conn>, role: &RoleDefinition) -> laravel::Result<()> {
+        let tx = postgres_transaction(tx)?;
+
+        let inserted = sqlx::query_file!("database/queries/create_role.sql", role.key.as_str(), &role.name)
+            .execute(&mut *tx.native().await?)
+            .await?;
+
+        if inserted.rows_affected() == 0 {
+            laravel::validation::invalid!(key => "This role key is already in use.");
+        }
+
+        set_permissions(tx, &role.key, &role.permissions).await
+    }
+
+    async fn lock_role<'conn>(&self, tx: &mut AnyTransaction<'conn>, key: &RoleKey) -> laravel::Result<bool> {
+        let tx = postgres_transaction(tx)?;
+
+        let role = sqlx::query_file_scalar!("database/queries/lock_role.sql", key.as_str())
+            .fetch_optional(&mut *tx.native().await?)
+            .await?;
+
+        Ok(role.is_some())
+    }
+
+    async fn edit<'conn>(
+        &self,
+        tx: &mut AnyTransaction<'conn>,
+        key: &RoleKey,
+        changes: RoleChanges,
+    ) -> laravel::Result<RoleDefinition> {
+        let tx = postgres_transaction(tx)?;
+
+        if let Some(name) = changes.name.present() {
+            sqlx::query_file!("database/queries/rename_role.sql", key.as_str(), name)
+                .execute(&mut *tx.native().await?)
+                .await?;
+        }
+
+        if let Some(permissions) = changes.permissions.present() {
+            set_permissions(tx, key, permissions).await?;
+        }
+
+        Ok(
+            sqlx::query_file_as!(RoleDefinition, "database/queries/role_definitions.sql", key.as_str())
+                .fetch_one(&mut *tx.native().await?)
+                .await?,
+        )
+    }
+
     async fn permissions<'conn>(
         &self,
         tx: &mut AnyTransaction<'conn>,
@@ -72,6 +132,23 @@ impl RolesRepository for DatabaseRolesRepository {
 
         grant.insert_role(role?).await
     }
+}
+
+/// Replaces a role's selection, retaining unchanged mappings that may support concurrent writes.
+///
+/// # Errors
+///
+/// Returns a database error if any selection cannot be persisted.
+async fn set_permissions(
+    tx: &mut Transaction<'_, Postgres>,
+    key: &RoleKey,
+    permissions: &[String],
+) -> laravel::Result<()> {
+    sqlx::query_file!("database/queries/set_role_permissions.sql", key.as_str(), permissions)
+        .execute(&mut *tx.native().await?)
+        .await?;
+
+    Ok(())
 }
 
 impl DatabaseRolesRepository {

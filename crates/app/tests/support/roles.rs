@@ -6,7 +6,7 @@ use users::User;
 
 /// Creates a role with the specified permissions and assigns it to the account.
 pub(crate) async fn assign_role(user: &User, role: &str, permissions: &[Permission]) -> laravel::Result<()> {
-    db::table("roles").insert(db::values! { key: role }).await?;
+    db::table("roles").insert(db::values! { key: role, name: role }).await?;
 
     for permission in permissions {
         db::table("role_permissions")

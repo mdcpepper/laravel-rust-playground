@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO roles (key, name) VALUES ($1, $2)\nON CONFLICT (key) DO NOTHING\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Varchar",
+        "Varchar"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b47275df36fecba520ccfda7ae5054d5c8c73a7a15654d0fc9ae6eac373e9840"
+}

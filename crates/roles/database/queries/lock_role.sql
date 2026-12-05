@@ -1,0 +1,1 @@
+SELECT key FROM roles WHERE key = $1 FOR NO KEY UPDATE

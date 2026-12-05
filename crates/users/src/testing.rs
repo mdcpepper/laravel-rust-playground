@@ -57,7 +57,9 @@ fn users_app_with(provider: impl ServiceProvider) -> Application {
 /// Supplies the listing role used by this test host.
 #[db::seeder]
 async fn reader_role() -> laravel::Result<()> {
-    db::table("roles").insert(db::values! { key: "reader" }).await?;
+    db::table("roles")
+        .insert(db::values! { key: "reader", name: "reader" })
+        .await?;
 
     db::table("role_permissions")
         .insert(db::values! { role: "reader", permission: ListUsers::PERMISSION.key() })

@@ -1,4 +1,4 @@
-//! Registers the roles service and grant route for the host's account model.
+//! Registers roles, permissions and their routes for the host's account model.
 
 use std::marker::PhantomData;
 
@@ -13,12 +13,17 @@ use laravel::{
     str::Ulid,
 };
 
-use crate::{GrantRoles, RolesService, http::handlers::RoleGrants, repository::RolesRepository, service::Service};
+use crate::{
+    GrantRoles, ManageRoles, RolesService,
+    http::handlers::{Permissions, RoleGrants, Roles},
+    repository::RolesRepository,
+    service::Service,
+};
 
-/// Registers role assignments and the PostgreSQL grant endpoint for the host's account model.
+/// Installs PostgreSQL role management and assignment routes for the host's account model.
 pub type RolesServiceProvider<U = ()> = Provider<RolesService, U>;
 
-/// Pairs the authenticated account model with the service injected into the grant handler.
+/// Pairs the authenticated account model with the service injected into the handlers.
 #[derive(Debug)]
 pub struct Provider<S, U = ()>(PhantomData<(S, U)>);
 
@@ -36,6 +41,7 @@ impl<S> Provider<S> {
 impl<U: Authenticatable<Id = Ulid>, R: RolesRepository + Default> ServiceProvider for Provider<Service<R>, U> {
     fn config(&self, config: &mut Config, _: &Env) {
         GrantRoles::PERMISSION.register(config);
+        ManageRoles::PERMISSION.register(config);
     }
 
     fn register(&self, app: &mut Registrar) {
@@ -43,10 +49,16 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository + Default> ServiceProvide
         app.migrations().add(laravel::db::migrations!("database/migrations"));
         app.routing().api(|route| {
             route
-                .post("/users/{user}/roles", RoleGrants::<U, Service<R>>::store)
                 .middleware(EncryptCookies::default())
                 .middleware(StartSession)
-                .middleware(PreventRequestForgery::new());
+                .middleware(PreventRequestForgery::new())
+                .group(|route| {
+                    route.get("/permissions", Permissions::<U, Service<R>>::index);
+                    route.get("/roles", Roles::<U, Service<R>>::index);
+                    route.post("/roles", Roles::<U, Service<R>>::store);
+                    route.patch("/roles/{role}", Roles::<U, Service<R>>::update);
+                    route.post("/users/{user}/roles", RoleGrants::<U, Service<R>>::store);
+                });
         });
     }
 }
