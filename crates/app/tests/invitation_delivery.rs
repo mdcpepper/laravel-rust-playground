@@ -13,10 +13,13 @@ use invite_fixtures::inviter;
 
 /// Configures the actual mail transport for the test's in-process HTTP provider.
 fn with_resend(builder: ApplicationBuilder) -> ApplicationBuilder {
-    builder.with_config(|config, _| {
-        config.mail.add_mailer("resend", Resend::new("test-key"));
-        config.mail.default = "resend".into();
-    })
+    // The issuer and restarted workers must be able to decrypt the same invitation.
+    builder
+        .with_env("APP_KEY", "0123456789abcdef0123456789abcdef")
+        .with_config(|config, _| {
+            config.mail.add_mailer("resend", Resend::new("test-key"));
+            config.mail.default = "resend".into();
+        })
 }
 
 /// Runs the invitation HTTP request with the test database and mail provider.

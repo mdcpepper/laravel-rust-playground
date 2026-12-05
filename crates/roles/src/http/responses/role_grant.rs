@@ -6,7 +6,7 @@ use crate::{RoleGrantData, http::resources::UserRoleResource};
 
 /// Returns the assignment with HTTP 201 on creation and 200 on repeat grants.
 #[derive(Debug)]
-pub struct RoleGrantResponse {
+pub(crate) struct RoleGrantResponse {
     /// Whether the assignment was created or already existed.
     status: StatusCode,
 

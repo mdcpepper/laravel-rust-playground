@@ -2,5 +2,5 @@
 
 pub mod handlers;
 pub(crate) mod middleware;
-pub mod resources;
+mod resources;
 pub mod responses;

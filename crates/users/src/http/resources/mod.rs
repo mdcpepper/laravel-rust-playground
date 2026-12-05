@@ -2,5 +2,4 @@
 
 mod user;
 
-pub use user::UserResource;
-pub(crate) use user::{CreatedAccount, CreatedInvitation};
+pub(crate) use user::{CreatedAccount, CreatedInvitation, UserResource};

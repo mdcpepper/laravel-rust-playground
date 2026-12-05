@@ -2,4 +2,4 @@
 
 mod role_grant;
 
-pub use role_grant::RoleGrantResponse;
+pub(crate) use role_grant::RoleGrantResponse;

@@ -4,4 +4,4 @@ mod role;
 mod user_role;
 
 pub(crate) use role::RoleResource;
-pub use user_role::UserRoleResource;
+pub(crate) use user_role::UserRoleResource;

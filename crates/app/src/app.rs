@@ -26,6 +26,9 @@ pub fn configure() -> ApplicationBuilder {
         .with_seeders(|seeders, _| {
             seeders.discover("users");
         })
+        .with_commands(|commands, _| {
+            commands.discover("roles");
+        })
         .with_auth(configure_session_auth)
         .with_routing(|routing, _| {
             routing.health("/up");

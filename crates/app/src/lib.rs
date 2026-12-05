@@ -3,12 +3,15 @@
 //! Browse the [role and permission handlers](../roles/http/handlers/index.html)
 //! and [account and invitation handlers](../users/http/handlers/index.html)
 //! in the workspace documentation.
+//!
+//! See the [console guide](console) to bootstrap or recover role management
+//! and schedule invitation delivery.
 
 #![cfg_attr(not(test), deny(clippy::missing_errors_doc, clippy::missing_panics_doc))]
 
 mod app;
 pub mod config;
-mod console;
+pub mod console;
 #[path = "../database/seeders/mod.rs"]
 pub mod seeders;
 pub mod testing;

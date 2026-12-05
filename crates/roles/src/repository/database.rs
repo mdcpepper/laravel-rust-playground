@@ -152,6 +152,19 @@ async fn set_permissions(
 }
 
 impl DatabaseRolesRepository {
+    /// Locks the account through the host's view of eligible recipients.
+    ///
+    /// # Errors
+    ///
+    /// Returns a storage error if the lookup or lock fails.
+    pub(crate) async fn lock_recipient(tx: &mut AnyTransaction<'_>, id: Ulid) -> laravel::Result<bool> {
+        let recipient = sqlx::query_file_scalar!("database/queries/lock_grant_recipient.sql", id.to_string())
+            .fetch_optional(&mut *postgres_transaction(tx)?.native().await?)
+            .await?;
+
+        Ok(recipient.is_some())
+    }
+
     /// Locks a supporting permission and checks the actor's policy for this recipient.
     ///
     /// # Errors
@@ -175,21 +188,12 @@ impl DatabaseRolesRepository {
             if granted || !actor.has(GrantRoles::PERMISSION) {
                 let permit = Permit::<GrantRoles>::issue(&actor, recipient).await?;
 
-                let tx = postgres_transaction(tx)?;
-
-                let recipient = sqlx::query_file_scalar!(
-                    "database/queries/lock_grant_recipient.sql",
-                    permit.recipient_id.to_string()
-                )
-                .fetch_optional(&mut *tx.native().await?)
-                .await?;
-
-                if recipient.is_none() {
+                if !Self::lock_recipient(tx, permit.recipient_id).await? {
                     return Err(laravel::abort(404));
                 }
 
                 return Ok(LockedGrant {
-                    tx,
+                    tx: postgres_transaction(tx)?,
                     recipient_id: permit.recipient_id,
                 });
             }

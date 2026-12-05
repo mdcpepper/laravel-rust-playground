@@ -14,7 +14,16 @@ use super::{
     repository::{DatabaseRolesRepository, RolesRepository},
 };
 
+mod console;
+
 /// Manages role definitions, resolves account permissions and assigns roles in PostgreSQL.
+///
+/// The host can discover `roles:bootstrap` as a console command. The
+/// privileged operation is private to the role service.
+///
+/// ```compile_fail,E0603
+/// use roles::service::console::bootstrap;
+/// ```
 pub type RolesService = Service<DatabaseRolesRepository>;
 
 /// Authorizes role management and assignments using the selected repository.
@@ -54,19 +63,33 @@ impl<R: RolesRepository> Service<R> {
         db::transaction(async |tx| {
             self.lock_manager(tx, permit.actor_id).await?;
 
-            let mut role = role?;
-            if !role.key.is_valid() {
-                laravel::validation::invalid!(key => "Use 1–255 ASCII letters, digits, dots, hyphens or underscores. Start with a letter or digit.");
-            }
+            self.create_role_in(tx, role?).await
+        })
+        .await
+    }
 
-            RoleDefinition::validate_name(&role.name)?;
+    /// Creates a new definition after the manager or trusted console has authorized the operation.
+    ///
+    /// # Errors
+    ///
+    /// Returns a field error for invalid details or a key collision. Storage errors propagate.
+    async fn create_role_in(
+        &self,
+        tx: &mut AnyTransaction<'_>,
+        mut role: RoleDefinition,
+    ) -> laravel::Result<RoleDefinition> {
+        if !role.key.is_valid() {
+            laravel::validation::invalid!(key => "Use 1–255 ASCII letters, digits, dots, hyphens or underscores. Start with a letter or digit.");
+        }
 
-            role.permissions = laravel::config().section::<PermissionCatalog>().select(role.permissions)?;
+        RoleDefinition::validate_name(&role.name)?;
+        role.permissions = laravel::config()
+            .section::<PermissionCatalog>()
+            .select(role.permissions)?;
 
-            self.repository.create(tx, &role).await?;
+        self.repository.create(tx, &role).await?;
 
-            Ok(role)
-        }).await
+        Ok(role)
     }
 
     /// Updates only the supplied fields of the role approved by the permit.

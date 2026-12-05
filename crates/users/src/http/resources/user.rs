@@ -8,7 +8,7 @@ use crate::{User, UserData};
 
 /// Public account details, also flattened into both creation responses.
 #[derive(Debug, Serialize)]
-pub struct UserResource {
+pub(crate) struct UserResource {
     /// The account's ULID.
     id: Ulid,
 

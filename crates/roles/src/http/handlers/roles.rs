@@ -38,6 +38,7 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, Service<R>> {
         service: Inject<Service<R>>,
     ) -> laravel::Result<Json<Vec<RoleResource>>> {
         let roles = service.definitions(manager.permit()).await?;
+
         Ok(Json(roles.into_iter().map(RoleResource::from).collect()))
     }
 
@@ -75,6 +76,7 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, Service<R>> {
         let role = service
             .create_role(manager.permit(), input.map(|Valid(role)| role))
             .await?;
+
         Ok((StatusCode::CREATED, Json(role.into())))
     }
 
@@ -107,6 +109,7 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, Service<R>> {
         let role = service
             .edit_role(manager.permit(), input.map(|Valid(changes)| changes))
             .await?;
+
         Ok(Json(role.into()))
     }
 }

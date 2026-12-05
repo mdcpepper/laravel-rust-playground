@@ -1,7 +1,5 @@
 //! Guest acceptance of roleless account invitations sent by email.
 
-use std::time::Duration;
-
 use laravel::{
     db::{
         self,
@@ -14,10 +12,13 @@ use laravel::{
 };
 use users::{User, UserFactory, http::handlers::Users, invitations::deliver_pending};
 
+#[path = "support/locks.rs"]
+mod locks;
 #[path = "support/login.rs"]
 mod login;
 #[path = "support/postgres.rs"]
 mod postgres;
+use locks::wait_for_blocked_sessions;
 
 #[path = "support/inviters.rs"]
 mod invite_fixtures;
@@ -372,7 +373,7 @@ async fn concurrent_acceptances_allow_only_the_winning_password(fixture: Applica
 
         let (first_response, second_response, released) =
             tokio::join!(accept(&app, &code, first), accept(&app, &code, second), async {
-                wait_for_blocked_requests(&pool, 2).await?;
+                wait_for_blocked_sessions(&pool, 2).await?;
 
                 Ok::<_, laravel::Error>(lock.commit().await?)
             });
@@ -447,7 +448,7 @@ async fn assert_expiry_after_lock_wait(fixture: &Application, lock_query: &'stat
         let lock = lock_row(&pool, lock_query).await?;
 
         let (response, released) = tokio::join!(accept(&app, &code, UserFactory::PASSWORD), async {
-            wait_for_blocked_requests(&pool, 1).await?;
+            wait_for_blocked_sessions(&pool, 1).await?;
             app.travel_to(expires_at);
             Ok::<_, laravel::Error>(lock.commit().await?)
         });
@@ -493,25 +494,4 @@ async fn lock_row(pool: &PgPool, query: &'static str) -> laravel::Result<sqlx::T
     sqlx::query(query).bind(EMAIL).fetch_one(&mut *lock).await?;
 
     Ok(lock)
-}
-
-/// Waits for the expected number of requests to block on the leased database.
-async fn wait_for_blocked_requests(pool: &PgPool, expected: i64) -> laravel::Result<()> {
-    tokio::time::timeout(Duration::from_secs(10), async {
-        loop {
-            let waiting = sqlx::query_scalar::<_, i64>(
-                "SELECT count(*) FROM pg_stat_activity
-                 WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0",
-            )
-            .fetch_one(pool)
-            .await?;
-
-            if waiting == expected {
-                return Ok(());
-            }
-
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    })
-    .await?
 }

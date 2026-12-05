@@ -16,10 +16,10 @@ use crate::{RoleKey, http::responses::RoleGrantResponse, repository::RolesReposi
 #[laravel::input]
 #[derive(Debug)]
 #[validate(authenticated)]
-pub struct GrantRole {
+pub(crate) struct GrantRole {
     /// Role requested by the actor.
     #[validate(required)]
-    pub role: RoleKey,
+    role: RoleKey,
 }
 
 /// Role grants for the host's account model and injected roles service.

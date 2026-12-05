@@ -10,7 +10,7 @@
 #![cfg_attr(not(test), deny(clippy::missing_errors_doc, clippy::missing_panics_doc))]
 
 mod data;
-pub mod http;
+mod http;
 mod permit;
 mod provider;
 mod repository;

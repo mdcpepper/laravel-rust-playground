@@ -7,7 +7,7 @@ use crate::{RoleGrantData, RoleKey};
 
 /// The account and role associated by a grant.
 #[derive(Debug, Serialize)]
-pub struct UserRoleResource {
+pub(crate) struct UserRoleResource {
     /// Account receiving the role.
     user_id: Ulid,
 
