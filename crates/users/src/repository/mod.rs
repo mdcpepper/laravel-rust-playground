@@ -1,4 +1,4 @@
-//! Storage for user accounts.
+//! Storage for accounts, session credentials and invitations.
 
 pub(super) mod authentication;
 mod database;
@@ -28,7 +28,7 @@ pub trait UsersRepository: Send + Sync + 'static {
         account: NewAccount,
     ) -> impl Future<Output = laravel::Result<UserData>> + Send;
 
-    /// Returns the approved page of users in ascending ID order.
+    /// Returns the approved page of active accounts in ascending ID order.
     ///
     /// # Errors
     ///

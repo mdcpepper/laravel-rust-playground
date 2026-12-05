@@ -1,4 +1,4 @@
-//! HTTP handlers for creating and listing users.
+//! Registration, invitation creation and acceptance, and user listing.
 
 pub(crate) mod invitation_acceptances;
 pub(crate) mod invitations;

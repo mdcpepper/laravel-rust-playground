@@ -19,7 +19,7 @@ pub struct NewAccount {
     pub password: PasswordHash,
 }
 
-/// The account details returned when listing users.
+/// Account details returned on creation and when listing active users.
 #[derive(Debug)]
 pub struct UserData {
     /// The account's ULID.

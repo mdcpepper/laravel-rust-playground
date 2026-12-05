@@ -5,11 +5,12 @@ use laravel::model::create;
 
 use crate::User;
 
-/// Creates the default test user.
+/// Creates a verified `test@example.com` account with the
+/// [factory password](crate::UserFactory::PASSWORD) and no roles.
 ///
 /// # Errors
 ///
-/// Returns a database error if the user cannot be inserted.
+/// Returns a hashing or storage error. An existing address makes the insert fail.
 #[seeder(without_events)]
 pub async fn users() -> laravel::Result<()> {
     create!(User::factory() {

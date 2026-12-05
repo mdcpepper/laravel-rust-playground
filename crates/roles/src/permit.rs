@@ -32,7 +32,12 @@ pub trait Policy: Sized + Send + Sync + 'static {
     ) -> impl Future<Output = laravel::Result<Self::Target>> + Send;
 }
 
-/// Proof that the signed-in actor was authorized for this action.
+/// Proof that policy `P` approved an action for the signed-in actor.
+///
+/// Dereferencing the permit borrows the [approved target](Policy::Target).
+/// The permit records a decision at issue time. A service must recheck
+/// the actor's authority in the transaction that uses it. For protected
+/// writes, it must also lock a supporting grant until the transaction ends.
 ///
 /// A caller cannot issue an operation's permit from permission claims.
 ///
@@ -97,7 +102,7 @@ impl UserPermissions {
         self.id
     }
 
-    /// Whether any assigned role supplies this permission.
+    /// Whether any assigned role supplied this permission when the snapshot was taken.
     pub fn has(&self, permission: Permission) -> bool {
         self.permissions.contains(&permission)
     }
@@ -145,7 +150,7 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Actor<U, R> {
     ///
     /// # Errors
     ///
-    /// Returns a storage or catalog decoding error.
+    /// Returns a service resolution, storage or catalog decoding error.
     pub async fn permissions(&self) -> laravel::Result<UserPermissions> {
         let id = self.user.auth_id();
         let service = laravel::resolve::<Service<R>>().await?;

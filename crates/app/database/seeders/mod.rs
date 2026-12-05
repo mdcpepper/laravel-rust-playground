@@ -2,11 +2,11 @@
 
 use laravel::db::seeder;
 
-/// Seeds the default test account through the users service.
+/// Runs the users package's sample account seeder. It grants no roles.
 ///
 /// # Errors
 ///
-/// Returns a database error if the account cannot be created.
+/// Propagates errors from creating the sample account.
 #[seeder(default, without_events)]
 pub async fn database() -> laravel::Result<()> {
     users::seeders::users().await

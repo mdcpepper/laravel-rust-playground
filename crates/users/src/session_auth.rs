@@ -10,10 +10,13 @@ use laravel::{
 use crate::{User, repository::authentication};
 
 /// Supplies active accounts to the session guard and persists its credential updates.
+///
+/// Both lookups apply the same [eligibility rule](User). A session ID for a
+/// pending account resolves to no user, even if the account has credentials.
 #[derive(Debug)]
 pub(super) struct SessionUserProvider;
 
-/// Configures the application's session guard for user accounts.
+/// Configures the session guard to load active accounts through the users provider.
 pub fn configure_session_auth(auth: &mut AuthConfig, _: &Config) {
     auth.session::<SessionUserProvider>();
 }

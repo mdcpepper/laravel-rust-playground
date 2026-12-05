@@ -12,7 +12,15 @@ use laravel::{
 use crate::{AccountPassword, repository::authentication};
 use roles::{Permission, Policy, UserPermissions};
 
-/// An account, including accounts pending invitation acceptance.
+/// A stored account, including one awaiting invitation acceptance.
+///
+/// An account is pending while it has an invitation row and no
+/// `invitation_accepted_at` timestamp. Even after expiry, it reserves its
+/// email address. The `active_users` view excludes pending accounts from
+/// login, session lookup and listing. The `role_grant_recipients` view
+/// restricts direct grants to those same active accounts.
+///
+/// Public registration creates an active account with an unverified address.
 #[model]
 #[derive(Authenticatable)]
 pub struct User {
@@ -28,10 +36,10 @@ pub struct User {
     /// When the email address was verified, or `None` while unverified.
     pub email_verified_at: Option<Timestamp>,
 
-    /// When this account accepted its invitation, in UTC.
+    /// When the invitation was accepted. Also `None` for public registrations.
     pub invitation_accepted_at: Option<Timestamp>,
 
-    /// Password hash used to verify login credentials.
+    /// Password hash, or an unusable placeholder while the invitation is pending.
     #[serde(skip)]
     pub password: PasswordHash,
 
@@ -47,11 +55,14 @@ pub struct User {
 }
 
 impl User {
-    /// Verifies an account's password and signs it in through the session guard.
+    /// Verifies an active account's password and signs it in through the session guard.
+    ///
+    /// The email must match its stored spelling. A pending account, a missing
+    /// account and an incorrect password yield the same `email` field error.
     ///
     /// # Errors
     ///
-    /// Returns a validation error for incorrect credentials, or an error if lookup or login fails.
+    /// Returns a credential error or propagates a lookup, hashing or session error.
     pub async fn sign_in(auth: &Auth<Self>, email: &str, password: AccountPassword) -> laravel::Result<()> {
         let user = authentication::find_login_user(email).await?;
 
@@ -69,7 +80,7 @@ impl User {
     }
 }
 
-/// A request to list one page of users.
+/// A request to list one page of active accounts.
 ///
 /// An account model alone cannot issue a permit to list users through a test fixture.
 ///
@@ -123,12 +134,12 @@ impl User {
 /// ```
 #[derive(Debug)]
 pub struct ListUsers {
-    /// The requested page, clamped to the paginator's range when the permit is issued.
+    /// The requested page, clamped to `1..=u32::MAX` when the permit is issued.
     pub page: u64,
 }
 
 impl ListUsers {
-    /// Permission required both when approving the page and when reading it.
+    /// Permission checked at approval and again when opening the page.
     pub const PERMISSION: Permission = Permission::new("users.list");
 
     /// The requested page number.

@@ -32,11 +32,45 @@ pub(crate) struct Registration {
 pub(crate) struct Registrations<S>(PhantomData<S>);
 
 impl<R: UsersRepository, I: InvitationRepository> Registrations<Service<R, I>> {
-    /// Creates an unverified account and leaves the caller signed out.
+    /// `POST /api/register` creates an unverified account for a guest.
+    ///
+    /// Send exactly these three fields.
+    ///
+    /// ```json
+    /// {
+    ///   "name": "Alex Lee",
+    ///   "email": "alex@example.com",
+    ///   "password": "a long example password"
+    /// }
+    /// ```
+    ///
+    /// Leading and trailing whitespace is trimmed from `name` and `email`.
+    /// The name must be nonblank and at most 255 characters. The email must
+    /// be valid and at most 254 characters. The password must contain 15–128
+    /// characters, including any spaces at either end.
+    ///
+    /// Returns `201` with the account's ULID and an empty `roles` array.
+    /// The caller stays signed out. Registration sends no email.
+    ///
+    /// ```json
+    /// {
+    ///   "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+    ///   "name": "Alex Lee",
+    ///   "email": "alex@example.com",
+    ///   "roles": []
+    /// }
+    /// ```
     ///
     /// # Errors
     ///
-    /// Returns a field error for an invalid password or duplicate email, or an error if hashing or storage fails.
+    /// - `403` if already signed in. The existing session is preserved.
+    /// - `422` for invalid or unexpected fields, including `roles`. An address
+    ///   already in use, even by a pending invitee, is an `email` error.
+    ///   [Uniqueness checks](UserEmail) ignore case and surrounding whitespace.
+    /// - `429` after five attempts per IP in an hour, including invalid submissions.
+    ///   `Retry-After` gives the wait in seconds.
+    ///
+    /// Hashing or storage failures leave no new account.
     pub(crate) async fn store(
         service: Inject<Service<R, I>>,
         Valid(input): Valid<Registration>,

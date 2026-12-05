@@ -1,4 +1,8 @@
-//! User account creation and listing.
+//! Account registration, invitations, session authentication and user listing.
+//!
+//! [Registration and invitation](http::handlers) both create accounts without
+//! roles. An invitation keeps the [account](User) pending until the recipient
+//! verifies the address and chooses a password.
 
 #![cfg_attr(not(test), deny(clippy::missing_errors_doc, clippy::missing_panics_doc))]
 

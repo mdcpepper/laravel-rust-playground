@@ -19,6 +19,15 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Permissions<U, Service<R
     ///
     /// Requires a signed-in account with `roles.manage`. The installed packages
     /// declare which keys can be selected when [creating or editing a role](super::Roles).
+    /// The workspace application declares these keys.
+    ///
+    /// ```json
+    /// ["roles.grant", "roles.manage", "users.invite", "users.list"]
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// The route returns `401` for guests or `403` without permission.
     pub(crate) fn index(_: AuthorizedUser<U, ManageRoles, R>) -> Ready<Json<Vec<&'static str>>> {
         ready(Json(laravel::config().section::<PermissionCatalog>().keys().collect()))
     }

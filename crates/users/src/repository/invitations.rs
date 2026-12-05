@@ -20,7 +20,8 @@ use crate::invitations::Delivery;
 
 /// Storage for invitation acceptance and delivery.
 pub trait InvitationRepository: Send + Sync + 'static {
-    /// Records a code and its queued delivery in the caller's account creation transaction.
+    /// Stores the code digest, original address, inviter and encrypted code
+    /// in the account creation transaction. The code expires 48 hours after `now`.
     ///
     /// # Errors
     ///
@@ -47,6 +48,9 @@ pub trait InvitationRepository: Send + Sync + 'static {
 
     /// Locks the account and invitation before checking expiry, then activates the account and consumes the code.
     ///
+    /// Returns `false` if the code no longer matches a live invitation for
+    /// this inviter and the pending account's current address.
+    ///
     /// # Errors
     ///
     /// Returns a storage error if the account or its invitation cannot be updated.
@@ -58,7 +62,8 @@ pub trait InvitationRepository: Send + Sync + 'static {
         password: &PasswordHash,
     ) -> impl Future<Output = laravel::Result<bool>> + Send;
 
-    /// Leases one due invitation, committing the lease before returning to the mail sender.
+    /// Leases one due, unexpired invitation until `retry_at`, skipping locked rows.
+    /// Commits before sending so no row lock is held during mail delivery.
     ///
     /// # Errors
     ///
@@ -69,7 +74,9 @@ pub trait InvitationRepository: Send + Sync + 'static {
         retry_at: Timestamp,
     ) -> impl Future<Output = laravel::Result<Option<(Delivery, PrimitiveDateTime)>>> + Send;
 
-    /// Clears the delivery payload for the acknowledged code and lease.
+    /// Clears the encrypted code and delivery time only if the digest and
+    /// lease still match. A stale acknowledgement leaves a newer lease alone.
+    /// The digest remains available for acceptance.
     ///
     /// # Errors
     ///

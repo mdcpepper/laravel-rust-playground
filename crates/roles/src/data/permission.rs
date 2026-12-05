@@ -23,6 +23,9 @@ impl Permission {
 
     /// Requires the account to hold this permission in the caller's transaction.
     ///
+    /// Use this for protected reads. It leaves the grant unlocked, so
+    /// a read already in progress can finish after revocation.
+    ///
     /// # Errors
     ///
     /// Returns 403 for a missing permission. Service resolution, storage and catalog errors propagate.
@@ -34,6 +37,9 @@ impl Permission {
     }
 
     /// Locks one supporting assignment and permission mapping until the caller's transaction ends.
+    ///
+    /// Returns `false` if the account has no such grant. Proceed with the
+    /// protected write only on `true`, using the same transaction.
     ///
     /// # Errors
     ///
@@ -60,6 +66,10 @@ impl Permission {
 }
 
 /// The permission declarations contributed by this application's installed packages.
+///
+/// Providers register keys in configuration and package migrations install
+/// them in PostgreSQL. A stored grant for an undeclared key causes permission
+/// resolution to fail.
 #[derive(Clone, Debug)]
 pub struct PermissionCatalog(BTreeSet<&'static str>);
 

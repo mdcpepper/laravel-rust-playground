@@ -1,4 +1,4 @@
-//! User invitation codes, mail delivery and the scheduled delivery entry point.
+//! Single-use invitation codes and scheduled email delivery.
 
 mod delivery;
 
@@ -15,7 +15,7 @@ use crate::UsersService;
 pub struct InviteUsers;
 
 impl InviteUsers {
-    /// Permission required both to issue an invitation and to activate the invited account.
+    /// The original inviter must hold this permission at issue and again at acceptance.
     pub const PERMISSION: Permission = Permission::new("users.invite");
 }
 
@@ -42,11 +42,21 @@ pub(crate) fn token_hash(code: &str) -> Vec<u8> {
     Sha256::digest(code.as_bytes()).to_vec()
 }
 
-/// Runs one scheduled batch of pending user invitations.
+/// Sends a batch of up to 100 invitation emails queued in PostgreSQL.
+///
+/// Each send starts with a committed five-minute lease. An unacknowledged
+/// delivery becomes eligible again when the lease ends, even after a restart.
+/// A retry can send the same code twice if the mailer accepted the first
+/// message but the acknowledgement was lost.
+///
+/// Retries keep the original 48-hour expiry. Expired invitations are skipped.
+/// Delivery requires the application key to decrypt the code. A `log` mailer,
+/// even in a failover chain, leaves the delivery pending and returns an error.
 ///
 /// # Errors
 ///
-/// Returns a service resolution, storage or delivery error.
+/// Returns an error immediately if service resolution or a claim fails.
+/// Otherwise reports the first send or acknowledgement error after the batch.
 pub async fn deliver_pending() -> laravel::Result<()> {
     laravel::resolve::<UsersService>()
         .await?

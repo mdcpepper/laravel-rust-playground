@@ -1,10 +1,14 @@
-//! Operational tasks for the JSON API.
+//! Scheduled invitation email delivery.
+//!
+//! Run `schedule:run` every minute, or use `just laravel schedule:work`
+//! from the workspace root during development. The scheduler sends due
+//! emails in its own process. A queue worker alone will leave them pending.
 
 use laravel::schedule::{self, Schedule};
 
 use users::invitations::deliver_pending;
 
-/// Checks for queued invitation emails once a minute.
+/// Schedules one [delivery batch](users::invitations::deliver_pending) per minute.
 #[schedule::tasks]
 fn schedule(schedule: &mut Schedule) {
     schedule

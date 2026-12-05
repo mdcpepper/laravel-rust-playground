@@ -12,14 +12,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::{GrantRoles, Permission, Policy, UserPermissions};
 
-/// The key identifying a role in the database catalog.
+/// Stable identifier used by role routes and assignments. Renaming a role
+/// changes only its display name.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, laravel::Newtype, sqlx::Type)]
 #[serde(transparent)]
 #[sqlx(transparent)]
 pub struct RoleKey(String);
 
 impl RoleKey {
-    /// Creates a key to look up in the catalog.
+    /// Wraps a key without validating it or looking it up.
     pub fn new(key: impl Into<String>) -> Self {
         Self(key.into())
     }
@@ -71,7 +72,10 @@ impl RoleDefinition {
     }
 }
 
-/// Authority to inspect and create role definitions in the host's catalog.
+/// Authority to read the permission and role catalogs and create roles.
+///
+/// [`EditRole`] checks the same `roles.manage` permission and binds the
+/// decision to a particular role key.
 ///
 /// Management alone cannot authorize an assignment.
 ///
@@ -89,7 +93,7 @@ pub struct ManageRoles {
 }
 
 impl ManageRoles {
-    /// Full authority over role definitions. Assignments require a separate grant.
+    /// Full authority over role definitions, including roles the manager holds.
     pub const PERMISSION: Permission = Permission::new("roles.manage");
 }
 

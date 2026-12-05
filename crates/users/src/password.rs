@@ -11,6 +11,10 @@ use serde::Deserialize;
 use tokio::task::spawn_blocking;
 
 /// The exact password submitted by the client. Debug output is redacted.
+///
+/// Registration and invitation acceptance count Unicode scalar values,
+/// including whitespace, and require 15–128. Argon2 hashes the complete
+/// UTF-8 byte sequence with a fresh salt.
 #[derive(Deserialize, Newtype)]
 #[serde(transparent)]
 pub struct AccountPassword(String);
@@ -45,7 +49,8 @@ impl FillValue<PasswordHash> for AccountPassword {
 }
 
 impl AccountPassword {
-    /// Checks the candidate against the stored hash, doing equivalent work for a missing account.
+    /// Verifies the candidate on a blocking worker. If the hash is missing
+    /// or cannot be parsed, hashes the candidate before returning `false`.
     ///
     /// # Errors
     ///

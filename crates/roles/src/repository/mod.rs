@@ -70,7 +70,8 @@ pub trait RolesRepository: Send + Sync + 'static {
         user_id: Ulid,
     ) -> impl Future<Output = laravel::Result<Vec<Permission>>> + Send;
 
-    /// Locks an assignment supporting this permission in the caller's transaction.
+    /// Locks a supporting assignment and role-permission mapping, returning
+    /// `false` if no role grants the permission.
     ///
     /// # Errors
     ///
@@ -86,8 +87,9 @@ pub trait RolesRepository: Send + Sync + 'static {
     ///
     /// # Errors
     ///
-    /// A policy denial takes precedence over invalid role input. A missing recipient
-    /// returns 404. Database errors propagate to the caller.
+    /// A policy denial takes precedence over invalid input. A missing or
+    /// ineligible recipient returns `404` before role field errors.
+    /// Storage and permission decoding errors propagate to the caller.
     fn authorize_and_grant(
         &self,
         tx: &mut AnyTransaction<'_>,

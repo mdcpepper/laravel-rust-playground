@@ -5,7 +5,16 @@ use laravel::{Application, foundation::ApplicationBuilder};
 use roles::RolesServiceProvider;
 use users::{User, UsersServiceProvider, configure_session_auth};
 
-/// Configures the users and roles services, database, authentication, and health route.
+/// Builds the shared configuration for the API, console commands and tests.
+///
+/// The users and roles providers register package migrations and mount
+/// their routes under `/api`. They share one session guard and account model.
+/// The host adds infrastructure migrations and a health check at `GET /up`.
+///
+/// The host has no login route. Registration and invitation acceptance
+/// leave the caller signed out. For protected writes, Laravel requires
+/// a signed-in session and checks for `Sec-Fetch-Site: same-origin`
+/// or a CSRF token matching the session.
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .with_providers(|providers| {

@@ -14,7 +14,11 @@ use crate::{
     repository::{DatabaseRolesRepository, RolesRepository},
 };
 
-/// The acting user together with the permit declared by the handler.
+/// Extracts the signed-in account and a [permit](Permit) for the handler's policy.
+///
+/// Extractors in the same request can reuse the account's permission snapshot.
+/// Each policy still checks its own input. A new request resolves permissions
+/// anew, even when the session is unchanged.
 pub type Authorized<U, P> = AuthorizedUser<U, P, DatabaseRolesRepository>;
 
 /// Extracts the actor and policy proof using the selected role store.

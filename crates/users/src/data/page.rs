@@ -10,7 +10,11 @@ use laravel::stream::{BoxStream, Stream};
 
 use super::UserData;
 
-/// A page of users. Poll it to read users in ascending ID order.
+/// A stream of active accounts in ascending ID order.
+///
+/// The total is counted when the page is opened. Rows are read when the
+/// stream is polled, so changes since the count can affect the result.
+/// Drop the page to release its borrow of the caller's transaction.
 pub struct UsersPage<'tx> {
     /// Rows remaining to be read from this page.
     pub(crate) rows: BoxStream<'tx, laravel::Result<UserData>>,
@@ -21,7 +25,7 @@ pub struct UsersPage<'tx> {
     /// Maximum number of rows the repository returns on one page.
     pub(crate) per_page: u64,
 
-    /// Total number of users when the page was requested.
+    /// Total number of active accounts when the page was requested.
     pub(crate) total: u64,
 }
 
@@ -36,7 +40,7 @@ impl UsersPage<'_> {
         self.per_page
     }
 
-    /// Returns the number of users across all pages.
+    /// Returns the number of active accounts counted across all pages.
     pub const fn total(&self) -> u64 {
         self.total
     }

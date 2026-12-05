@@ -2,7 +2,11 @@
 
 use serde::Deserialize;
 
-/// An email address as stored for a user account.
+/// An account email address. Wrapping a string preserves its spelling.
+///
+/// Account creation trims the address. PostgreSQL enforces uniqueness across
+/// active and pending accounts after trimming whitespace and applying Unicode
+/// case folding. [Sign-in](crate::User::sign_in) uses the stored spelling.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, laravel::Newtype)]
 #[serde(transparent)]
 pub struct UserEmail(String);

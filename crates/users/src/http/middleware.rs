@@ -7,6 +7,10 @@ use laravel::{
 };
 
 /// Rejects signed-in callers and limits attempts before validating the request body.
+///
+/// Each guest attempt occupies one slot for the full window, even on a field
+/// error. When all slots are in use, `Retry-After` gives the seconds until
+/// the first slot opens, rounded up. Each endpoint has its own slots per IP.
 #[derive(Debug)]
 pub(crate) struct GuestAttemptLimit {
     /// Namespace for this endpoint's counters.

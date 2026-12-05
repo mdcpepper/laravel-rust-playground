@@ -1,4 +1,4 @@
-//! JSON fields returned for each listed user.
+//! JSON fields shared by user listing, registration and invitation creation.
 
 use laravel::str::Ulid;
 use roles::RoleKey;
@@ -6,16 +6,16 @@ use serde::Serialize;
 
 use crate::{User, UserData};
 
-/// The account details returned for each listed user.
+/// Public account details, also flattened into both creation responses.
 #[derive(Debug, Serialize)]
 pub struct UserResource {
-    /// Database ID of the listed account.
+    /// The account's ULID.
     id: Ulid,
 
-    /// The listed user's display name.
+    /// The display name.
     name: String,
 
-    /// The listed user's email address.
+    /// The stored email address.
     email: String,
 }
 
@@ -42,7 +42,7 @@ pub(crate) struct CreatedAccount {
     #[serde(flatten)]
     pub(crate) user: UserResource,
 
-    /// The roles assigned at creation.
+    /// Always empty on public registration.
     pub(crate) roles: Vec<RoleKey>,
 }
 
@@ -53,6 +53,6 @@ pub(crate) struct CreatedInvitation {
     #[serde(flatten)]
     pub(crate) user: UserResource,
 
-    /// Roles requested for activation. This slice supports roleless invitations only.
+    /// Always empty because invitations grant no roles.
     pub(crate) requested_roles: [RoleKey; 0],
 }

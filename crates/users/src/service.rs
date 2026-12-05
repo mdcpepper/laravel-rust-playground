@@ -20,7 +20,8 @@ use crate::repository::MockUsersRepository;
 
 /// Manages user accounts and invitations.
 ///
-/// Credential changes belong to the private session provider.
+/// The session guard uses a separate, private provider for account lookup
+/// and credential updates.
 ///
 /// ```compile_fail,E0277
 /// use laravel::auth::UserProvider;
@@ -76,6 +77,9 @@ impl<R: UsersRepository, I: InvitationRepository> Service<R, I> {
 
     /// Inserts an unverified account in the caller's transaction.
     ///
+    /// The caller supplies validated account details and a prepared credential.
+    /// The insert assigns a fresh ULID and grants no roles.
+    ///
     /// # Errors
     ///
     /// Returns an `email` validation error for an equivalent address, or a storage error.
@@ -83,7 +87,11 @@ impl<R: UsersRepository, I: InvitationRepository> Service<R, I> {
         self.repository.create(tx, laravel::str::ulid(), account).await
     }
 
-    /// Reserves an email for a roleless pending account and queues private delivery atomically.
+    /// Reserves an email for a pending account without assigning any roles.
+    ///
+    /// Locks the inviter's current `users.invite` grant before validating
+    /// the details. The account, invitation and encrypted delivery payload
+    /// commit together. [Delivery](crate::invitations::deliver_pending) runs separately.
     ///
     /// A role grant permit cannot authorize an invitation.
     ///
@@ -144,6 +152,11 @@ impl<R: UsersRepository, I: InvitationRepository> Service<R, I> {
 
     /// Activates the pending account using the code sent to its original email.
     ///
+    /// Locks the original inviter's current `users.invite` grant. After
+    /// locking the account and invitation, checks expiry again and requires
+    /// the address to match. Setting the password, verifying the address
+    /// and consuming the code commit together. Only one acceptance can win.
+    ///
     /// # Errors
     ///
     /// Returns a field error for an invalid password or unusable code, or a hashing or storage error.
@@ -169,11 +182,13 @@ impl<R: UsersRepository, I: InvitationRepository> Service<R, I> {
         .await
     }
 
-    /// Sends a batch of due invitations. Failed and interrupted sends become eligible again after five minutes.
+    /// Claims and sends up to 100 due invitations, one at a time.
     ///
     /// # Errors
     ///
-    /// Returns a storage error or the first delivery failure in the batch.
+    /// A claim failure stops the batch immediately. Send and acknowledgement
+    /// failures allow the batch to continue. Returns the first such failure
+    /// if the batch finishes.
     pub(crate) async fn deliver_pending_invitations(&self) -> laravel::Result<()> {
         let mut first_error = None;
 
@@ -198,9 +213,10 @@ impl<R: UsersRepository, I: InvitationRepository> Service<R, I> {
         first_error.map_or(Ok(()), Err)
     }
 
-    /// Counts users and streams up to 15 in ascending ID order.
-    /// Checks `users.list` once before counting. An open page can finish after revocation.
-    /// Page numbers start at 1. Drop the page to use the transaction for another query.
+    /// Counts active accounts and streams up to 15 in ascending ID order.
+    ///
+    /// Rechecks `users.list` in the caller's transaction before counting.
+    /// An open [page](UsersPage) can finish after revocation.
     ///
     /// ```no_run
     /// # use laravel::{db::{self, AnyTransaction}, time::ToSpan};

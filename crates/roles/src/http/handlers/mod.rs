@@ -1,4 +1,4 @@
-//! HTTP handlers for role policy and assignments.
+//! Permission discovery, role management and grants to individual accounts.
 
 mod grant;
 mod permissions;

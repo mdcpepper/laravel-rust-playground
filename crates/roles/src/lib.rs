@@ -1,4 +1,11 @@
-//! Runtime role definitions, assignments and authorization based on the signed-in account's roles.
+//! Runtime roles and authorization by permission key.
+//!
+//! Installed packages declare the [permission catalog](PermissionCatalog).
+//! A fresh installation has no roles or assignments. An account's effective
+//! permissions are the union of the keys on its assigned roles.
+//!
+//! [Managing definitions](ManageRoles) and [assigning roles](GrantRoles)
+//! require separate permissions. A role's display name has no effect on either check.
 
 #![cfg_attr(not(test), deny(clippy::missing_errors_doc, clippy::missing_panics_doc))]
 

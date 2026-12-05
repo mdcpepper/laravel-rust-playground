@@ -26,11 +26,34 @@ pub(crate) struct Acceptance {
 pub(crate) struct InvitationAcceptances<S>(PhantomData<S>);
 
 impl<R: UsersRepository, I: InvitationRepository> InvitationAcceptances<Service<R, I>> {
-    /// Activates the invited account and leaves the recipient signed out.
+    /// `POST /api/invitations/accept` activates an invited account for a guest.
+    ///
+    /// Send only `token` (the emailed code) and `password` (15–128 characters,
+    /// including any spaces at either end).
+    ///
+    /// ```json
+    /// {
+    ///   "token": "<code from email>",
+    ///   "password": "a long example password"
+    /// }
+    /// ```
+    ///
+    /// Returns `204` with no body. Acceptance verifies the original address,
+    /// sets the password and consumes the code. The recipient has no roles
+    /// and must sign in separately.
     ///
     /// # Errors
     ///
-    /// Returns a field error for invalid input or an error if the account cannot be updated.
+    /// - `403` if already signed in. The existing session is preserved.
+    /// - `422` for invalid or unexpected fields. An invalid password leaves the
+    ///   code available for another attempt.
+    /// - `429` after ten attempts per IP in a minute, including invalid submissions.
+    ///   `Retry-After` gives the wait in seconds.
+    ///
+    /// The code expires 48 hours after issue. An unknown, used or expired
+    /// code yields a generic `422` error on `token`. The same error applies
+    /// if the address has changed, the inviter was deleted or the inviter
+    /// has lost `users.invite`. Hashing or storage errors leave the account unchanged.
     pub(crate) async fn store(
         service: Inject<Service<R, I>>,
         Valid(input): Valid<Acceptance>,

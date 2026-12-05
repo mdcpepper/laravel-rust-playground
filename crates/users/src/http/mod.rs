@@ -1,4 +1,4 @@
-//! HTTP endpoints for creating and listing users.
+//! JSON endpoints for accounts and invitations.
 
 pub mod handlers;
 pub(crate) mod middleware;

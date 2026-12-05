@@ -1,4 +1,4 @@
-//! Role authorization and assignments.
+//! Transactional authorization, role management and assignments.
 
 use laravel::{
     auth::{Authenticatable, Authenticated},
@@ -14,7 +14,7 @@ use super::{
     repository::{DatabaseRolesRepository, RolesRepository},
 };
 
-/// Manages role definitions and grants roles to authorized recipients.
+/// Manages role definitions, resolves account permissions and assigns roles in PostgreSQL.
 pub type RolesService = Service<DatabaseRolesRepository>;
 
 /// Authorizes role management and assignments using the selected repository.
@@ -25,7 +25,7 @@ pub struct Service<R> {
 }
 
 impl<R: RolesRepository> Service<R> {
-    /// Returns the complete role catalog to a current role manager.
+    /// Rechecks `roles.manage` in the read transaction and returns all role definitions.
     ///
     /// # Errors
     ///
@@ -40,7 +40,8 @@ impl<R: RolesRepository> Service<R> {
         .await
     }
 
-    /// Creates a role and its permission mappings atomically.
+    /// Locks the manager's current grant and creates an unassigned role and
+    /// its permission mappings in one transaction.
     ///
     /// # Errors
     ///
@@ -68,7 +69,11 @@ impl<R: RolesRepository> Service<R> {
         }).await
     }
 
-    /// Updates only the supplied policy fields of the role approved by the permit.
+    /// Updates only the supplied fields of the role approved by the permit.
+    ///
+    /// Locks the definition before locking the manager's current grant.
+    /// An edit can remove the very mapping that authorized it. Existing
+    /// assignments keep the role key and use the new permissions on the next check.
     ///
     /// # Errors
     ///
@@ -178,7 +183,12 @@ impl<R: RolesRepository> Service<R> {
         .await
     }
 
-    /// Rechecks an existing permit against current assignments and grants the role in the caller's transaction.
+    /// Assigns a role to the permit's recipient in the caller's transaction.
+    ///
+    /// Rechecks the actor's `roles.grant` permission and locks a supporting
+    /// assignment and permission mapping. The recipient must still be eligible
+    /// and the role must exist. A repeat grant succeeds with `created = false`.
+    /// The caller controls commit or rollback.
     ///
     /// ```no_run
     /// # use laravel::{db::AnyTransaction, routing::Params, str::Ulid};
@@ -222,8 +232,8 @@ impl<R: RolesRepository> Service<R> {
     ///
     /// # Errors
     ///
-    /// Returns 403 for a policy denial, 422 for an unknown role key, and 404 for a missing recipient.
-    /// Database errors propagate if the assignment cannot be stored.
+    /// Returns `403` for a policy denial, `404` for a missing or ineligible
+    /// recipient or `422` for an unknown role key. Storage and catalog errors propagate.
     #[expect(
         rustdoc::private_doc_tests,
         reason = "The doctests use the public RolesService alias."

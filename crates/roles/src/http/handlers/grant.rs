@@ -26,7 +26,10 @@ pub struct GrantRole {
 pub(crate) struct RoleGrants<U, S>(PhantomData<(U, S)>);
 
 impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> RoleGrants<U, Service<R>> {
-    /// Grants the requested role to another account.
+    /// `POST /api/users/{user}/roles` assigns a defined role to another account.
+    ///
+    /// Requires a signed-in account with `roles.grant`. Supply the recipient's
+    /// ULID in the URL and the role's stable key in the `role` field.
     ///
     /// # Grant a role to a listed account
     ///
@@ -36,23 +39,41 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> RoleGrants<U, Service<R>
     /// ```json
     /// {
     ///   "data": [
-    ///     { "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV", "name": "Alex Lee", "email": "alex@example.com" }
+    ///     {
+    ///       "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+    ///       "name": "Alex Lee",
+    ///       "email": "alex@example.com"
+    ///     }
     ///   ]
     /// }
     /// ```
     ///
-    /// With `roles.grant`, use the recipient’s listed ID in the URL to assign a defined role.
+    /// Use that ID to grant the `auditor` role.
     ///
     /// ```http
     /// POST /api/users/01ARZ3NDEKTSV4RRFFQ69G5FAV/roles HTTP/1.1
     /// Content-Type: application/json
     ///
-    /// {"role":"auditor"}
+    /// {"role": "auditor"}
+    /// ```
+    ///
+    /// Returns `201` for a new assignment or `200` if the recipient already
+    /// holds the role. Both responses contain the same fields.
+    ///
+    /// ```json
+    /// {"user_id": "01ARZ3NDEKTSV4RRFFQ69G5FAV", "role": "auditor"}
     /// ```
     ///
     /// # Errors
     ///
-    /// Returns an authorization, validation, missing-recipient, or database error.
+    /// - `401` for guests.
+    /// - `403` without permission or for a grant to yourself.
+    /// - `404` for an invalid ULID, a missing account or a pending invitee.
+    /// - `419` if the request fails the CSRF check.
+    /// - `422` on `role` for a missing or unknown key.
+    ///
+    /// Authorization and recipient checks take precedence over field errors.
+    /// Database failures propagate without creating an assignment.
     pub(crate) async fn store(
         actor: Authenticated<U>,
         recipient: laravel::Result<Params<Ulid>>,

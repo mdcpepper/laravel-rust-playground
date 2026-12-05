@@ -22,11 +22,37 @@ use crate::{
 pub struct Users<S>(PhantomData<S>);
 
 impl<R: UsersRepository, I: InvitationRepository> Users<Service<R, I>> {
-    /// Lists users in ascending ID order, 15 per page.
+    /// `GET /api/users` lists active accounts for a signed-in user with `users.list`.
+    ///
+    /// Use `?page=2` to request the second page. A missing, invalid or
+    /// zero page number selects page 1.
+    /// Accounts are ordered by ascending ULID, 15 per page. Unverified
+    /// registrations are included. Pending invitees are excluded from both
+    /// `data` and `total`.
+    ///
+    /// Returns `200` with a JSON page. This excerpt omits the pagination
+    /// links and URLs.
+    ///
+    /// ```json
+    /// {
+    ///   "data": [
+    ///     {
+    ///       "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+    ///       "name": "Alex Lee",
+    ///       "email": "alex@example.com"
+    ///     }
+    ///   ],
+    ///   "current_page": 2, "per_page": 15, "last_page": 2,
+    ///   "from": 16, "to": 16, "total": 16
+    /// }
+    /// ```
+    ///
+    /// A page past the end has an empty `data` array and retains the total.
     ///
     /// # Errors
     ///
-    /// Returns a permission, storage or row decoding error.
+    /// Returns `401` for guests or `403` without permission.
+    /// A storage or row decoding error fails the entire response.
     pub async fn index(
         reader: Authorized<User, ListUsers>,
         service: Inject<Service<R, I>>,

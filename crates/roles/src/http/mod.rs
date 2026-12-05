@@ -1,4 +1,4 @@
-//! HTTP handling for role assignments and role-based permits.
+//! JSON endpoints for permissions, role definitions and assignments, and the permit extractor.
 
 pub(super) mod authorized;
 pub mod handlers;
