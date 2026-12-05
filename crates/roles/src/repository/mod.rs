@@ -2,6 +2,7 @@
 
 mod database;
 
+use database::DatabaseRolesRepository;
 use laravel::{
     auth::{Authenticatable, Authenticated},
     db::AnyTransaction,
@@ -36,7 +37,7 @@ impl Repository {
         roles: &[RoleKey],
     ) -> laravel::Result<()> {
         match self {
-            Self::Database => database::grant_initial_roles(tx, id, roles).await,
+            Self::Database => DatabaseRolesRepository::new(tx)?.grant_initial_roles(id, roles).await,
             #[cfg(test)]
             Self::Mock(repository) => repository.grant_initial_roles(id, roles),
         }
@@ -53,9 +54,31 @@ impl Repository {
         user_id: Ulid,
     ) -> laravel::Result<Vec<Permission>> {
         match self {
-            Self::Database => database::permissions(tx, user_id).await,
+            Self::Database => DatabaseRolesRepository::new(tx)?.permissions(user_id).await,
             #[cfg(test)]
             Self::Mock(repository) => repository.account_permissions(user_id),
+        }
+    }
+
+    /// Locks an assignment supporting this permission in the caller's transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns a storage error if the lock cannot be checked.
+    pub(super) async fn lock_permission(
+        &self,
+        tx: &mut AnyTransaction<'_>,
+        actor_id: Ulid,
+        permission: Permission,
+    ) -> laravel::Result<bool> {
+        match self {
+            Self::Database => {
+                DatabaseRolesRepository::new(tx)?
+                    .lock_permission(actor_id, permission)
+                    .await
+            }
+            #[cfg(test)]
+            Self::Mock(repository) => repository.lock_permission(actor_id, permission),
         }
     }
 
@@ -104,7 +127,10 @@ impl Repository {
     ) -> laravel::Result<RoleGrantData> {
         match self {
             Self::Database => {
-                let grant = database::LockedGrant::authorize(tx, actor_id, recipient).await?;
+                let grant = DatabaseRolesRepository::new(tx)?
+                    .authorize_grant(actor_id, recipient)
+                    .await?;
+
                 grant.insert_role(role?).await
             }
             #[cfg(test)]
@@ -123,6 +149,9 @@ mockall::mock! {
 
         /// Returns the permissions supplied by the account's assignments.
         pub(crate) fn account_permissions(&self, user_id: Ulid) -> laravel::Result<Vec<Permission>>;
+
+        /// Returns whether the stored permission could be locked for this actor.
+        pub(crate) fn lock_permission(&self, actor_id: Ulid, permission: Permission) -> laravel::Result<bool>;
 
         /// Returns the result of the complete grant operation.
         pub(crate) fn authorize_and_grant(

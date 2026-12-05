@@ -2,7 +2,9 @@
 
 use std::collections::BTreeSet;
 
-use laravel::config::Config;
+use laravel::{config::Config, db::AnyTransaction, str::Ulid};
+
+use crate::RolesService;
 
 /// A stable permission key declared by the package that authorizes the operation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,6 +19,30 @@ impl Permission {
     /// Returns the key used in the database catalog.
     pub const fn key(self) -> &'static str {
         self.0
+    }
+
+    /// Requires the account to hold this permission in the caller's transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns 403 for a missing permission. Service resolution, storage and catalog errors propagate.
+    pub async fn require_in(self, tx: &mut AnyTransaction<'_>, actor_id: Ulid) -> laravel::Result<()> {
+        laravel::resolve::<RolesService>()
+            .await?
+            .require_permission_in(tx, actor_id, self)
+            .await
+    }
+
+    /// Locks one supporting assignment and permission mapping until the caller's transaction ends.
+    ///
+    /// # Errors
+    ///
+    /// Returns a service resolution or storage error.
+    pub async fn lock_in(self, tx: &mut AnyTransaction<'_>, actor_id: Ulid) -> laravel::Result<bool> {
+        laravel::resolve::<RolesService>()
+            .await?
+            .lock_permission_in(tx, actor_id, self)
+            .await
     }
 
     /// Adds this declaration to the host's catalog during provider configuration.

@@ -1,8 +1,8 @@
 //! Guest registration for a new, unverified user account.
 
-use laravel::{db, hash::PasswordHash, model::FillValue, prelude::*};
+use laravel::prelude::*;
 
-use crate::{AccountPassword, NewAccount, UserEmail, UserName, UsersService, http::resources::CreatedAccount};
+use crate::{AccountPassword, UserEmail, UserName, UsersService, http::resources::CreatedAccount};
 
 /// Public registration fields.
 #[laravel::input]
@@ -30,13 +30,7 @@ pub(crate) async fn store(
     service: Inject<UsersService>,
     Valid(input): Valid<Registration>,
 ) -> laravel::Result<(StatusCode, Json<CreatedAccount>)> {
-    let account = NewAccount {
-        name: input.name,
-        email: input.email,
-        password: FillValue::<PasswordHash>::fill(input.password).await?,
-    };
-
-    let user = db::transaction(async |tx| service.create_account(tx, account).await).await?;
+    let user = service.register(input.name, input.email, input.password).await?;
 
     Ok((
         StatusCode::CREATED,

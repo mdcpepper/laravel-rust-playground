@@ -44,7 +44,7 @@ impl RolesService {
         include_manager: bool,
         create: impl AsyncFnOnce(&mut AnyTransaction<'_>, Ulid) -> laravel::Result<T>,
     ) -> laravel::Result<(T, Vec<RoleKey>)> {
-        if !CreateStaff::PERMISSION.lock_in(tx, **permit).await? {
+        if !self.lock_permission_in(tx, **permit, CreateStaff::PERMISSION).await? {
             return Err(laravel::abort(403));
         }
 
@@ -70,6 +70,38 @@ impl RolesService {
     /// Returns an error if a permission key is unknown or the database read fails.
     pub async fn permissions(&self, actor_id: Ulid) -> laravel::Result<Vec<Permission>> {
         db::transaction(async |tx| self.repository.permissions(tx, actor_id).await).await
+    }
+
+    /// Rechecks the permission in the transaction performing the protected read.
+    ///
+    /// # Errors
+    ///
+    /// Returns 403 for a missing permission, or a storage or catalog error.
+    pub(crate) async fn require_permission_in(
+        &self,
+        tx: &mut AnyTransaction<'_>,
+        actor_id: Ulid,
+        permission: Permission,
+    ) -> laravel::Result<()> {
+        if self.repository.permissions(tx, actor_id).await?.contains(&permission) {
+            Ok(())
+        } else {
+            Err(laravel::abort(403))
+        }
+    }
+
+    /// Locks a supporting assignment and permission mapping for a protected write.
+    ///
+    /// # Errors
+    ///
+    /// Returns a storage error if the lock cannot be checked.
+    pub(crate) async fn lock_permission_in(
+        &self,
+        tx: &mut AnyTransaction<'_>,
+        actor_id: Ulid,
+        permission: Permission,
+    ) -> laravel::Result<bool> {
+        self.repository.lock_permission(tx, actor_id, permission).await
     }
 
     /// Issues the signed-in account's permit and grants the requested role in one transaction.
@@ -157,13 +189,63 @@ mod tests {
     use laravel::{db, http::StatusCode, routing::Params, testing::prelude::*};
 
     use crate::{
-        GrantRoles, RoleKey,
+        CreateStaff, GrantRoles, RoleKey,
         permit::acting_user,
         repository::MockRolesRepository,
         testing::{TestAccount, VIEW_REPORTS, allow_role_grants, roles_app, roles_app_with_manager},
     };
 
     use super::RolesService;
+
+    /// A read inside an existing transaction uses the permissions supplied by the registered store.
+    #[laravel::test(app = roles_app)]
+    async fn transactional_permission_checks_use_the_registered_store(app: Application) -> laravel::Result<()> {
+        let actor_id = TestAccount::new().id;
+        let mut repository = MockRolesRepository::new();
+        repository
+            .expect_account_permissions()
+            .with(mockall::predicate::eq(actor_id))
+            .return_once(|_| Ok(vec![VIEW_REPORTS]));
+        app.swap(RolesService::with_repository(repository));
+
+        let mut tx = db::begin().await?;
+        VIEW_REPORTS.require_in(&mut tx, actor_id).await
+    }
+
+    /// A failed permission lock stops staff creation before the account is written.
+    #[laravel::test(app = roles_app)]
+    async fn a_permission_lock_failure_stops_staff_creation(app: Application) -> laravel::Result<()> {
+        let actor = acting_user(TestAccount::new());
+        let mut repository = MockRolesRepository::new();
+        repository
+            .expect_account_permissions()
+            .return_once(|_| Ok(vec![CreateStaff::PERMISSION]));
+        repository
+            .expect_lock_permission()
+            .with(
+                mockall::predicate::eq(actor.user().id),
+                mockall::predicate::eq(CreateStaff::PERMISSION),
+            )
+            .return_once(|_, _| Err(laravel::abort(503)));
+        let service = app.swap(RolesService::with_repository(repository));
+
+        let permit = actor.permit::<CreateStaff>(()).await?;
+        let mut tx = db::begin().await?;
+        let mut created = false;
+        let result = service
+            .create_staff_account(&permit, &mut tx, false, async |_, _| {
+                created = true;
+                Ok(())
+            })
+            .await;
+
+        assert_eq!(
+            result.err().map(|error| error.status()),
+            Some(StatusCode::SERVICE_UNAVAILABLE)
+        );
+        assert!(!created, "account creation must wait for the permission lock");
+        Ok(())
+    }
 
     /// Each assigned role contributes its permissions once, and an unknown key fails the whole lookup.
     #[laravel::test(app = roles_app)]

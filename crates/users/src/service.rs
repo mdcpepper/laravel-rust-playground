@@ -9,7 +9,7 @@ use laravel::{
 use roles::{CreateStaff, Permit, RoleKey, RolesService};
 
 use crate::{
-    AccountPassword, ListUsers, NewAccount, UserData, UsersPage,
+    AccountPassword, ListUsers, NewAccount, UserData, UserEmail, UserName, UsersPage,
     invitations::{Delivery, token_hash},
     repository::{InvitationRepository, Repository, UsersRepository},
     staff::CreateStaffInput,
@@ -29,6 +29,26 @@ pub struct UsersService {
 }
 
 impl UsersService {
+    /// Registers an unverified account with the guest's chosen password.
+    ///
+    /// # Errors
+    ///
+    /// Returns a field error for an invalid password or duplicate email, or a hashing or storage error.
+    pub(crate) async fn register(
+        &self,
+        name: UserName,
+        email: UserEmail,
+        password: AccountPassword,
+    ) -> laravel::Result<UserData> {
+        let account = NewAccount {
+            name,
+            email,
+            password: FillValue::<PasswordHash>::fill(password).await?,
+        };
+
+        db::transaction(async |tx| self.create_account(tx, account).await).await
+    }
+
     /// Inserts an unverified account in the caller's transaction.
     ///
     /// # Errors
