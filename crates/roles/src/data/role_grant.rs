@@ -23,7 +23,13 @@ pub struct RoleGrantData {
 /// else. The service checks recipient eligibility and the requested role
 /// key in the transaction that writes the assignment.
 ///
-/// An account model alone cannot issue a grant permit through a test fixture.
+/// # Start with the authenticated actor
+///
+/// A loaded account could be the actor, the recipient or any other record.
+/// The attempted call below fails at `roles::testing`. That module is
+/// internal test code and is unavailable to dependent crates. In a handler,
+/// extract [`ActingUser`](crate::ActingUser) from the request. In an HTTP
+/// test, sign in the fixture with `acting_as` and exercise the route.
 ///
 /// ```compile_fail
 /// # use laravel::{auth::Authenticatable, routing::Params, str::Ulid};
@@ -34,22 +40,31 @@ pub struct RoleGrantData {
 /// # }
 /// ```
 ///
-/// A caller cannot issue a grant permit from account IDs.
+/// # Keep the approved accounts together
+///
+/// A `GrantRoles` value holds two IDs. Wrapping those IDs in a permit by
+/// hand would skip the permission and self-grant checks. Rust rejects the
+/// struct literal because [`Permit`](crate::Permit)'s fields are private.
+/// Call `actor.permit::<GrantRoles>(Ok(Params(recipient))).await?` to have
+/// the policy check both accounts.
 ///
 /// ```compile_fail,E0451
 /// # use roles::{GrantRoles, Permit};
-/// # fn forge(approved: GrantRoles) -> Permit<GrantRoles> {
-/// Permit { approved, requirement: std::marker::PhantomData }
-/// # }
+/// fn forge(approved: GrantRoles) -> Permit<GrantRoles> {
+///     Permit { approved, requirement: std::marker::PhantomData }
+/// }
 /// ```
 ///
-/// Both account IDs are read-only once the permit is issued.
+/// The following assignment would redirect a grant to the actor after the
+/// policy had approved a different recipient. Even a `mut` permit gives
+/// only a shared reference to the target through `Deref`. To grant to a
+/// different account, request a permit for that recipient.
 ///
 /// ```compile_fail,E0594
 /// # use roles::{GrantRoles, Permit};
-/// # fn redirect(mut permit: Permit<GrantRoles>) {
-/// permit.recipient_id = permit.actor_id;
-/// # }
+/// fn redirect(mut permit: Permit<GrantRoles>) {
+///     permit.recipient_id = permit.actor_id;
+/// }
 /// ```
 #[derive(Debug)]
 pub struct GrantRoles {

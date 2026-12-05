@@ -18,8 +18,12 @@ mod console;
 
 /// Manages role definitions, resolves account permissions and assigns roles in PostgreSQL.
 ///
-/// The host can discover `roles:bootstrap` as a console command. The
-/// privileged operation is private to the role service.
+/// # Bootstrap role management from the console
+///
+/// The host discovers `roles:bootstrap` as a console command for operator
+/// recovery. The import below fails because the service module is private.
+/// An application handler acting for a signed-in user should request a
+/// [grant permit](Permit) and call `grant_role` on its injected service.
 ///
 /// ```compile_fail,E0603
 /// use roles::service::console::bootstrap;
@@ -225,13 +229,21 @@ impl<R: RolesRepository> Service<R> {
     /// # }
     /// ```
     ///
-    /// The HTTP handler is internal to the authenticated route.
+    /// # Call the service from another crate
+    ///
+    /// Importing the HTTP handler fails because the roles crate keeps its
+    /// routing code private. Use the service call in the [permit guide](Permit)
+    /// when composing an operation in Rust. To exercise the handler in a test,
+    /// send an authenticated request to `POST /api/users/{user}/roles`.
     ///
     /// ```compile_fail,E0603
     /// use roles::http::handlers::RoleGrants;
     /// ```
     ///
-    /// A permission value alone cannot authorize a grant to a recipient.
+    /// `GrantRoles::PERMISSION` identifies the required key. Anyone can name
+    /// that key. Passing `&Permission` here fails the parameter type check
+    /// for `&Permit<GrantRoles>`. Request the permit with the actor and the
+    /// recipient before passing it to the service.
     ///
     /// ```compile_fail,E0308
     /// # use laravel::db::AnyTransaction;
@@ -242,7 +254,10 @@ impl<R: RolesRepository> Service<R> {
     /// # }
     /// ```
     ///
-    /// An account's resolved permissions alone do not approve a recipient.
+    /// A `UserPermissions` snapshot includes the actor and their keys. Even
+    /// if it contains `roles.grant`, the self-grant rule still needs a
+    /// recipient. Rust rejects the snapshot here because the service requires
+    /// a permit carrying the recipient the policy approved.
     ///
     /// ```compile_fail,E0308
     /// # use laravel::db::AnyTransaction;

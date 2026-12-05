@@ -20,8 +20,14 @@ use crate::repository::MockUsersRepository;
 
 /// Manages user accounts and invitations.
 ///
+/// # Configure session authentication
+///
 /// The session guard uses a separate, private provider for account lookup
-/// and credential updates.
+/// and credential updates. The call below asks Rust to use this service as
+/// a `UserProvider<User = User>`. It fails the trait bound because the
+/// account service only exposes domain operations. Configure the guard
+/// through [`configure_session_auth`](crate::configure_session_auth) and
+/// inject this service for listing or inviting accounts.
 ///
 /// ```compile_fail,E0277
 /// use laravel::auth::UserProvider;
@@ -93,7 +99,22 @@ impl<R: UsersRepository, I: InvitationRepository> Service<R, I> {
     /// the details. The account, invitation and encrypted delivery payload
     /// commit together. [Delivery](crate::invitations::deliver_pending) runs separately.
     ///
-    /// A role grant permit cannot authorize an invitation.
+    /// Given an inviter extracted as `Authorized<User, InviteUsers>`, reuse
+    /// the permit from the handler when calling the service.
+    ///
+    /// ```no_run
+    /// # use roles::Authorized;
+    /// # use users::{InviteUsers, User, UsersService, UserData, UserEmail, UserName};
+    /// # async fn invite(inviter: Authorized<User, InviteUsers>, service: &UsersService, name: UserName, email: UserEmail) -> laravel::Result<UserData> {
+    /// service.invite(inviter.permit(), name, email).await
+    /// # }
+    /// ```
+    ///
+    /// The role grant in this example approves an assignment to an existing
+    /// recipient. Inviting someone creates a new account under the inviter's
+    /// `users.invite` authority. Rust rejects `&Permit<GrantRoles>` where
+    /// `invite` requires `&Permit<InviteUsers>`. See [`InviteUsers`] for
+    /// the corresponding service call with the correct permit.
     ///
     /// ```compile_fail,E0308
     /// # use roles::{GrantRoles, Permit};
@@ -219,7 +240,7 @@ impl<R: UsersRepository, I: InvitationRepository> Service<R, I> {
     /// An open [page](UsersPage) can finish after revocation.
     ///
     /// ```no_run
-    /// # use laravel::{db::{self, AnyTransaction}, time::ToSpan};
+    /// # use laravel::db::AnyTransaction;
     /// # use roles::ActingUser;
     /// # use users::{ListUsers, User, UsersService};
     /// # async fn read(actor: &ActingUser<User>, service: &UsersService, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
@@ -230,10 +251,13 @@ impl<R: UsersRepository, I: InvitationRepository> Service<R, I> {
     /// # }
     /// ```
     ///
-    /// The service requires a `ListUsers` permit.
+    /// Passing only the transaction omits the required first argument.
+    /// The transaction identifies where to read. The permit supplies whose
+    /// permission to recheck and which page to fetch. See the [handler
+    /// example](ListUsers) for how to pass both.
     ///
     /// ```compile_fail,E0061
-    /// # use laravel::{db::{self, AnyTransaction}, time::ToSpan};
+    /// # use laravel::db::AnyTransaction;
     /// # use users::UsersService;
     /// # async fn read(service: &UsersService, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     /// service.list_users(tx).await?;
@@ -241,10 +265,13 @@ impl<R: UsersRepository, I: InvitationRepository> Service<R, I> {
     /// # }
     /// ```
     ///
-    /// A role-grant permit cannot authorize a user listing.
+    /// This call has two arguments, but the first has the wrong policy type.
+    /// A grant permit carries a recipient for an assignment. Listing needs
+    /// the actor and page approved by [`ListUsers`]. Ask the actor to
+    /// authorize that page even if they also hold `roles.grant`.
     ///
     /// ```compile_fail,E0308
-    /// # use laravel::{db::{self, AnyTransaction}, time::ToSpan};
+    /// # use laravel::db::AnyTransaction;
     /// # use roles::{GrantRoles, Permit};
     /// # use users::UsersService;
     /// # async fn read(service: &UsersService, grant: &Permit<GrantRoles>, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {

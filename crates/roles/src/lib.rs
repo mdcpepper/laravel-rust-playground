@@ -6,6 +6,18 @@
 //!
 //! [Managing definitions](ManageRoles) and [assigning roles](GrantRoles)
 //! require separate permissions. A role's display name has no effect on either check.
+//!
+//! ## Authorizing a service call
+//!
+//! A session identifies the actor. To decide whether that actor may assign a
+//! role, the grant policy checks both the actor's permissions and the proposed
+//! recipient. Even an actor with `roles.grant` must choose someone else.
+//!
+//! Follow the [permit guide](Permit) to carry that decision from a request
+//! into a transaction. See [`Policy`] for how a domain package defines an
+//! action, its input and the value a successful check approves. For
+//! examples in the API, see how the users package [lists an approved
+//! page](../users/struct.ListUsers.html) and [issues an invitation](../users/invitations/struct.InviteUsers.html).
 
 #![cfg_attr(not(test), deny(clippy::missing_errors_doc, clippy::missing_panics_doc))]
 

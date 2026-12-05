@@ -11,6 +11,29 @@ use sha2::{Digest, Sha256};
 use crate::UsersService;
 
 /// Authorizes an authenticated account to invite a new user.
+///
+/// The policy takes `()` because the invitee has no account yet. It checks
+/// `users.invite` and retains the signed-in inviter's ID. Supply the name
+/// and email to the service, which validates them under the inviter's grant.
+///
+/// ```no_run
+/// use roles::ActingUser;
+/// use users::{InviteUsers, User, UserData, UserEmail, UserName, UsersService};
+///
+/// async fn invite(
+///     actor: &ActingUser<User>,
+///     users: &UsersService,
+///     name: UserName,
+///     email: UserEmail,
+/// ) -> laravel::Result<UserData> {
+///     let permit = actor.permit::<InviteUsers>(()).await?;
+///     users.invite(&permit, name, email).await
+/// }
+/// ```
+///
+/// A handler taking `Authorized<User, InviteUsers>` can pass its borrowed
+/// `permit()` directly. On acceptance the service uses the stored inviter
+/// ID to check and lock the inviter's current grant again.
 #[derive(Debug)]
 pub struct InviteUsers;
 

@@ -77,7 +77,11 @@ impl RoleDefinition {
 /// [`EditRole`] checks the same `roles.manage` permission and binds the
 /// decision to a particular role key.
 ///
-/// Management alone cannot authorize an assignment.
+/// A manager may change which permissions a role supplies. Assigning it to
+/// another account checks a second permission and that specific recipient.
+/// The call below fails because `grant_role` expects `&Permit<GrantRoles>`
+/// and receives `&Permit<ManageRoles>`. Even an actor who holds both
+/// permissions must request a [grant permit](crate::Permit) for the recipient.
 ///
 /// ```compile_fail,E0308
 /// # use laravel::db::AnyTransaction;
@@ -110,13 +114,17 @@ impl Policy for ManageRoles {
 
 /// Management authority bound to the role named in the route.
 ///
-/// The target cannot be changed after authorization.
+/// The policy checks `roles.manage` and validates the route key before
+/// retaining it. The service uses that key to lock and edit one definition.
+/// The assignment below would substitute a different role after approval.
+/// Rust rejects it because the permit exposes the approved target through
+/// a shared reference. To edit a second role, authorize its key separately.
 ///
 /// ```compile_fail,E0594
 /// # use roles::{EditRole, Permit, RoleKey};
-/// # fn redirect(mut permit: Permit<EditRole>) {
-/// permit.role = RoleKey::new("another");
-/// # }
+/// fn redirect(mut permit: Permit<EditRole>) {
+///     permit.role = RoleKey::new("another");
+/// }
 /// ```
 #[derive(Debug)]
 pub struct EditRole {

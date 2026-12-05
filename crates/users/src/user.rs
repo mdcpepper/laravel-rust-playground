@@ -82,7 +82,38 @@ impl User {
 
 /// A request to list one page of active accounts.
 ///
-/// An account model alone cannot issue a permit to list users through a test fixture.
+/// # List the page requested by a signed-in user
+///
+/// A handler taking `Authorized<User, ListUsers>` receives the decision for
+/// the page from the query string. The policy requires `users.list` and
+/// records the actor and the clamped page number. This example handler
+/// returns the IDs on the approved page. It collects them while the
+/// transaction is open so a row error fails the whole response.
+///
+/// ```no_run
+/// use laravel::{container::Inject, db, http::Json, str::Ulid, stream::TryStreamExt};
+/// use roles::Authorized;
+/// use users::{ListUsers, User, UsersService};
+///
+/// async fn page_ids(
+///     reader: Authorized<User, ListUsers>,
+///     users: Inject<UsersService>,
+/// ) -> laravel::Result<Json<Vec<Ulid>>> {
+///     db::transaction(async |tx| {
+///         let page = users.list_users(reader.permit(), tx).await?;
+///         let ids = page.map_ok(|user| user.id).try_collect().await?;
+///         Ok(Json(ids))
+///     }).await
+/// }
+/// ```
+///
+/// # Why the actor comes from the request
+///
+/// Loading a [`User`] gives access to a database record. The session guard
+/// establishes who is making the request. The attempted shortcut below
+/// fails at `roles::testing` because dependent crates cannot access the
+/// internal test module. In an HTTP test, give the fixture a role with
+/// `users.list` and send the request with `acting_as(&user)`.
 ///
 /// ```compile_fail
 /// # use users::{ListUsers, User};
@@ -92,36 +123,52 @@ impl User {
 /// # }
 /// ```
 ///
-/// A caller cannot construct a `Permit<ListUsers>` from an approved page.
+/// Even a caller holding [`ApprovedUsersPage`] cannot wrap it in a fresh
+/// permit. The fields in the following struct literal are private to
+/// `roles`. Borrow `reader.permit()` in the handler to pass its decision on.
 ///
 /// ```compile_fail,E0451
 /// # use roles::Permit;
 /// # use users::{ApprovedUsersPage, ListUsers};
-/// # fn forge(approved: ApprovedUsersPage) -> Permit<ListUsers> {
-/// Permit { approved, requirement: std::marker::PhantomData }
-/// # }
+/// fn forge(approved: ApprovedUsersPage) -> Permit<ListUsers> {
+///     Permit { approved, requirement: std::marker::PhantomData }
+/// }
 /// ```
 ///
-/// The approved actor and page are read-only.
+/// # Why a permit stays bound to one actor and page
+///
+/// The approved page number is visible through the permit. Assigning to
+/// it would change the query after the policy ran. Rust rejects the write
+/// because the permit only implements shared dereferencing. To request
+/// another page in code, call `actor.permit::<ListUsers>(ListUsers { page: 3 })`.
 ///
 /// ```compile_fail,E0594
 /// # use roles::Permit;
 /// # use users::ListUsers;
-/// # fn change_page(mut permit: Permit<ListUsers>) {
-/// permit.query.page = 3;
-/// # }
+/// fn change_page(mut permit: Permit<ListUsers>) {
+///     permit.query.page = 3;
+/// }
 /// ```
+///
+/// Changing the actor would make the service recheck someone else's
+/// permission. Rust rejects access to `actor_id` because the field is
+/// private to the users crate. Obtain a fresh permit from the signed-in
+/// actor when handling another user's request.
 ///
 /// ```compile_fail,E0616
 /// # use laravel::str::ulid;
 /// # use roles::Permit;
 /// # use users::ListUsers;
-/// # fn change_actor(mut permit: Permit<ListUsers>) {
-/// permit.actor_id = ulid();
-/// # }
+/// fn change_actor(mut permit: Permit<ListUsers>) {
+///     permit.actor_id = ulid();
+/// }
 /// ```
 ///
-/// A permit to list users cannot authorize a role grant.
+/// The listing permit approves reading one page. A role grant also needs
+/// the `roles.grant` permission and an approved recipient. This call fails
+/// because `grant_role` expects `&Permit<GrantRoles>` and receives
+/// `&Permit<ListUsers>`. Request a [grant permit](../roles/struct.GrantRoles.html) for the
+/// recipient before calling the roles service.
 ///
 /// ```compile_fail,E0308
 /// # use laravel::db::AnyTransaction;

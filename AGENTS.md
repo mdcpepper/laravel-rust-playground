@@ -42,11 +42,12 @@ The root is a virtual Cargo workspace.
 - Test package behavior with a minimal host that installs the required providers. Put application grants, sessions, and cross-package flows in `crates/app/tests/`. Use real PostgreSQL transactions for constraints, locking, and rollback. Use subsystem fakes or test-only repository mocks for controlled failures. Test jobs, listeners, and scheduled work directly.
 - Select the mock service type in the test host's provider. `app.swap` must supply the same concrete type that the handler injects. Use that specialization in `route!` too. See `MockInvitations` in `crates/users/src/testing.rs` for a mock that keeps account writes in PostgreSQL.
 - Document Rust modules and private items as well as public APIs. Include `# Errors` and `# Panics` where applicable. Use a `compile_fail` doctest for restrictions enforced by the type system, such as requiring the correct permit for an operation.
-- Keep the README focused on the workspace overview and setup. Put feature contracts, examples and operator instructions in Rustdoc on the owning module or item. For private implementations, place the guide on a public module or crate and link it from the crate overview. Keep the implementation private and verify the guide appears in `cargo doc --workspace --no-deps`.
+- Keep the README focused on the workspace overview and setup. Put feature contracts, examples and operator instructions in Rustdoc on the owning module or item. Guides and examples can live alongside the private implementations they explain. Link to guides from the crate overview and verify them with `just docs`.
 
 ## Commands
 
 - Run workspace tests with `cargo test`, or filter by test name with `cargo test <name>`.
+- Run `just docs` from the workspace root to build and open Rustdoc for all crates, including private items.
 - Run app commands with `cargo run -p app -- <command>` from the workspace root or `laravel <command>` from `crates/app/`.
 - Format with `cargo fmt` and lint with `cargo clippy --all-targets -- -D warnings`.
 - After changing a checked query or its schema, regenerate the SQLx metadata with `just sqlx-prepare` and verify it with `just sqlx-prepare --check`.

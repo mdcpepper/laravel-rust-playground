@@ -3,6 +3,11 @@
 //! [Registration and invitation](http::handlers) both create accounts without
 //! roles. An invitation keeps the [account](User) pending until the recipient
 //! verifies the address and chooses a password.
+//!
+//! See [`ListUsers`] for a protected HTTP handler and [`InviteUsers`] for
+//! requesting an invitation permit from an authenticated actor. The
+//! [permit guide](../roles/struct.Permit.html) explains what each service
+//! rechecks.
 
 #![cfg_attr(not(test), deny(clippy::missing_errors_doc, clippy::missing_panics_doc))]
 
