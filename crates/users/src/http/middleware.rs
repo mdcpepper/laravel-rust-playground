@@ -27,7 +27,7 @@ impl GuestAttemptLimit {
         slot: Limit::per_hour(1),
     };
 
-    /// Ten staff invitation acceptance attempts per IP per minute.
+    /// Ten invitation acceptance attempts per IP per minute.
     pub(crate) const INVITATION_ACCEPTANCE: Self = Self {
         bucket: "invitation-acceptance",
         attempts: 10,

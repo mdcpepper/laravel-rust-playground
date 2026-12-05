@@ -10,7 +10,7 @@ mod repository;
 #[path = "../database/seeders/mod.rs"]
 pub mod seeders;
 mod service;
-mod staff;
+mod session_auth;
 
 #[cfg(test)]
 mod testing;
@@ -26,8 +26,10 @@ use laravel::{
 };
 
 pub use data::{NewAccount, UserData, UserEmail, UserName, UsersPage};
+pub use invitations::InviteUsers;
 pub use password::AccountPassword;
 pub use service::UsersService;
+pub use session_auth::configure_session_auth;
 pub use user::{ApprovedUsersPage, ListUsers, User, UserFactory, UserPolicy};
 
 /// Registers account routes and storage, including the user and session tables.
@@ -37,19 +39,18 @@ pub struct UsersServiceProvider;
 impl ServiceProvider for UsersServiceProvider {
     fn config(&self, config: &mut Config, _: &Env) {
         ListUsers::PERMISSION.register(config);
+        InviteUsers::PERMISSION.register(config);
     }
 
     fn register(&self, app: &mut Registrar) {
         app.instance(UsersService::default());
+        app.instance(session_auth::SessionUserProvider);
 
         app.migrations().add(laravel::db::migrations!("database/migrations"));
 
         app.routing().api(|route| {
             route
-                .post(
-                    "/staff-invitations/accept",
-                    http::handlers::invitation_acceptances::store,
-                )
+                .post("/invitations/accept", http::handlers::invitation_acceptances::store)
                 .middleware(EncryptCookies::default())
                 .middleware(StartSession)
                 .middleware(GuestAttemptLimit::INVITATION_ACCEPTANCE);
@@ -61,7 +62,7 @@ impl ServiceProvider for UsersServiceProvider {
                 .middleware(GuestAttemptLimit::REGISTRATION);
 
             route
-                .post("/staff", http::handlers::staff::store)
+                .post("/invitations", http::handlers::invitations::store)
                 .middleware(EncryptCookies::default())
                 .middleware(StartSession)
                 .middleware(laravel::http::middleware::PreventRequestForgery::new());

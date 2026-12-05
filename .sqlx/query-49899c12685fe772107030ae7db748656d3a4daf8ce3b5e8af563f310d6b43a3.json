@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH activated AS (\n    UPDATE users\n    SET password = $3, email_verified_at = $2, invitation_accepted_at = $2, updated_at = $2\n    FROM invitations\n    WHERE invitations.token_hash = $1\n        AND invitations.expires_at > $2\n        AND invitations.inviter_id = $4::text\n        AND users.id = $5::text\n        AND users.id = invitations.user_id\n        AND users.email = invitations.email\n        AND users.invitation_accepted_at IS NULL\n    RETURNING users.id\n)\nDELETE FROM invitations\nUSING activated\nWHERE invitations.user_id = activated.id AND invitations.token_hash = $1\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Timestamp",
+        "Varchar",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "49899c12685fe772107030ae7db748656d3a4daf8ce3b5e8af563f310d6b43a3"
+}

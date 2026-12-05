@@ -5,7 +5,6 @@
 Laravel for Rust is a full-stack web framework built for ambitious applications. We believe building software should be a productive, rewarding experience from day one. Laravel gives you everything you need out of the box by handling the foundational pieces of modern web development, such as:
 
 - [Simple, fast routing engine](https://laravel.com/rust/docs/routing).
-- Modern frontends in React or Vue with [Inertia](https://laravel.com/rust/docs/inertia).
 - Expressive [request validation](https://laravel.com/rust/docs/validation).
 - Multiple back-ends for [session](https://laravel.com/rust/docs/session) and [cache](https://laravel.com/rust/docs/cache) storage.
 - Expressive, intuitive [database ORM](https://laravel.com/rust/docs/models).
@@ -19,13 +18,13 @@ Laravel is accessible, powerful, and provides tools required for large, robust a
 
 ## Workspace
 
-The Laravel application in `crates/app` serves the JSON API, configures session authentication, and exposes the health check at `/up`. `crates/users` provides the endpoint for listing users and owns the user migrations. `crates/roles` owns role assignments, permission checks, and the role grant endpoint.
+The Laravel application in `crates/app` serves a JSON-only API, configures session authentication, and exposes the health check at `/up`. `crates/users` provides the endpoint for listing users and owns the user migrations. `crates/roles` owns role assignments, permission checks, and the role grant endpoint.
 
-To add a permission, declare it on the action that requires it, register it in that package’s service provider, and add its key in a package migration. The roles package starts with an empty role catalog. This app creates `staff` and `manager` in its migrations, then grants `users.list` to `staff` and both `roles.grant` and `staff.create` to `manager`.
+To add a permission, declare it on the action that requires it, register it in that package’s service provider, and add its key in a package migration. The app starts with an empty role catalog.
 
 From the repository root, run `cargo test` to test the workspace or `cargo run -p app -- route:list` to list the application's routes.
 
-Staff invitations are stored with the new account. Run `cargo run -p app -- schedule:work` or invoke `schedule:run` every minute to deliver them. Configure `MAIL_MAILER` with a delivery transport such as `resend`. Invitations stay pending when the mailer writes to the application log. Keep the same `APP_KEY` available to the API and scheduler so the scheduler can decrypt queued codes.
+Account invitations created through `POST /api/invitations` are stored with the new account. Recipients accept the emailed code at `POST /api/invitations/accept`. Run `cargo run -p app -- schedule:work` or invoke `schedule:run` every minute to deliver invitations. Configure `MAIL_MAILER` with a delivery transport such as `resend`. Invitation delivery stays queued when a log mailer is configured. Keep the same `APP_KEY` available to the API and scheduler so the scheduler can decrypt queued codes.
 
 ## Local PostgreSQL
 

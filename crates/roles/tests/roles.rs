@@ -4,7 +4,7 @@ mod support;
 
 use laravel::db;
 use laravel::testing::prelude::*;
-use roles::{CreateStaff, GrantRoles, PermissionCatalog, RolesService, RolesServiceProvider};
+use roles::{GrantRoles, PermissionCatalog, RolesService, RolesServiceProvider};
 use support::{TestAccount, allow_role_grants};
 
 /// Runs endpoint tests with roles chosen by the test host.
@@ -24,7 +24,7 @@ async fn package_installs_its_permissions_with_an_empty_role_catalog(app: Applic
 
     let keys = db::table("permissions").order_by("key").pluck::<String>("key").await?;
 
-    assert_eq!(keys, [GrantRoles::PERMISSION.key(), CreateStaff::PERMISSION.key()]);
+    assert_eq!(keys, [GrantRoles::PERMISSION.key()]);
 
     assert_eq!(
         keys,
@@ -62,7 +62,7 @@ async fn granting_roles_requires_the_grant_permission(app: Application) -> larav
         .await
         .assert_forbidden();
 
-    assign_role(&actor, "staff").await?;
+    assign_role(&actor, "reviewers").await?;
 
     app.post(&url).acting_as(&actor).json(&body).await.assert_forbidden();
 
@@ -95,7 +95,7 @@ async fn a_custom_role_with_grant_permission_can_assign_roles(app: Application) 
 
     db::table("roles").insert(db::values! { key: "night-auditor" }).await?;
 
-    for role in ["staff", "manager", "night-auditor"] {
+    for role in ["reviewers", "manager", "night-auditor"] {
         let body = json!({ "role": role });
 
         let assignment = json!({ "user_id": target.id, "role": role });
@@ -145,11 +145,11 @@ async fn managers_cannot_grant_roles_to_themselves(app: Application) -> laravel:
 
     app.post(&url)
         .acting_as(&manager)
-        .json(json!({ "role": "staff" }))
+        .json(json!({ "role": "reviewers" }))
         .await
         .assert_forbidden();
 
-    app.assert_database_missing("user_roles", json!({ "user_id": manager.id, "role": "staff" }))
+    app.assert_database_missing("user_roles", json!({ "user_id": manager.id, "role": "reviewers" }))
         .await;
 
     Ok(())
@@ -186,7 +186,7 @@ async fn grants_require_a_known_role_and_existing_recipient(app: Application) ->
     for missing_recipient in [url.as_str(), "/api/users/42/roles"] {
         app.post(missing_recipient)
             .acting_as(&manager)
-            .json(json!({ "role": "staff" }))
+            .json(json!({ "role": "reviewers" }))
             .await
             .assert_not_found();
     }

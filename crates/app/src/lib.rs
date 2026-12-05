@@ -4,6 +4,7 @@
 
 mod app;
 pub mod config;
+mod console;
 #[path = "../database/seeders/mod.rs"]
 pub mod seeders;
 pub mod testing;

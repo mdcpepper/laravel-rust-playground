@@ -1,88 +1,126 @@
-//! Delivery and retry of staff invitations issued through the HTTP endpoint.
+//! Delivery and retry of user invitations issued through the HTTP endpoint.
 
-use laravel::{config::mail::Resend, db, http::client, testing::prelude::*};
+use laravel::{
+    config::mail::Resend, db, foundation::ApplicationBuilder, http::client, testing::prelude::*, time::Timestamp,
+};
 
 use users::invitations::deliver_pending;
-#[path = "support/staff.rs"]
-mod staff;
-use staff::manager;
+#[path = "support/inviters.rs"]
+mod invite_fixtures;
+#[path = "support/postgres.rs"]
+mod postgres;
+use invite_fixtures::inviter;
 
-/// Uses the actual mail transport against an in-process fake HTTP provider.
-fn mail_app() -> Application {
-    app::testing::configure()
-        .with_config(|config, _| {
-            config.mail.add_mailer("resend", Resend::new("test-key"));
-            config.mail.default = "resend".into();
-        })
-        .create()
+/// Configures the actual mail transport for the test's in-process HTTP provider.
+fn with_resend(builder: ApplicationBuilder) -> ApplicationBuilder {
+    builder.with_config(|config, _| {
+        config.mail.add_mailer("resend", Resend::new("test-key"));
+        config.mail.default = "resend".into();
+    })
 }
 
-/// A provider outage preserves the same invitation and a later attempt delivers its code.
+/// Runs the invitation HTTP request with the test database and mail provider.
+fn mail_app() -> Application {
+    with_resend(app::testing::configure()).create()
+}
+
+/// Starts a delivery worker that reads the committed invitation work.
+fn mail_worker(database_url: &str) -> Application {
+    with_resend(
+        app::configure()
+            .for_testing(env!("CARGO_MANIFEST_DIR"))
+            .with_env("DATABASE_URL", database_url),
+    )
+    .create()
+}
+
+/// A restarted worker retries the same code privately after an earlier provider failure.
 #[laravel::test(app = mail_app)]
-async fn a_mail_failure_retries_the_same_code_only_to_its_recipient(app: Application) -> laravel::Result<()> {
+async fn a_mail_failure_retries_the_same_code_after_restart(app: Application) -> laravel::Result<()> {
     app.freeze_second();
 
-    let http = client::fake().with(
-        "api.resend.com/emails",
-        client::sequence().push(503).push(json!({"id": "sent"})),
-    );
-
-    let manager = manager().await?;
-
+    let http = client::fake();
+    let inviter = inviter().await?;
     let email = "recipient@example.test";
 
     let created = app
-        .post("/api/staff")
-        .acting_as(&manager)
+        .post("/api/invitations")
+        .acting_as(&inviter)
         .json(json!({"name": "Recipient", "email": email}))
         .await;
 
     created.assert_status(201);
+    http.assert_sent_count(0);
+
+    drop(http);
 
     let id = created.json()["id"].as_str().unwrap().to_owned();
+    let now = laravel::now();
+    let expires = now.clone().plus(48.hours()).timestamp();
 
-    let expires = laravel::now().plus(48.hours()).timestamp();
-
-    let stored_expiry = db::table("staff_invitations")
+    let stored_expiry = db::table("invitations")
         .filter(db::col("user_id").eq(&id) & db::col("email").eq(email))
-        .value::<laravel::time::Timestamp>("expires_at")
+        .value::<Timestamp>("expires_at")
         .await?;
 
     assert_eq!(stored_expiry, Some(expires));
 
-    http.assert_sent_count(0);
+    let url = postgres::commit_fixtures().await?;
 
-    assert!(deliver_pending().await.is_err());
+    let worker = mail_worker(&url);
+    worker.travel_to(now.timestamp());
 
-    http.assert_sent_count(1);
-
-    app.travel(5.minutes());
-
-    deliver_pending().await?;
-    deliver_pending().await?;
-
-    http.assert_sent_count(2);
-
-    let attempts: Vec<serde_json::Value> = http.sent().iter().map(|request| request.json().unwrap()).collect();
-
-    assert_eq!(attempts[0]["text"], attempts[1]["text"]);
-    assert_eq!(attempts[1]["to"], json!([email]));
-    assert!(attempts[1].get("cc").is_none() && attempts[1].get("bcc").is_none());
-
-    let code = attempts[1]["text"].as_str().unwrap().lines().last().unwrap();
-
-    assert!(!code.is_empty());
-
-    let matches = db::default_connection()?
-        .query(include_str!("queries/staff_invitation_code_matches.sql"))
-        .bind(code)
-        .bind(id)
-        .scalar::<bool>()
+    let failed: serde_json::Value = worker
+        .scope(async || {
+            let http = client::fake().with("api.resend.com/emails", 503);
+            assert!(deliver_pending().await.is_err());
+            http.assert_sent_count(1);
+            Ok::<_, laravel::Error>(http.sent().first().unwrap().json()?)
+        })
         .await?;
 
-    assert_eq!(matches, Some(true));
+    drop(worker);
 
-    Ok(())
+    let worker = mail_worker(&url);
+
+    worker.travel_to(now.timestamp());
+
+    worker
+        .scope(async || {
+            let http = client::fake().with("api.resend.com/emails", json!({ "id": "sent" }));
+
+            deliver_pending().await?;
+
+            http.assert_sent_count(0);
+
+            worker.travel(5.minutes());
+
+            deliver_pending().await?;
+            deliver_pending().await?;
+
+            http.assert_sent_count(1);
+
+            let sent: serde_json::Value = http.sent().first().unwrap().json()?;
+
+            assert_eq!(failed["text"], sent["text"]);
+            assert_eq!(sent["to"], json!([email]));
+            assert!(sent.get("cc").is_none() && sent.get("bcc").is_none());
+
+            let code = sent["text"].as_str().unwrap().lines().last().unwrap();
+            assert!(!code.is_empty());
+
+            let acknowledged = db::default_connection()?
+                .query(include_str!("queries/invitation_code_matches.sql"))
+                .bind(code)
+                .bind(id)
+                .scalar::<bool>()
+                .await?;
+
+            assert_eq!(acknowledged, Some(true));
+
+            Ok(())
+        })
+        .await
 }
 
 /// Logging mail transports must leave secret invitations available for real delivery.
@@ -90,11 +128,11 @@ async fn a_mail_failure_retries_the_same_code_only_to_its_recipient(app: Applica
 async fn log_mailer_keeps_the_invitation_queued(app: Application) -> laravel::Result<()> {
     let mail = laravel::mail::fake();
 
-    let manager = manager().await?;
+    let inviter = inviter().await?;
 
-    app.post("/api/staff")
-        .acting_as(&manager)
-        .json(json!({"name":"Staff", "email":"new@example.test"}))
+    app.post("/api/invitations")
+        .acting_as(&inviter)
+        .json(json!({"name":"Invitee", "email":"new@example.test"}))
         .await
         .assert_status(201);
 
@@ -103,7 +141,7 @@ async fn log_mailer_keeps_the_invitation_queued(app: Application) -> laravel::Re
     mail.assert_nothing_sent();
 
     assert_eq!(
-        db::table("staff_invitations")
+        db::table("invitations")
             .filter(db::col("encrypted_code").is_not_null())
             .count()
             .await?,

@@ -1,2 +1,2 @@
 SELECT COUNT(*) AS "total!"
-FROM users
+FROM active_users

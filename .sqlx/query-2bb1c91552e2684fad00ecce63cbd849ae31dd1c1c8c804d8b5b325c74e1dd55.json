@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT users.id::text AS \"id!\"\nFROM users\nJOIN invitations ON invitations.user_id = users.id\nWHERE invitations.token_hash = $1\nFOR UPDATE OF users\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "2bb1c91552e2684fad00ecce63cbd849ae31dd1c1c8c804d8b5b325c74e1dd55"
+}

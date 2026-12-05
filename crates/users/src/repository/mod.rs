@@ -1,5 +1,6 @@
 //! Storage for user accounts.
 
+pub(super) mod authentication;
 mod database;
 mod invitations;
 

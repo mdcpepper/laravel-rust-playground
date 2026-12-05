@@ -25,24 +25,6 @@ pub(super) enum Repository {
 }
 
 impl Repository {
-    /// Assigns the approved roles to a newly inserted account.
-    ///
-    /// # Errors
-    ///
-    /// Returns a roles field error for an unknown key, or a database error.
-    pub(super) async fn grant_initial_roles(
-        &self,
-        tx: &mut AnyTransaction<'_>,
-        id: Ulid,
-        roles: &[RoleKey],
-    ) -> laravel::Result<()> {
-        match self {
-            Self::Database => DatabaseRolesRepository::new(tx)?.grant_initial_roles(id, roles).await,
-            #[cfg(test)]
-            Self::Mock(repository) => repository.grant_initial_roles(id, roles),
-        }
-    }
-
     /// Reads the distinct permissions assigned through the account's roles.
     ///
     /// # Errors
@@ -144,9 +126,6 @@ mockall::mock! {
     /// Supplies role lookups and grants for HTTP tests.
     #[derive(Debug)]
     pub(crate) RolesRepository {
-        /// Returns the result of assigning initial roles.
-        pub(crate) fn grant_initial_roles(&self, id: Ulid, roles: &[RoleKey]) -> laravel::Result<()>;
-
         /// Returns the permissions supplied by the account's assignments.
         pub(crate) fn account_permissions(&self, user_id: Ulid) -> laravel::Result<Vec<Permission>>;
 

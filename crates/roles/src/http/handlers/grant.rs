@@ -35,13 +35,13 @@ pub struct GrantRole {
 /// }
 /// ```
 ///
-/// With `roles.grant`, use the recipient’s listed ID in the URL to assign the `staff` role.
+/// With `roles.grant`, use the recipient’s listed ID in the URL to assign a defined role.
 ///
 /// ```http
 /// POST /api/users/01ARZ3NDEKTSV4RRFFQ69G5FAV/roles HTTP/1.1
 /// Content-Type: application/json
 ///
-/// {"role":"staff"}
+/// {"role":"auditor"}
 /// ```
 ///
 /// # Errors
@@ -88,7 +88,7 @@ mod tests {
 
         app.post(format!("/api/users/{}/roles", recipient.id))
             .acting_as(&actor)
-            .json(json!({ "role": "staff" }))
+            .json(json!({ "role": "auditor" }))
             .await
             .assert_status(500)
             .assert_json_missing_path("role");

@@ -1,8 +1,8 @@
 //! Application setup shared by the command-line entry point and tests.
 
-use laravel::{Application, foundation::ApplicationBuilder, model};
+use laravel::{Application, foundation::ApplicationBuilder};
 use roles::RolesServiceProvider;
-use users::{User, UsersServiceProvider};
+use users::{User, UsersServiceProvider, configure_session_auth};
 
 /// Configures the users and roles services, database, authentication, and health route.
 pub fn configure() -> ApplicationBuilder {
@@ -16,9 +16,7 @@ pub fn configure() -> ApplicationBuilder {
         .with_seeders(|seeders, _| {
             seeders.discover("users");
         })
-        .with_auth(|auth, _| {
-            auth.session::<model::Users<User>>();
-        })
+        .with_auth(configure_session_auth)
         .with_routing(|routing, _| {
             routing.health("/up");
         })

@@ -30,6 +30,7 @@ async fn a_guest_registers_one_unverified_roleless_account(app: Application) -> 
 
     assert_eq!(user.name, "Reader");
     assert!(user.email_verified_at.is_none());
+    assert!(user.invitation_accepted_at.is_none());
 
     app.assert_database_count("users", 1).await;
     app.assert_database_count("user_roles", 0).await;
@@ -85,7 +86,7 @@ async fn a_signed_in_caller_keeps_their_session_and_cannot_register(app: Applica
 async fn registration_rejects_unknown_fields(app: Application) {
     for (key, value) in [
         ("roles", json!([])),
-        ("roles", json!(["staff"])),
+        ("roles", json!(["auditors"])),
         ("nickname", json!(null)),
     ] {
         app.post("/api/register")
@@ -159,8 +160,10 @@ async fn registration_accepts_the_name_and_email_length_limits(app: Application)
 async fn an_equivalent_email_preserves_the_existing_account(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().email("Reader@example.test").await?;
 
+    db::table("roles").insert(db::values! { key: "auditors" }).await?;
+
     db::table("user_roles")
-        .insert(db::values! { user_id: user.id, role: "staff" })
+        .insert(db::values! { user_id: user.id, role: "auditors" })
         .await?;
 
     app.post("/api/register")
@@ -171,7 +174,7 @@ async fn an_equivalent_email_preserves_the_existing_account(app: Application) ->
 
     app.assert_database_count("users", 1).await;
 
-    app.assert_database_has("user_roles", json!({ "user_id": user.id, "role": "staff" }))
+    app.assert_database_has("user_roles", json!({ "user_id": user.id, "role": "auditors" }))
         .await;
 
     app.post("/test/login")

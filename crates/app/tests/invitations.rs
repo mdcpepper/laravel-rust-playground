@@ -1,0 +1,265 @@
+//! User invitations through the application API.
+
+use laravel::{model::update, testing::prelude::*};
+
+use roles::GrantRoles;
+use users::{AccountPassword, ListUsers, User, UserFactory};
+
+#[path = "support/login.rs"]
+mod login;
+use login::app_with_login;
+#[path = "support/inviters.rs"]
+mod invite_fixtures;
+use invite_fixtures::{assign_role, inviter};
+
+/// Only an authenticated creator may invite another user.
+#[laravel::test]
+async fn inviting_users_checks_permission_before_validating_fields(app: Application) -> laravel::Result<()> {
+    app.post("/api/invitations").json(json!({})).await.assert_unauthorized();
+
+    let caller = User::factory().create().await?;
+
+    app.post("/api/invitations")
+        .acting_as(&caller)
+        .json(json!({}))
+        .await
+        .assert_forbidden();
+
+    Ok(())
+}
+
+/// Omitted and empty roles create the same kind of pending account and queue its delivery.
+#[laravel::test]
+async fn inviting_users_reserves_roleless_pending_accounts(app: Application) -> laravel::Result<()> {
+    let inviter = inviter().await?;
+
+    for (i, requested) in [None, Some(json!([]))].into_iter().enumerate() {
+        let email = format!("Reader{i}@example.test");
+
+        let mut body = json!({ "name": "  Reader  ", "email": format!(" {email} ") });
+
+        if let Some(roles) = requested {
+            body["roles"] = roles;
+        }
+
+        let created = app.post("/api/invitations").acting_as(&inviter).json(body).await;
+        let invited = User::query().filter(User::email.eq(&email)).first_or_fail().await?;
+
+        created
+            .assert_status(201)
+            .assert_exact_json(json!({ "id": invited.id, "name": "Reader", "email": email, "requested_roles": [] }));
+
+        assert!(invited.invitation_accepted_at.is_none());
+        assert!(invited.email_verified_at.is_none());
+
+        app.assert_database_missing("user_roles", json!({ "user_id": invited.id }))
+            .await;
+
+        app.assert_database_has(
+            "invitations",
+            json!({ "user_id": invited.id, "inviter_id": inviter.id, "email": email }),
+        )
+        .await;
+    }
+
+    Ok(())
+}
+
+/// Creation preserves the inviter’s session and requires request-forgery protection.
+#[laravel::test(app = app_with_login)]
+async fn creation_preserves_the_inviters_session(app: Application) -> laravel::Result<()> {
+    let inviter = inviter().await?;
+
+    let login = app
+        .post("/test/login")
+        .json(json!({"email": inviter.email, "password": UserFactory::PASSWORD}))
+        .await;
+
+    login.assert_ok();
+
+    let body = json!({"name": "Recipient", "email": "recipient@example.test"});
+
+    app.post("/api/invitations")
+        .with_cookies_from(&login)
+        .header("sec-fetch-site", "cross-site")
+        .json(&body)
+        .await
+        .assert_status(419);
+
+    let created = app.post("/api/invitations").with_cookies_from(&login).json(&body).await;
+
+    created.assert_status(201).assert_authenticated_as(&inviter);
+
+    app.post("/api/invitations")
+        .with_cookies_from(&created)
+        .json(json!({"name": "Replacement", "email": " RECIPIENT@Example.Test "}))
+        .await
+        .assert_unprocessable()
+        .assert_invalid(&["email"])
+        .assert_authenticated_as(&inviter);
+
+    app.assert_database_count("invitations", 1).await;
+
+    app.assert_database_has(
+        "users",
+        json!({ "name": "Recipient", "email": "recipient@example.test", "invitation_accepted_at": null }),
+    )
+    .await;
+
+    Ok(())
+}
+
+/// A name, email and optional empty role list are the only accepted fields.
+#[laravel::test]
+async fn inviting_users_reports_invalid_fields_without_creating_accounts(app: Application) -> laravel::Result<()> {
+    let inviter = inviter().await?;
+
+    for (key, value) in [
+        ("name", json!("   ")),
+        ("name", json!("First\0Last")),
+        ("name", json!("界".repeat(256))),
+        ("email", json!("invalid")),
+        ("email", json!(format!("{}@example.test", "x".repeat(242)))),
+        ("roles", json!(["auditor"])),
+        ("roles", json!("manager")),
+        ("roles", json!(null)),
+        ("password", json!(UserFactory::PASSWORD)),
+        ("unknown", json!(null)),
+        ("inviter_id", json!(inviter.id)),
+    ] {
+        let mut body = json!({"name":"Recipient", "email":"recipient@example.test"});
+
+        body[key] = value;
+
+        app.post("/api/invitations")
+            .acting_as(&inviter)
+            .json(body)
+            .await
+            .assert_unprocessable()
+            .assert_invalid(&[key]);
+    }
+
+    app.assert_database_count("users", 1).await;
+    app.assert_database_count("user_roles", 1).await;
+    app.assert_database_count("invitations", 0).await;
+
+    Ok(())
+}
+
+/// A normalized collision with a public registration preserves its credentials and zero roles.
+#[laravel::test(app = app_with_login)]
+async fn inviting_users_cannot_replace_a_public_registrant(app: Application) -> laravel::Result<()> {
+    let inviter = inviter().await?;
+
+    app.post("/api/register")
+        .json(json!({"name": "Reader", "email": "Reader@example.test", "password": UserFactory::PASSWORD}))
+        .await
+        .assert_status(201);
+
+    app.post("/api/invitations")
+        .acting_as(&inviter)
+        .json(json!({"name": "Other", "email": " reader@EXAMPLE.test "}))
+        .await
+        .assert_unprocessable()
+        .assert_invalid(&["email"]);
+
+    app.assert_database_count("users", 2).await;
+    app.assert_database_count("user_roles", 1).await;
+    app.assert_database_count("invitations", 0).await;
+
+    app.post("/test/login")
+        .json(json!({"email": "Reader@example.test", "password": UserFactory::PASSWORD}))
+        .await
+        .assert_ok();
+
+    Ok(())
+}
+
+/// Pending accounts cannot use valid credentials, appear in pagination or receive direct role grants.
+#[laravel::test(app = app_with_login)]
+async fn pending_accounts_are_excluded_from_sign_in_listing_and_role_grants(app: Application) -> laravel::Result<()> {
+    let inviter = inviter().await?;
+
+    assign_role(
+        &inviter,
+        "coordinators",
+        &[ListUsers::PERMISSION, GrantRoles::PERMISSION],
+    )
+    .await?;
+
+    const EMAIL: &str = "pending@example.test";
+
+    app.post("/api/invitations")
+        .acting_as(&inviter)
+        .json(json!({ "name": "Pending invitee", "email": EMAIL }))
+        .await
+        .assert_status(201);
+
+    let mut pending = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?;
+
+    update!(pending {
+        password: AccountPassword::from(UserFactory::PASSWORD)
+    })
+    .await?;
+
+    let credentials = json!({ "email": EMAIL, "password": UserFactory::PASSWORD });
+
+    // Give the pending identity a real session to exercise the guard's session lookup.
+    update!(pending {
+        invitation_accepted_at: laravel::now().timestamp()
+    })
+    .await?;
+
+    let login = app.post("/test/login").json(&credentials).await;
+    login.assert_ok().assert_authenticated_as(&pending);
+
+    update!(pending {
+        invitation_accepted_at: None::<laravel::time::Timestamp>
+    })
+    .await?;
+
+    app.get("/api/users")
+        .with_cookies_from(&login)
+        .await
+        .assert_unauthorized();
+
+    app.post("/test/login")
+        .json(&credentials)
+        .await
+        .assert_unprocessable()
+        .assert_guest();
+
+    let registrant = User::factory().unverified().create().await?;
+
+    let page = app.get("/api/users").acting_as(&inviter).await;
+
+    page.assert_ok()
+        .assert_json_path("total", 2)
+        .assert_json_count_at("data", 2)
+        .assert_json_fragment(json!({ "id": registrant.id, "name": registrant.name, "email": registrant.email }));
+
+    for body in [json!({ "role": "coordinators" }), json!({})] {
+        app.post(format!("/api/users/{}/roles", pending.id))
+            .acting_as(&inviter)
+            .json(body)
+            .await
+            .assert_not_found();
+    }
+
+    app.assert_database_missing("user_roles", json!({ "user_id": pending.id }))
+        .await;
+
+    app.post(format!("/api/users/{}/roles", registrant.id))
+        .acting_as(&inviter)
+        .json(json!({ "role": "coordinators" }))
+        .await
+        .assert_status(201);
+
+    app.assert_database_has(
+        "user_roles",
+        json!({ "user_id": registrant.id, "role": "coordinators" }),
+    )
+    .await;
+
+    Ok(())
+}

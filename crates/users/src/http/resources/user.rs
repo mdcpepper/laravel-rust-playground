@@ -35,7 +35,7 @@ impl From<User> for UserResource {
     }
 }
 
-/// Public account details returned after registering or inviting a user.
+/// Public account details returned after registering a user.
 #[derive(Debug, Serialize)]
 pub(crate) struct CreatedAccount {
     /// The new account's identity.
@@ -44,4 +44,15 @@ pub(crate) struct CreatedAccount {
 
     /// The roles assigned at creation.
     pub(crate) roles: Vec<RoleKey>,
+}
+
+/// Public account details returned after creating an invitation.
+#[derive(Debug, Serialize)]
+pub(crate) struct CreatedInvitation {
+    /// Identity of the pending account and its invitation.
+    #[serde(flatten)]
+    pub(crate) user: UserResource,
+
+    /// Roles requested for activation. This slice supports roleless invitations only.
+    pub(crate) requested_roles: [RoleKey; 0],
 }

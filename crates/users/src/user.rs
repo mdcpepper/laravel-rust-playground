@@ -9,10 +9,10 @@ use laravel::{
     validation::InvalidInput,
 };
 
-use crate::AccountPassword;
+use crate::{AccountPassword, repository::authentication};
 use roles::{Permission, Policy, UserPermissions};
 
-/// A user account that can authenticate with the application.
+/// An account, including accounts pending invitation acceptance.
 #[model]
 #[derive(Authenticatable)]
 pub struct User {
@@ -27,6 +27,9 @@ pub struct User {
 
     /// When the email address was verified, or `None` while unverified.
     pub email_verified_at: Option<Timestamp>,
+
+    /// When this account accepted its invitation, in UTC.
+    pub invitation_accepted_at: Option<Timestamp>,
 
     /// Password hash used to verify login credentials.
     #[serde(skip)]
@@ -50,10 +53,12 @@ impl User {
     ///
     /// Returns a validation error for incorrect credentials, or an error if lookup or login fails.
     pub async fn sign_in(auth: &Auth<Self>, email: &str, password: AccountPassword) -> laravel::Result<()> {
-        let user = Self::query().filter(Self::email.eq(email)).first().await?;
+        let user = authentication::find_login_user(email).await?;
+
         let matches = password
             .matches(user.as_ref().map(|user| user.password.clone()))
             .await?;
+
         let Some(user) = user.filter(|_| matches) else {
             return Err(InvalidInput::new()
                 .with("email", "These credentials do not match our records.")
@@ -112,7 +117,7 @@ impl User {
 /// # use roles::{Permit, RoleKey, RolesService};
 /// # use users::ListUsers;
 /// # async fn grant(service: &RolesService, reader: &Permit<ListUsers>, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-/// service.grant_role(reader, tx, RoleKey::new("staff")).await?;
+/// service.grant_role(reader, tx, RoleKey::new("auditor")).await?;
 /// # Ok(())
 /// # }
 /// ```

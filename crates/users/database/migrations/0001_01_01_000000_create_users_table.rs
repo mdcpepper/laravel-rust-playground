@@ -1,6 +1,6 @@
 use laravel::db::AnyTransaction;
 
-/// Creates the account and session tables used for sign-in.
+/// Creates the account and session tables.
 ///
 /// # Errors
 ///
@@ -12,6 +12,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             table.string("name");
             table.string("email").unique();
             table.timestamp("email_verified_at").nullable();
+            table.timestamp("invitation_accepted_at").nullable();
             table.string("password");
             table.remember_token();
             table.timestamps();

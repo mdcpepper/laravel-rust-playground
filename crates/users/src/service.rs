@@ -1,31 +1,53 @@
-//! Application service for creating and listing user accounts.
+//! Application service for user accounts and invitations.
 
 use laravel::{
     db::{self, AnyTransaction},
     hash::PasswordHash,
     model::FillValue,
     time::ToSpan,
+    validation::Validate,
 };
-use roles::{CreateStaff, Permit, RoleKey, RolesService};
+use roles::Permit;
 
 use crate::{
-    AccountPassword, ListUsers, NewAccount, UserData, UserEmail, UserName, UsersPage,
-    invitations::{Delivery, token_hash},
+    AccountPassword, InviteUsers, ListUsers, NewAccount, UserData, UserEmail, UserName, UsersPage,
+    invitations::{Delivery, invalid_token, token_hash},
     repository::{InvitationRepository, Repository, UsersRepository},
-    staff::CreateStaffInput,
 };
 
 #[cfg(test)]
 use crate::repository::MockUsersRepository;
 
-/// Creates user accounts and lists users for an authorized actor.
+/// Manages user accounts and invitations.
+///
+/// Credential changes belong to the private session provider.
+///
+/// ```compile_fail,E0277
+/// use laravel::auth::UserProvider;
+/// use users::{User, UsersService};
+///
+/// fn session_provider<P: UserProvider<User = User>>() {}
+/// session_provider::<UsersService>();
+/// ```
 #[derive(Debug, Default)]
 pub struct UsersService {
     /// Storage for user accounts.
     repository: Repository,
 
-    /// Storage for staff invitation acceptance and delivery.
+    /// Storage for invitation acceptance and delivery.
     invitations: InvitationRepository,
+}
+
+/// Fields required to reserve a new account for an invitation.
+#[derive(Validate)]
+struct InvitationDetails {
+    /// The invitee's display name.
+    #[validate(required, max_length(255), not_regex(r"\x00"))]
+    name: UserName,
+
+    /// The address that receives the invitation.
+    #[validate(required, email, max_length(254))]
+    email: UserEmail,
 }
 
 impl UsersService {
@@ -58,48 +80,86 @@ impl UsersService {
         self.repository.create(tx, laravel::str::ulid(), account).await
     }
 
-    /// Creates an authorized staff account, its roles and invitation as one write.
+    /// Reserves an email for a roleless pending account and queues private delivery atomically.
+    ///
+    /// A role grant permit cannot authorize an invitation.
+    ///
+    /// ```compile_fail,E0308
+    /// # use roles::{GrantRoles, Permit};
+    /// # use users::UsersService;
+    /// # async fn invite(service: &UsersService, grant: &Permit<GrantRoles>) -> laravel::Result<()> {
+    /// service.invite(grant, "Recipient".into(), "invitee@example.test".into()).await?;
+    /// # Ok(())
+    /// # }
+    /// ```
     ///
     /// # Errors
     ///
-    /// Returns a denial for a revoked permission, a field error for invalid input, or a storage error.
-    pub(crate) async fn create_staff(
+    /// Returns 403 for revoked permission, field errors for invalid details or an equivalent email,
+    /// or a storage or encryption error.
+    pub async fn invite(
         &self,
-        permit: &Permit<CreateStaff>,
-        input: CreateStaffInput,
-    ) -> laravel::Result<(UserData, Vec<RoleKey>)> {
-        let (account, include_manager) = input.into_account()?;
-        let assignments = laravel::resolve::<RolesService>().await?;
+        permit: &Permit<InviteUsers>,
+        name: UserName,
+        email: UserEmail,
+    ) -> laravel::Result<UserData> {
+        let inviter_id = **permit;
 
         db::transaction(async |tx| {
-            let (user, roles) = assignments
-                .grant_initial_staff_roles(permit, tx, include_manager, async |tx, id| {
-                    self.repository.create(tx, id, account).await
-                })
-                .await?;
+            if !InviteUsers::PERMISSION.lock_in(tx, inviter_id).await? {
+                return Err(laravel::abort(403));
+            }
 
-            let now = laravel::now().timestamp();
+            let details = InvitationDetails {
+                name: name.as_str().trim().into(),
+                email: email.as_str().trim().into(),
+            };
 
+            details.validate().await?;
+
+            let account = NewAccount {
+                name: details.name,
+                email: details.email,
+                password: "!".into(),
+            };
+
+            let user = self.create_account(tx, account).await?;
             let delivery = Delivery::new(&user.email)?;
 
             self.invitations
-                .issue(tx, user.id, &delivery, now, now.checked_add(48.hours())?)
+                .issue(tx, user.id, inviter_id, &delivery, laravel::now().timestamp())
                 .await?;
 
-            Ok((user, roles))
+            Ok(user)
         })
         .await
     }
 
-    /// Sets the initial password and verifies the email bound to a pending invitation.
+    /// Activates the pending account using the code sent to its original email.
     ///
     /// # Errors
     ///
     /// Returns a field error for an invalid password or unusable code, or a hashing or storage error.
     pub(crate) async fn accept_invitation(&self, token: &str, password: AccountPassword) -> laravel::Result<()> {
         let password = FillValue::<PasswordHash>::fill(password).await?;
+        let digest = token_hash(token);
 
-        self.invitations.accept(&token_hash(token), &password).await
+        db::transaction(async |tx| {
+            let inviter = self
+                .invitations
+                .find_inviter(tx, &digest)
+                .await?
+                .ok_or_else(invalid_token)?;
+
+            if !InviteUsers::PERMISSION.lock_in(tx, inviter).await?
+                || !self.invitations.accept(tx, &digest, inviter, &password).await?
+            {
+                return Err(invalid_token());
+            }
+
+            Ok(())
+        })
+        .await
     }
 
     /// Sends a batch of due invitations. Failed and interrupted sends become eligible again after five minutes.
@@ -113,12 +173,13 @@ impl UsersService {
         for _ in 0..100 {
             let now = laravel::now().timestamp();
 
-            let Some(delivery) = self.invitations.claim(now, now.checked_add(5.minutes())?).await? else {
+            let Some((delivery, lease_until)) = self.invitations.claim(now, now.checked_add(5.minutes())?).await?
+            else {
                 break;
             };
 
             let result = match delivery.send().await {
-                Ok(()) => self.invitations.mark_delivered(&delivery.token_hash).await,
+                Ok(()) => self.invitations.mark_delivered(&delivery.token_hash, lease_until).await,
                 Err(error) => Err(error),
             };
 
@@ -206,10 +267,8 @@ impl UsersService {
 mod tests {
     use laravel::{db, stream::TryStreamExt, testing::prelude::*};
 
-    use roles::CreateStaff;
-
     use crate::{
-        ListUsers, User, UserFactory,
+        InviteUsers, ListUsers, User, UserFactory,
         invitations::token_hash,
         repository::{InvitationRepository, MockInvitationRepository},
         testing::{acting_user, assign_reader, users_app},
@@ -217,21 +276,15 @@ mod tests {
 
     use super::UsersService;
 
-    /// A rejected invitation insert rolls back the real account and both initial role grants.
+    /// A rejected invitation insert rolls back the pending account and queued work.
     #[laravel::test(app = users_app)]
     async fn an_invitation_write_failure_leaves_no_account_or_delivery(app: Application) -> laravel::Result<()> {
-        let manager = User::factory().create().await?;
+        let inviter = User::factory().create().await?;
 
-        for key in ["staff", "manager"] {
-            db::table("roles").insert(db::values! { key: key }).await?;
-        }
+        assign_reader(&inviter).await?;
 
         db::table("role_permissions")
-            .insert(db::values! { role: "manager", permission: CreateStaff::PERMISSION.key() })
-            .await?;
-
-        db::table("user_roles")
-            .insert(db::values! { user_id: manager.id, role: "manager" })
+            .insert(db::values! { role: "reader", permission: InviteUsers::PERMISSION.key() })
             .await?;
 
         let failure = "Invitation storage unavailable";
@@ -248,16 +301,16 @@ mod tests {
             ..UsersService::default()
         });
 
-        app.post("/api/staff")
-            .acting_as(&manager)
-            .json(json!({ "name": "Blocked", "email": "blocked@example.test", "roles": ["manager"] }))
+        app.post("/api/invitations")
+            .acting_as(&inviter)
+            .json(json!({ "name": "Blocked", "email": "blocked@example.test" }))
             .await
             .assert_status(500)
             .assert_json_path("message", failure);
 
         app.assert_database_count("users", 1).await;
         app.assert_database_count("user_roles", 1).await;
-        app.assert_database_count("staff_invitations", 0).await;
+        app.assert_database_count("invitations", 0).await;
 
         Ok(())
     }
@@ -266,19 +319,23 @@ mod tests {
     #[laravel::test(app = users_app)]
     async fn invitation_acceptance_propagates_a_repository_error(app: Application) {
         let token = "issued-code";
+
         let failure = "Invitation storage unavailable";
+
         let mut invitations = MockInvitationRepository::new();
+
         invitations
-            .expect_accept()
-            .withf(move |digest, _| digest == token_hash(token))
+            .expect_find_inviter()
+            .withf(move |digest| digest == token_hash(token))
             .once()
-            .return_once(move |_, _| Err(laravel::Error::msg(failure)));
+            .return_once(move |_| Err(laravel::Error::msg(failure)));
+
         app.swap(UsersService {
             invitations: InvitationRepository::Mock(invitations),
             ..UsersService::default()
         });
 
-        app.post("/api/staff-invitations/accept")
+        app.post("/api/invitations/accept")
             .json(json!({ "token": token, "password": UserFactory::PASSWORD }))
             .await
             .assert_status(500)

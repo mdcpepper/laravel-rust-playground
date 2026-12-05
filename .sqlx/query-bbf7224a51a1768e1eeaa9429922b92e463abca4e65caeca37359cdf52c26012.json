@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT inviter_id::text\nFROM invitations\nWHERE token_hash = $1 AND expires_at > $2\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "inviter_id",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Timestamp"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "bbf7224a51a1768e1eeaa9429922b92e463abca4e65caeca37359cdf52c26012"
+}

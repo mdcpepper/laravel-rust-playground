@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT COUNT(*) AS \"total!\"\nFROM users\n",
+  "query": "SELECT COUNT(*) AS \"total!\"\nFROM active_users\n",
   "describe": {
     "columns": [
       {
@@ -17,5 +17,5 @@
       null
     ]
   },
-  "hash": "c669a62bdafec0c60f0a9832d0c55581ed43f64912d67509d7dd83bc4da43836"
+  "hash": "ffe8b2c989fff259f505ba0f2e8b26d98af261650153e3b8d6fe65686a1e523d"
 }

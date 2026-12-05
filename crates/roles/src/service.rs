@@ -7,7 +7,7 @@ use laravel::{
     str::Ulid,
 };
 
-use super::{CreateStaff, GrantRoles, Permission, Permit, RoleGrantData, RoleKey, repository::Repository};
+use super::{GrantRoles, Permission, Permit, RoleGrantData, RoleKey, repository::Repository};
 
 #[cfg(test)]
 use super::repository::MockRolesRepository;
@@ -20,50 +20,6 @@ pub struct RolesService {
 }
 
 impl RolesService {
-    /// Grants initial staff roles to the account inserted by `create`.
-    /// Locks the creator's permission before calling `create` with a fresh ID
-    /// so the caller cannot target an existing account.
-    ///
-    /// Staff creation requires its own permit even when the caller already holds a role-grant permit.
-    ///
-    /// ```compile_fail,E0308
-    /// # use laravel::db::AnyTransaction;
-    /// # use roles::{GrantRoles, Permit, RolesService};
-    /// # async fn create(service: &RolesService, tx: &mut AnyTransaction<'_>, grant: &Permit<GrantRoles>) -> laravel::Result<()> {
-    /// service.grant_initial_staff_roles(grant, tx, false, async |_, _| Ok(())).await?;
-    /// # Ok(())
-    /// # }
-    /// ```
-    ///
-    /// # Errors
-    ///
-    /// Returns 403 for a revoked permission, a field error for an unknown role, or a creation or storage error.
-    pub async fn grant_initial_staff_roles<T>(
-        &self,
-        permit: &Permit<CreateStaff>,
-        tx: &mut AnyTransaction<'_>,
-        include_manager: bool,
-        create: impl AsyncFnOnce(&mut AnyTransaction<'_>, Ulid) -> laravel::Result<T>,
-    ) -> laravel::Result<(T, Vec<RoleKey>)> {
-        if !self.lock_permission_in(tx, **permit, CreateStaff::PERMISSION).await? {
-            return Err(laravel::abort(403));
-        }
-
-        let id = laravel::str::ulid();
-
-        let account = create(tx, id).await?;
-
-        let mut roles = vec![RoleKey::new("staff")];
-
-        if include_manager {
-            roles.push(RoleKey::new("manager"));
-        }
-
-        self.repository.grant_initial_roles(tx, id, &roles).await?;
-
-        Ok((account, roles))
-    }
-
     /// Resolves the distinct permissions supplied by the account's current roles.
     ///
     /// # Errors
@@ -145,7 +101,7 @@ impl RolesService {
     /// # use laravel::db::AnyTransaction;
     /// # use roles::{GrantRoles, RoleKey, RolesService};
     /// # async fn grant(service: &RolesService, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-    /// service.grant_role(&GrantRoles::PERMISSION, tx, RoleKey::new("staff")).await?;
+    /// service.grant_role(&GrantRoles::PERMISSION, tx, RoleKey::new("reviewers")).await?;
     /// # Ok(())
     /// # }
     /// ```
@@ -190,7 +146,7 @@ mod tests {
     use laravel::{db, http::StatusCode, routing::Params, testing::prelude::*};
 
     use crate::{
-        CreateStaff, GrantRoles, RoleKey,
+        GrantRoles, RoleKey,
         permit::acting_user,
         repository::MockRolesRepository,
         testing::{TestAccount, VIEW_REPORTS, allow_role_grants, roles_app, roles_app_with_manager},
@@ -211,41 +167,6 @@ mod tests {
 
         let mut tx = db::begin().await?;
         VIEW_REPORTS.require_in(&mut tx, actor_id).await
-    }
-
-    /// A failed permission lock stops staff creation before the account is written.
-    #[laravel::test(app = roles_app)]
-    async fn a_permission_lock_failure_stops_staff_creation(app: Application) -> laravel::Result<()> {
-        let actor = acting_user(TestAccount::new());
-        let mut repository = MockRolesRepository::new();
-        repository
-            .expect_account_permissions()
-            .return_once(|_| Ok(vec![CreateStaff::PERMISSION]));
-        repository
-            .expect_lock_permission()
-            .with(
-                mockall::predicate::eq(actor.user().id),
-                mockall::predicate::eq(CreateStaff::PERMISSION),
-            )
-            .return_once(|_, _| Err(laravel::abort(503)));
-        let service = app.swap(RolesService::with_repository(repository));
-
-        let permit = actor.permit::<CreateStaff>(()).await?;
-        let mut tx = db::begin().await?;
-        let mut created = false;
-        let result = service
-            .grant_initial_staff_roles(&permit, &mut tx, false, async |_, _| {
-                created = true;
-                Ok(())
-            })
-            .await;
-
-        assert_eq!(
-            result.err().map(|error| error.status()),
-            Some(StatusCode::SERVICE_UNAVAILABLE)
-        );
-        assert!(!created, "account creation must wait for the permission lock");
-        Ok(())
     }
 
     /// Each assigned role contributes its permissions once, and an unknown key fails the whole lookup.
@@ -360,7 +281,7 @@ mod tests {
         allow_role_grants("manager").await?;
         let service = app.resolve::<RolesService>().await;
 
-        for role in ["manager", "staff"] {
+        for role in ["manager", "reviewers"] {
             db::table("user_roles")
                 .insert(db::values! { user_id: manager.id, role: role })
                 .await?;
@@ -431,13 +352,13 @@ mod tests {
         assert_eq!(removed.rows_affected(), 1);
 
         let denied = service
-            .grant_role(&delegate_permit, &mut grant, RoleKey::new("staff"))
+            .grant_role(&delegate_permit, &mut grant, RoleKey::new("reviewers"))
             .await;
 
         assert_eq!(denied.err().map(|error| error.status()), Some(StatusCode::FORBIDDEN));
 
         let assignment = service
-            .grant_role(&manager_permit, &mut grant, RoleKey::new("staff"))
+            .grant_role(&manager_permit, &mut grant, RoleKey::new("reviewers"))
             .await?;
 
         assert!(assignment.created, "manager still supplies roles.grant");
@@ -469,13 +390,13 @@ mod tests {
             .await?;
 
         let service = app.resolve::<RolesService>().await;
-        let result = db::transaction(async |tx| service.grant_role(&permit, tx, RoleKey::new("staff")).await).await;
+        let result = db::transaction(async |tx| service.grant_role(&permit, tx, RoleKey::new("reviewers")).await).await;
 
         assert_eq!(result.err().map(|e| e.status()), Some(StatusCode::FORBIDDEN));
 
         app.post(format!("/api/users/{}/roles", target.id))
             .acting_as(&actor)
-            .json(json!({ "role": "staff" }))
+            .json(json!({ "role": "reviewers" }))
             .await
             .assert_forbidden();
 
@@ -509,7 +430,9 @@ mod tests {
 
         let mut grant = db::begin().await?;
 
-        service.grant_role(&permit, &mut grant, RoleKey::new("staff")).await?;
+        service
+            .grant_role(&permit, &mut grant, RoleKey::new("reviewers"))
+            .await?;
 
         let revocable = db::default_connection()?
             .outside_transaction()
@@ -526,7 +449,7 @@ mod tests {
             .lock_for_update()
             .skip_locked();
 
-        assert_eq!(revocable.clone().pluck::<String>("role").await?, ["staff"]);
+        assert_eq!(revocable.clone().pluck::<String>("role").await?, ["reviewers"]);
 
         assert!(
             mapping.clone().pluck::<String>("permission").await?.is_empty(),
@@ -537,7 +460,7 @@ mod tests {
 
         assert_eq!(
             revocable.order_by("role").pluck::<String>("role").await?,
-            ["manager", "staff"]
+            ["manager", "reviewers"]
         );
 
         assert_eq!(

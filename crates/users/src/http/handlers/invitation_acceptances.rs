@@ -1,4 +1,4 @@
-//! Guest acceptance of a staff invitation.
+//! Guest acceptance of an invitation.
 
 use laravel::prelude::*;
 

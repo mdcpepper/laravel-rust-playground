@@ -6,8 +6,8 @@ The root is a virtual Cargo workspace.
 
 | Crate | Responsibility |
 | --- | --- |
-| `crates/app/` | Hosts the API. `src/app.rs` composes providers, auth, routing, and middleware. Application configuration lives in `src/config/`, commands and schedules in `src/console/`, and application-wide role grants in `database/migrations/`. |
-| `crates/users/` | Owns accounts, registration, user listing, staff creation, and invitations, together with their endpoints and migrations. |
+| `crates/app/` | Hosts the API. `src/app.rs` composes providers, auth, routing, and middleware. Application configuration lives in `src/config/`, commands and schedules in `src/console/`, and infrastructure migrations in `database/migrations/`. |
+| `crates/users/` | Owns accounts, registration, user listing, and invitations, together with their endpoints and migrations. |
 | `crates/roles/` | Owns role assignments, the permission catalog, authorization permits, and the role-grant endpoint. |
 | `crates/kernel/` | Holds infrastructure shared by domain crates, such as the PostgreSQL transaction adapter in `src/database.rs`. |
 
@@ -28,7 +28,7 @@ The root is a virtual Cargo workspace.
 
 ### Authorization and persistence
 
-- Declare each permission as a `PERMISSION` constant on the action, register it in the owning provider, and add its key in a forward package migration. Define application roles and their default grants in app migrations. Authorize against permission keys so custom and renamed roles work.
+- Declare each permission as a `PERMISSION` constant on the action, register it in the owning provider, and add its key in a forward package migration. Fresh installs have an empty role catalog and grant no permissions to accounts. Use explicit role fixtures in tests. Authorize against permission keys so custom and renamed roles work.
 - Require an action-specific `Permit<P>` for protected operations exposed across crates. Bind it to the approved actor and target. Recheck permission in the transaction that uses it, and lock the supporting grant for protected writes. On protected endpoints, return authorization denials before field-validation errors.
 - Pass one `&mut AnyTransaction<'_>` through writes that must succeed together. If external delivery must survive a restart, store the pending work in that transaction, deliver after commit, and record completion after acknowledgement.
 - Enforce uniqueness and referential integrity in PostgreSQL. Translate expected constraint violations into field errors or HTTP statuses and propagate unexpected storage errors. Keep reusable SQL in the owning crate's `database/queries/`. For checked SQLx queries, borrow the existing transaction with `kernel::database::postgres_transaction`.

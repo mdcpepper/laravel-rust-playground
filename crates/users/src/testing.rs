@@ -1,9 +1,9 @@
 //! Application configuration shared by the resource tests.
 
-use laravel::{Application, db, model::Users};
+use laravel::{Application, db};
 use roles::RolesServiceProvider;
 
-use crate::{ListUsers, User, UsersServiceProvider};
+use crate::{ListUsers, User, UsersServiceProvider, configure_session_auth};
 
 #[path = "../tests/support/actor.rs"]
 mod actor;
@@ -17,9 +17,7 @@ pub(crate) fn users_app() -> Application {
             providers.add(UsersServiceProvider);
             providers.add(RolesServiceProvider::for_user::<User>());
         })
-        .with_auth(|auth, _| {
-            auth.session::<Users<User>>();
-        })
+        .with_auth(configure_session_auth)
         .with_routing(|routing, _| {
             routing.web(actor::routes);
         })

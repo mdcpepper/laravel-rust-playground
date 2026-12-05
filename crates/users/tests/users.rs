@@ -35,31 +35,15 @@ async fn users_without_roles_cannot_list_users(app: Application) -> laravel::Res
     Ok(())
 }
 
-/// Installing the packages leaves the staff listing grant to the host application.
+/// A role with no listing permission confers no access to the list.
 #[laravel::test(app = domain_app)]
-async fn staff_membership_alone_does_not_grant_access_in_a_package_host(app: Application) -> laravel::Result<()> {
-    let staff = User::factory().create().await?;
+async fn role_membership_alone_does_not_grant_users_list(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
 
-    assign_new_role(&staff, "staff").await?;
+    assign_new_role(&user, "reviewers").await?;
 
     app.get("/api/users")
-        .acting_as(&staff)
-        .await
-        .assert_forbidden()
-        .assert_json_missing_path("data");
-
-    Ok(())
-}
-
-/// A manager needs a separate permission to list users.
-#[laravel::test(app = domain_app)]
-async fn managers_without_staff_membership_cannot_list_users(app: Application) -> laravel::Result<()> {
-    let manager = User::factory().create().await?;
-
-    assign_new_role(&manager, "manager").await?;
-
-    app.get("/api/users")
-        .acting_as(&manager)
+        .acting_as(&user)
         .await
         .assert_forbidden()
         .assert_json_missing_path("data");

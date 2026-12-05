@@ -4,6 +4,7 @@
 /target
 
 # Local environment
+/crates/app/node_modules/
 .env
 /.cargo/config.local.toml
 /.scratch

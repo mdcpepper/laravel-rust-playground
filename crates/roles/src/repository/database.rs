@@ -28,25 +28,6 @@ impl<'tx, 'conn> DatabaseRolesRepository<'tx, 'conn> {
         })
     }
 
-    /// Writes the initial role assignments for the new account in the caller's transaction.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error for an absent role and propagates other database errors.
-    pub(super) async fn grant_initial_roles(&mut self, id: Ulid, roles: &[RoleKey]) -> laravel::Result<()> {
-        for role in roles {
-            let grant = sqlx::query_file!("database/queries/grant_initial_role.sql", id.to_string(), role.as_str())
-                .execute(&mut *self.tx.native().await?)
-                .await?;
-
-            if grant.rows_affected() == 0 {
-                laravel::validation::invalid!(roles => "The selected role is invalid.");
-            }
-        }
-
-        Ok(())
-    }
-
     /// Reads the distinct permissions supplied by the account's assignments.
     ///
     /// # Errors
@@ -101,6 +82,17 @@ impl<'tx, 'conn> DatabaseRolesRepository<'tx, 'conn> {
             // A concurrent transfer can move roles.grant to another assignment before we lock it.
             if granted || !actor.has(GrantRoles::PERMISSION) {
                 let permit = Permit::<GrantRoles>::issue(&actor, recipient).await?;
+
+                let recipient = sqlx::query_file_scalar!(
+                    "database/queries/lock_grant_recipient.sql",
+                    permit.recipient_id.to_string()
+                )
+                .fetch_optional(&mut *self.tx.native().await?)
+                .await?;
+
+                if recipient.is_none() {
+                    return Err(laravel::abort(404));
+                }
 
                 return Ok(LockedGrant {
                     tx: self.tx,

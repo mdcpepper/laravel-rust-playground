@@ -4,26 +4,6 @@ use laravel::{auth::Authorizable, routing::Params, str::Ulid};
 
 use crate::{Permission, Policy, RoleKey, RolePolicy, UserPermissions};
 
-/// Authorizes the initial role grants for a newly invited staff account.
-#[derive(Debug)]
-pub struct CreateStaff;
-
-impl CreateStaff {
-    /// Permission required to create staff and assign their initial roles.
-    pub const PERMISSION: Permission = Permission::new("staff.create");
-}
-
-impl Policy for CreateStaff {
-    type Input = ();
-    type Target = Ulid;
-
-    async fn authorize(actor: &UserPermissions, (): ()) -> laravel::Result<Ulid> {
-        actor.authorize(RolePolicy::has_permission, Self::PERMISSION).await?;
-
-        Ok(actor.id())
-    }
-}
-
 /// The assignment returned after granting a role to an account.
 #[derive(Debug)]
 pub struct RoleGrantData {

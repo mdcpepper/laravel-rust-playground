@@ -37,7 +37,7 @@ async fn manager_roles() -> laravel::Result<()> {
 
     db::table("roles").insert(db::values! { key: "delegates" }).await?;
 
-    for role in ["staff", "manager"] {
+    for role in ["reviewers", "manager"] {
         db::table("user_roles")
             .insert(db::values! { user_id: manager.id, role: role })
             .await?;

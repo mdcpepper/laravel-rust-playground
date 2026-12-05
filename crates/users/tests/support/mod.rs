@@ -5,10 +5,9 @@ use laravel::{
     auth::Auth,
     db::{self, values},
     foundation::ApplicationBuilder,
-    model::Users,
 };
 use roles::RolesServiceProvider;
-use users::{AccountPassword, ListUsers, User, UserFactory, UsersServiceProvider};
+use users::{AccountPassword, ListUsers, User, UserFactory, UsersServiceProvider, configure_session_auth};
 
 mod actor;
 pub(super) use actor::acting_user;
@@ -51,9 +50,7 @@ fn configure() -> ApplicationBuilder {
             providers.add(UsersServiceProvider);
             providers.add(RolesServiceProvider::for_user::<User>());
         })
-        .with_auth(|auth, _| {
-            auth.session::<Users<User>>();
-        })
+        .with_auth(configure_session_auth)
         .refresh_database()
         .with_env("SESSION_DRIVER", "database")
         .with_routing(|routing, _| {

@@ -22,7 +22,7 @@ use laravel::{
     str::Ulid,
 };
 
-pub use data::{CreateStaff, GrantRoles, Permission, PermissionCatalog, RoleGrantData, RoleKey, RolePolicy};
+pub use data::{GrantRoles, Permission, PermissionCatalog, RoleGrantData, RoleKey, RolePolicy};
 pub use http::authorized::Authorized;
 pub use permit::{ActingUser, Permit, Policy, UserPermissions};
 pub use service::RolesService;
@@ -36,6 +36,9 @@ pub struct RolesServiceProvider {
 
 impl RolesServiceProvider {
     /// Uses the application's authenticated account model for role checks.
+    ///
+    /// The host supplies a `users` table with a ULID key and a lockable `role_grant_recipients` view
+    /// exposing the IDs of accounts eligible for direct grants.
     #[must_use]
     pub fn for_user<U: Authenticatable<Id = Ulid>>() -> Self {
         Self {
@@ -53,7 +56,6 @@ impl RolesServiceProvider {
 impl ServiceProvider for RolesServiceProvider {
     fn config(&self, config: &mut Config, _: &Env) {
         GrantRoles::PERMISSION.register(config);
-        CreateStaff::PERMISSION.register(config);
     }
 
     fn register(&self, app: &mut Registrar) {

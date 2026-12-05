@@ -1,6 +1,6 @@
 use laravel::db::AnyTransaction;
 
-/// Registers the listing permission before the host's staff grant migration.
+/// Registers the listing permission in the permission catalog.
 ///
 /// # Errors
 ///

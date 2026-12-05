@@ -2,9 +2,10 @@
 
 use kernel::database::postgres_transaction;
 use laravel::{
-    db::AnyTransaction,
+    db::{self, AnyTransaction},
     str::Ulid,
     stream::{StreamExt, TryStreamExt, empty, try_stream},
+    time::Timestamp,
     validation::InvalidInput,
 };
 use sqlx::types::time::{OffsetDateTime, PrimitiveDateTime};
@@ -106,4 +107,19 @@ impl UsersRepository for DatabaseUsersRepository {
             total,
         })
     }
+}
+
+/// Encodes UTC at the connection's configured precision, matching Laravel's timestamp bindings.
+///
+/// # Errors
+///
+/// Returns an error if the connection or timestamp cannot be represented.
+pub(super) fn timestamp(value: Timestamp) -> laravel::Result<PrimitiveDateTime> {
+    let precision = db::default_connection()?.configuration().time_precision.min(6);
+    let step = 10_i128.pow(u32::from(9 - precision));
+    let nanos = value.as_nanosecond();
+
+    let utc = OffsetDateTime::from_unix_timestamp_nanos(nanos - nanos.rem_euclid(step))?;
+
+    Ok(PrimitiveDateTime::new(utc.date(), utc.time()))
 }

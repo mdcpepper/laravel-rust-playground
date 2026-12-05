@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE staff_invitations\nSET deliver_at = $1\nWHERE user_id = (\n    SELECT user_id\n    FROM staff_invitations\n    WHERE deliver_at <= $2 AND expires_at > $2\n    ORDER BY deliver_at, user_id\n    LIMIT 1\n    FOR UPDATE SKIP LOCKED\n)\nRETURNING token_hash, email, encrypted_code AS \"encrypted_code!\"\n",
+  "query": "UPDATE invitations\nSET deliver_at = $1\nWHERE user_id = (\n    SELECT user_id\n    FROM invitations\n    WHERE deliver_at <= $2 AND expires_at > $2\n    ORDER BY deliver_at, user_id\n    LIMIT 1\n    FOR UPDATE SKIP LOCKED\n)\nRETURNING token_hash, email, deliver_at AS \"lease_until!\", encrypted_code AS \"encrypted_code!\"\n",
   "describe": {
     "columns": [
       {
@@ -9,7 +9,7 @@
         "type_info": "Bytea",
         "origin": {
           "Table": {
-            "table": "staff_invitations",
+            "table": "invitations",
             "name": "token_hash"
           }
         }
@@ -20,18 +20,29 @@
         "type_info": "Varchar",
         "origin": {
           "Table": {
-            "table": "staff_invitations",
+            "table": "invitations",
             "name": "email"
           }
         }
       },
       {
         "ordinal": 2,
+        "name": "lease_until!",
+        "type_info": "Timestamp",
+        "origin": {
+          "Table": {
+            "table": "invitations",
+            "name": "deliver_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
         "name": "encrypted_code!",
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "staff_invitations",
+            "table": "invitations",
             "name": "encrypted_code"
           }
         }
@@ -46,8 +57,9 @@
     "nullable": [
       false,
       false,
+      true,
       true
     ]
   },
-  "hash": "c483e60ad52441ecdc4ece6cea93c60d1a4efc81f34218eb57213c23e83a7e1a"
+  "hash": "80aef86000810aa6626b9c043da104685c3ac059ad11a008dd4faf03f020f5a6"
 }

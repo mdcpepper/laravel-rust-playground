@@ -1,11 +1,11 @@
-//! Guest acceptance of staff invitations delivered after staff creation.
+//! Guest acceptance of roleless account invitations sent by email.
 
 use std::time::Duration;
 
 use laravel::{
     db::{
         self,
-        sqlx::{self, ConnectOptions, PgPool, Postgres},
+        sqlx::{self, PgPool, Postgres},
     },
     mail,
     model::update,
@@ -15,14 +15,16 @@ use users::{User, UserFactory, invitations::deliver_pending};
 
 #[path = "support/login.rs"]
 mod login;
+#[path = "support/postgres.rs"]
+mod postgres;
 
-#[path = "support/staff.rs"]
-mod staff;
+#[path = "support/inviters.rs"]
+mod invite_fixtures;
 
 /// Acceptance endpoint used by the recipient.
-const ACCEPT: &str = "/api/staff-invitations/accept";
+const ACCEPT: &str = "/api/invitations/accept";
 
-/// Recipient of a staff invitation.
+/// Recipient of an account invitation.
 const EMAIL: &str = "recipient@example.test";
 
 /// Enables the mail fake to capture delivery and the test session guard to check sign-in.
@@ -32,15 +34,18 @@ fn invitation_app() -> Application {
         .create()
 }
 
-/// Creates a staff account over HTTP and reads the code delivered to its recipient.
+/// Issues an account invitation and reads the code delivered to its recipient.
 async fn invite(app: &Application) -> laravel::Result<String> {
+    invite_as(app, &invite_fixtures::inviter().await?).await
+}
+
+/// Issues an invitation using a specific inviter.
+async fn invite_as(app: &Application, inviter: &User) -> laravel::Result<String> {
     let mail = mail::fake();
 
-    let manager = staff::manager().await?;
-
-    app.post("/api/staff")
-        .acting_as(&manager)
-        .json(json!({ "name": "Recipient", "email": EMAIL, "roles": ["manager"] }))
+    app.post("/api/invitations")
+        .acting_as(inviter)
+        .json(json!({ "name": "Recipient", "email": EMAIL }))
         .await
         .assert_status(201);
 
@@ -59,10 +64,15 @@ async fn accept(app: &Application, token: &str, password: &str) -> TestResponse 
         .await
 }
 
-/// Accepting verifies the invited email and keeps staff privileges available for a separate sign-in.
+/// Accepting verifies the invited email and permits a separate sign-in as a roleless account.
 #[laravel::test(app = invitation_app)]
 async fn a_guest_accepts_the_emailed_code_and_then_signs_in(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+
     let code = invite(&app).await?;
+
+    app.travel(1.hours());
+
     let password = format!(" {} ", "界".repeat(126));
 
     let accepted = accept(&app, &code, &password).await;
@@ -74,7 +84,15 @@ async fn a_guest_accepts_the_emailed_code_and_then_signs_in(app: Application) ->
         .assert_unauthorized();
 
     let user = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?;
+
     assert!(user.email_verified_at.is_some());
+    assert_eq!(user.invitation_accepted_at, Some(laravel::now().timestamp()));
+
+    app.assert_database_missing("invitations", json!({ "user_id": user.id }))
+        .await;
+
+    app.assert_database_missing("user_roles", json!({ "user_id": user.id }))
+        .await;
 
     let login = app
         .post("/test/login")
@@ -83,13 +101,13 @@ async fn a_guest_accepts_the_emailed_code_and_then_signs_in(app: Application) ->
 
     login.assert_ok().assert_authenticated_as(&user);
 
-    app.get("/api/users").with_cookies_from(&login).await.assert_ok();
+    app.get("/api/users").with_cookies_from(&login).await.assert_forbidden();
 
-    app.post("/api/staff")
+    app.post("/api/invitations")
         .with_cookies_from(&login)
         .json(json!({ "name": "Colleague", "email": "colleague@example.test" }))
         .await
-        .assert_status(201);
+        .assert_forbidden();
 
     Ok(())
 }
@@ -210,12 +228,83 @@ async fn expired_and_unknown_codes_leave_the_account_inactive(app: Application) 
     let user = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?;
 
     assert!(user.email_verified_at.is_none());
+    assert!(user.invitation_accepted_at.is_none());
 
     app.post("/test/login")
         .json(json!({ "email": EMAIL, "password": UserFactory::PASSWORD }))
         .await
         .assert_unprocessable()
         .assert_guest();
+
+    Ok(())
+}
+
+/// A revoked inviter cannot activate the account, and deleting that inviter leaves the same token error.
+#[laravel::test(app = invitation_app)]
+async fn acceptance_requires_the_original_inviters_current_permission(app: Application) -> laravel::Result<()> {
+    let inviter = invite_fixtures::inviter().await?;
+    let code = invite_as(&app, &inviter).await?;
+    let unknown = accept(&app, "unknown", UserFactory::PASSWORD).await;
+
+    unknown.assert_unprocessable().assert_invalid(&["token"]);
+
+    db::table("user_roles")
+        .filter(db::col("user_id").eq(inviter.id))
+        .delete()
+        .await?;
+
+    accept(&app, &code, UserFactory::PASSWORD)
+        .await
+        .assert_unprocessable()
+        .assert_exact_json(unknown.json());
+
+    inviter.delete().await?;
+
+    accept(&app, &code, UserFactory::PASSWORD)
+        .await
+        .assert_unprocessable()
+        .assert_exact_json(unknown.json());
+
+    app.assert_database_has(
+        "users",
+        json!({ "email": EMAIL, "invitation_accepted_at": null, "email_verified_at": null }),
+    )
+    .await;
+
+    app.assert_database_has("invitations", json!({ "email": EMAIL, "inviter_id": null }))
+        .await;
+
+    Ok(())
+}
+
+/// A code issued for an account requires it to remain pending.
+#[laravel::test(app = invitation_app)]
+async fn an_existing_account_cannot_be_activated_again(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+
+    let code = invite(&app).await?;
+
+    let mut recipient = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?;
+
+    let accepted_at = laravel::now().timestamp();
+
+    update!(recipient {
+        invitation_accepted_at: accepted_at
+    })
+    .await?;
+
+    accept(&app, &code, UserFactory::PASSWORD)
+        .await
+        .assert_unprocessable()
+        .assert_invalid(&["token"]);
+
+    let user = User::find_or_fail(recipient.id).await?;
+
+    assert!(user.email_verified_at.is_none());
+    assert_eq!(user.invitation_accepted_at, Some(accepted_at));
+
+    app.assert_database_has("invitations", json!({ "user_id": recipient.id }))
+        .await;
 
     Ok(())
 }
@@ -251,12 +340,12 @@ async fn the_code_requires_both_the_original_account_and_its_email(app: Applicat
             .assert_guest();
     }
 
-    app.assert_database_count("staff_invitations", 1).await;
+    app.assert_database_count("invitations", 1).await;
 
     Ok(())
 }
 
-/// Two HTTP requests waiting on the same invitation can activate its account only once.
+/// Two HTTP requests waiting on the same pending account can activate its account only once.
 #[laravel::test(app = invitation_app)]
 async fn concurrent_acceptances_allow_only_the_winning_password(fixture: Application) -> laravel::Result<()> {
     let code = invite(&fixture).await?;
@@ -266,19 +355,14 @@ async fn concurrent_acceptances_allow_only_the_winning_password(fixture: Applica
     app.scope(async || {
         let pool = db::default_connection()?.typed::<Postgres>()?.native_pool().await?;
 
-        let mut lock = pool.begin().await?;
+        let lock = lock_invited_account(&pool).await?;
 
-        sqlx::query("SELECT user_id FROM staff_invitations WHERE email = $1 FOR UPDATE")
-            .bind(EMAIL)
-            .fetch_one(&mut *lock)
-            .await?;
-
-        let first = "first staff password";
-        let second = "second staff password";
+        let first = "first invitation password";
+        let second = "second invitation password";
 
         let (first_response, second_response, released) =
             tokio::join!(accept(&app, &code, first), accept(&app, &code, second), async {
-                wait_for_both_requests(&pool).await?;
+                wait_for_blocked_requests(&pool, 2).await?;
 
                 Ok::<_, laravel::Error>(lock.commit().await?)
             });
@@ -310,10 +394,57 @@ async fn concurrent_acceptances_allow_only_the_winning_password(fixture: Applica
             .assert_unprocessable()
             .assert_guest();
 
+        let recipient = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?;
+
         app.post("/test/login")
             .json(json!({ "email": EMAIL, "password": winner }))
             .await
-            .assert_ok();
+            .assert_ok()
+            .assert_authenticated_as(&recipient);
+
+        app.assert_database_missing("user_roles", json!({ "user_id": recipient.id }))
+            .await;
+
+        Ok(())
+    })
+    .await
+}
+
+/// A code that expires while acceptance waits on the account lock leaves the account pending.
+#[laravel::test(app = invitation_app)]
+async fn acceptance_rechecks_expiry_after_waiting_for_the_account(fixture: Application) -> laravel::Result<()> {
+    fixture.freeze_second();
+
+    let code = invite(&fixture).await?;
+    let expires_at = laravel::now().plus(48.hours()).timestamp();
+    let app = app_with_committed_invitation().await?;
+
+    app.travel_to(expires_at.checked_sub(1.seconds())?);
+
+    app.scope(async || {
+        let pool = db::default_connection()?.typed::<Postgres>()?.native_pool().await?;
+        let lock = lock_invited_account(&pool).await?;
+
+        let (response, released) = tokio::join!(accept(&app, &code, UserFactory::PASSWORD), async {
+            wait_for_blocked_requests(&pool, 1).await?;
+            app.travel_to(expires_at);
+            Ok::<_, laravel::Error>(lock.commit().await?)
+        });
+
+        released?;
+
+        response
+            .assert_unprocessable()
+            .assert_invalid(&["token"])
+            .assert_guest();
+
+        let recipient = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?;
+
+        assert!(recipient.email_verified_at.is_none());
+        assert!(recipient.invitation_accepted_at.is_none());
+
+        app.assert_database_has("invitations", json!({ "user_id": recipient.id }))
+            .await;
 
         Ok(())
     })
@@ -322,18 +453,9 @@ async fn concurrent_acceptances_allow_only_the_winning_password(fixture: Applica
 
 /// Makes the fixture visible to independent HTTP transactions on Laravel's leased test database.
 async fn app_with_committed_invitation() -> laravel::Result<Application> {
-    let slot = db::default_connection()?.typed::<Postgres>()?.native_pool().await?;
-
-    // Laravel rebuilds the leased database on its next use when a test commits its fixture.
-    let mut fixture_connection = slot.acquire().await?;
-
-    sqlx::query("COMMIT").execute(&mut *fixture_connection).await?;
-
-    fixture_connection.close().await?;
-
     let builder = app::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
-        .with_env("DATABASE_URL", slot.connect_options().to_url_lossy().to_string())
+        .with_env("DATABASE_URL", postgres::commit_fixtures().await?)
         .with_env("CACHE_STORE", "memory");
 
     let app = login::with_login(builder).create();
@@ -343,8 +465,20 @@ async fn app_with_committed_invitation() -> laravel::Result<Application> {
     Ok(app)
 }
 
-/// Waits until both HTTP requests have reached PostgreSQL and are contending for the locked row.
-async fn wait_for_both_requests(pool: &PgPool) -> laravel::Result<()> {
+/// Holds the invitee row so independently submitted acceptances have to wait.
+async fn lock_invited_account(pool: &PgPool) -> laravel::Result<sqlx::Transaction<'static, Postgres>> {
+    let mut lock = pool.begin().await?;
+
+    sqlx::query("SELECT id FROM users WHERE email = $1 FOR UPDATE")
+        .bind(EMAIL)
+        .fetch_one(&mut *lock)
+        .await?;
+
+    Ok(lock)
+}
+
+/// Waits for the expected number of requests to block on the leased database.
+async fn wait_for_blocked_requests(pool: &PgPool, expected: i64) -> laravel::Result<()> {
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             let waiting = sqlx::query_scalar::<_, i64>(
@@ -354,7 +488,7 @@ async fn wait_for_both_requests(pool: &PgPool) -> laravel::Result<()> {
             .fetch_one(pool)
             .await?;
 
-            if waiting == 2 {
+            if waiting == expected {
                 return Ok(());
             }
 

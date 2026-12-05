@@ -2,9 +2,13 @@
 
 use laravel::{auth::Auth, db, testing::prelude::*};
 use roles::{GrantRoles, PermissionCatalog};
-use users::{AccountPassword, ListUsers, User, UserFactory};
+use users::{AccountPassword, InviteUsers, ListUsers, User, UserFactory};
 
-/// The installed providers declare exactly the permissions in the migrated database.
+#[path = "support/roles.rs"]
+mod role_fixtures;
+use role_fixtures::assign_role;
+
+/// A fresh install has the declared permissions and no role definitions, permissions granted to roles, or assignments.
 #[laravel::test]
 async fn permission_catalog_matches_installed_packages(app: Application) -> laravel::Result<()> {
     let catalog = app.config().section::<PermissionCatalog>();
@@ -12,6 +16,19 @@ async fn permission_catalog_matches_installed_packages(app: Application) -> lara
     let stored = db::table("permissions").order_by("key").pluck::<String>("key").await?;
 
     assert_eq!(stored, catalog.keys().collect::<Vec<_>>());
+
+    assert_eq!(
+        stored,
+        [
+            GrantRoles::PERMISSION.key(),
+            InviteUsers::PERMISSION.key(),
+            ListUsers::PERMISSION.key()
+        ]
+    );
+
+    for table in ["roles", "role_permissions", "user_roles"] {
+        app.assert_database_empty(table).await;
+    }
 
     Ok(())
 }
@@ -22,19 +39,39 @@ async fn the_api_host_exposes_its_health_check(app: Application) {
     app.get("/up").await.assert_ok();
     app.get("/").await.assert_not_found();
     app.get("/api/version").await.assert_not_found();
+
+    app.post("/api/staff").json(json!({})).await.assert_not_found();
+    app.post("/api/staff-invitations/accept")
+        .json(json!({}))
+        .await
+        .assert_not_found();
+
+    app.post("/api/invitations").json(json!({})).await.assert_unauthorized();
 }
 
 /// A signed-in manager can list accounts and grant a role using the recipient's listed ID.
 #[laravel::test(app = app_with_login)]
 async fn a_manager_grants_a_role_using_the_listed_account_id(app: Application) -> laravel::Result<()> {
     let manager = User::factory().create().email("manager@example.com").await?;
-    let recipient = User::factory().create().email("recipient@example.com").await?;
 
-    for role in ["staff", "manager"] {
-        db::table("user_roles")
-            .insert(db::values! { user_id: manager.id, role: role })
-            .await?;
-    }
+    let recipient = User::factory()
+        .unverified()
+        .create()
+        .email("recipient@example.com")
+        .await?;
+
+    assign_role(
+        &manager,
+        "coordinators",
+        &[ListUsers::PERMISSION, GrantRoles::PERMISSION],
+    )
+    .await?;
+
+    db::table("roles").insert(db::values! { key: "readers" }).await?;
+
+    db::table("role_permissions")
+        .insert(db::values! { role: "readers", permission: ListUsers::PERMISSION.key() })
+        .await?;
 
     let login = app.post("/test/login").await;
     login.assert_ok();
@@ -57,25 +94,26 @@ async fn a_manager_grants_a_role_using_the_listed_account_id(app: Application) -
     let grants = format!("/api/users/{id}/roles");
 
     app.post(&grants)
-        .json(json!({ "role": "staff" }))
+        .json(json!({ "role": "readers" }))
         .await
         .assert_unauthorized();
 
     app.post(&grants)
         .with_cookies_from(&login)
         .header("sec-fetch-site", "cross-site")
-        .json(json!({ "role": "manager" }))
+        .json(json!({ "role": "coordinators" }))
         .await
         .assert_status(419);
 
     app.post(&grants)
         .with_cookies_from(&login)
-        .json(json!({ "role": "staff" }))
+        .json(json!({ "role": "readers" }))
         .await
         .assert_status(201);
 
-    app.assert_database_has("user_roles", json!({ "user_id": recipient.id, "role": "staff" }))
+    app.assert_database_has("user_roles", json!({ "user_id": recipient.id, "role": "readers" }))
         .await;
+
     app.get("/api/users").acting_as(&recipient).await.assert_ok();
 
     Ok(())
@@ -90,9 +128,9 @@ async fn granted_permissions_follow_a_role_through_rename_and_revocation(app: Ap
 
     let grant = format!("/api/users/{}/roles", target.id);
 
-    db::table("user_roles")
-        .insert(db::values! { user_id: manager.id, role: "manager" })
-        .await?;
+    assign_role(&manager, "delegates", &[GrantRoles::PERMISSION]).await?;
+
+    db::table("roles").insert(db::values! { key: "readers" }).await?;
 
     db::table("roles").insert(db::values! { key: "operators" }).await?;
 
@@ -135,7 +173,7 @@ async fn granted_permissions_follow_a_role_through_rename_and_revocation(app: Ap
 
     app.post(&grant)
         .acting_as(&delegate)
-        .json(json!({ "role": "staff" }))
+        .json(json!({ "role": "readers" }))
         .await
         .assert_status(201);
 
@@ -146,7 +184,7 @@ async fn granted_permissions_follow_a_role_through_rename_and_revocation(app: Ap
 
     app.post(&grant)
         .acting_as(&delegate)
-        .json(json!({ "role": "manager" }))
+        .json(json!({ "role": "coordinators" }))
         .await
         .assert_forbidden();
 

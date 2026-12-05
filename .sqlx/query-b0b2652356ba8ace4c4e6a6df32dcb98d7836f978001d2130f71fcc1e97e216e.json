@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE users\nSET remember_token = $2\nWHERE id = $1::text\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Varchar"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b0b2652356ba8ace4c4e6a6df32dcb98d7836f978001d2130f71fcc1e97e216e"
+}
