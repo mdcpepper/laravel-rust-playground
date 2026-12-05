@@ -9,9 +9,9 @@ use crate::{
 
 mod database;
 
-pub(super) use database::DatabaseRolesRepository;
 #[cfg(test)]
 pub(super) use database::MockDatabaseRolesRepository as MockRolesRepository;
+pub(super) use database::{DatabaseRolesRepository, insert_assignment};
 
 /// Reads and writes role policy and assignments in the caller's transaction.
 pub trait RolesRepository: Send + Sync + 'static {
@@ -81,6 +81,17 @@ pub trait RolesRepository: Send + Sync + 'static {
         tx: &mut AnyTransaction<'_>,
         actor_id: Ulid,
         permission: Permission,
+    ) -> impl Future<Output = laravel::Result<bool>> + Send;
+
+    /// Locks the recipient in the caller's transaction and reports whether the account is eligible.
+    ///
+    /// # Errors
+    ///
+    /// Returns a storage error if the lookup or lock fails.
+    fn lock_recipient(
+        &self,
+        tx: &mut AnyTransaction<'_>,
+        id: Ulid,
     ) -> impl Future<Output = laravel::Result<bool>> + Send;
 
     /// Checks the grant against locked assignments and writes in the same transaction.

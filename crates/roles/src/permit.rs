@@ -122,6 +122,7 @@ pub trait Policy: Sized + Send + Sync + 'static {
 /// In a protected write, [lock a supporting grant](Permission::lock_in)
 /// and proceed only on `true`. PostgreSQL holds locks on the account's
 /// assignment and its role-to-permission mapping through commit or rollback.
+/// A role grant also locks the matching direct rule on that same assigned role.
 /// A concurrent revocation of that grant must wait once the locks are held.
 /// For a protected read, [recheck permission](Permission::require_in) in the
 /// same transaction. A read already in progress may finish after revocation.

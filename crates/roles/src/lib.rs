@@ -11,7 +11,9 @@
 //!
 //! A session identifies the actor. To decide whether that actor may assign a
 //! role, the grant policy checks both the actor's permissions and the proposed
-//! recipient. Even an actor with `roles.grant` must choose someone else.
+//! recipient. The actor must hold one role with both `roles.grant` and a
+//! direct grant rule for the requested key. An explicit self-rule allows
+//! assigning that role to another account. Direct self-grants are forbidden.
 //!
 //! Follow the [permit guide](Permit) to carry that decision from a request
 //! into a transaction. See [`Policy`] for how a domain package defines an

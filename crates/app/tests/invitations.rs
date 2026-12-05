@@ -187,6 +187,10 @@ async fn pending_accounts_are_excluded_from_sign_in_listing_and_role_grants(app:
     )
     .await?;
 
+    laravel::db::table("role_grant_rules")
+        .insert(laravel::db::values! {source: "coordinators", target: "coordinators"})
+        .await?;
+
     const EMAIL: &str = "pending@example.test";
 
     app.post("/api/invitations")

@@ -26,8 +26,8 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, Service<R>> {
     /// `GET /api/roles` returns `200` with an array of role definitions sorted by key.
     ///
     /// Requires a signed-in account with `roles.manage`. Each definition
-    /// contains `key`, `name` and a sorted `permissions` array. Roles with
-    /// no permissions are included.
+    /// contains `key`, `name`, and the sorted sets `permissions` and `grantable_roles`.
+    /// Follow a target key in this catalog to inspect its permissions and onward grant rules.
     ///
     /// # Errors
     ///
@@ -44,30 +44,33 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, Service<R>> {
 
     /// `POST /api/roles` creates an unassigned role and returns `201` with its definition.
     ///
-    /// Requires a signed-in account with `roles.manage`. All three fields
-    /// are required. For a host that declares `users.list`, this request
+    /// Requires a signed-in account with `roles.manage`. Supply a key, name
+    /// and permissions. The optional `grantable_roles` defaults to an empty set.
+    /// For a host that declares `users.list`, this request
     /// and its response have the same JSON body.
     ///
     /// ```json
     /// {
     ///   "key": "night-auditors",
     ///   "name": "Night auditors",
-    ///   "permissions": ["users.list"]
+    ///   "permissions": ["users.list"],
+    ///   "grantable_roles": []
     /// }
     /// ```
     ///
     /// The key is unique and immutable. It starts with an ASCII letter or digit
     /// and may also contain dots, hyphens and underscores. Keys and display names
     /// have a 255-character limit. Names must be nonblank and free of control characters.
-    /// The response sorts and deduplicates `permissions`. An empty array is valid.
+    /// Both arrays are sorted and deduplicated in the response. Grant targets must
+    /// exist or be the role being created. Rules take effect when the source supplies `roles.grant`.
     ///
     /// # Errors
     ///
     /// - `401` for guests or `403` without permission, before field errors.
     /// - `419` if the request fails the CSRF check.
-    /// - `422` for invalid or unknown fields, a duplicate key or an undeclared permission.
+    /// - `422` for invalid or unknown fields, a duplicate key, an undeclared permission or an unknown target.
     ///
-    /// A storage failure rolls back the definition and its permission mappings.
+    /// A storage failure rolls back the definition, permission mappings and grant rules.
     pub(crate) async fn store(
         manager: AuthorizedUser<U, ManageRoles, R>,
         service: Inject<Service<R>>,
@@ -83,11 +86,10 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, Service<R>> {
     /// `PATCH /api/roles/{role}` returns `200` with the updated definition.
     ///
     /// Requires a signed-in account with `roles.manage`. Use the stable key
-    /// in the URL. Both `name` and `permissions` are optional and follow
-    /// the [creation rules](Self::store). Omitted fields stay unchanged.
-    /// A supplied array replaces the whole set. Send `{"permissions":[]}`
-    /// to clear it. The response includes `key`, `name` and sorted, distinct
-    /// `permissions`.
+    /// in the URL. The optional `name`, `permissions` and `grantable_roles`
+    /// fields follow the [creation rules](Self::store). Omitted fields stay
+    /// unchanged. A supplied array replaces its set. Send `{"grantable_roles":[]}`
+    /// to clear all outgoing rules. The response contains the complete definition.
     ///
     /// Existing sessions see the changes on their next request. Removing your
     /// last grant of `roles.manage` ends your access to the management endpoints.

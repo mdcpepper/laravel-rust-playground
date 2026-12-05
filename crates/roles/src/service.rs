@@ -91,6 +91,8 @@ impl<R: RolesRepository> Service<R> {
             .section::<PermissionCatalog>()
             .select(role.permissions)?;
 
+        role.grantable_roles.sort_unstable();
+        role.grantable_roles.dedup();
         self.repository.create(tx, &role).await?;
 
         Ok(role)
@@ -212,8 +214,8 @@ impl<R: RolesRepository> Service<R> {
 
     /// Assigns a role to the permit's recipient in the caller's transaction.
     ///
-    /// Rechecks the actor's `roles.grant` permission and locks a supporting
-    /// assignment and permission mapping. The recipient must still be eligible
+    /// Locks an actor assignment, its `roles.grant` mapping and its direct rule
+    /// for the requested key. The recipient must still be eligible
     /// and the role must exist. A repeat grant succeeds with `created = false`.
     /// The caller controls commit or rollback.
     ///
@@ -337,6 +339,7 @@ mod tests {
                 &edit,
                 Ok(RoleChanges {
                     name: Present("Restored".into()),
+                    grantable_roles: laravel::validation::Sometimes::Missing,
                     permissions: Present(vec!["roles.manage".into()]),
                 }),
             )
@@ -350,6 +353,7 @@ mod tests {
                 Ok(crate::data::RoleDefinition {
                     key: RoleKey::new("other"),
                     name: "Other".into(),
+                    grantable_roles: vec![],
                     permissions: vec![],
                 }),
             )
@@ -529,6 +533,11 @@ mod tests {
         let target = TestAccount::persist().await?;
 
         allow_role_grants("manager").await?;
+
+        db::table("role_grant_rules")
+            .insert(db::values! {source: "manager", target: "manager"})
+            .await?;
+
         let service = app.resolve::<RolesService>().await;
 
         for role in ["manager", "reviewers"] {
@@ -557,7 +566,7 @@ mod tests {
         Ok(())
     }
 
-    /// A concurrent revocation invalidates only permits whose last supporting role lost the permission.
+    /// Revoking a rule invalidates an issued permit unless another assigned role still authorizes the key.
     #[laravel::test(app = roles_app_with_manager)]
     async fn grants_recheck_remaining_roles_after_concurrent_revocation(app: Application) -> laravel::Result<()> {
         let delegate = TestAccount::persist().await?;
@@ -579,8 +588,7 @@ mod tests {
 
         let mut writer = PgConnection::connect_with(&pool.connect_options()).await?;
 
-        sqlx::query("INSERT INTO role_permissions (role, permission) VALUES ('delegates', $1) ON CONFLICT DO NOTHING")
-            .bind(GrantRoles::PERMISSION.key())
+        sqlx::query("INSERT INTO role_grant_rules (source, target) VALUES ('delegates', 'reviewers')")
             .execute(&mut writer)
             .await?;
 
@@ -596,8 +604,7 @@ mod tests {
 
         let mut grant = db::begin().await?;
 
-        let removed = sqlx::query("DELETE FROM role_permissions WHERE role = 'delegates' AND permission = $1")
-            .bind(GrantRoles::PERMISSION.key())
+        let removed = sqlx::query("DELETE FROM role_grant_rules WHERE source = 'delegates' AND target = 'reviewers'")
             .execute(&mut writer)
             .await?;
 
@@ -608,6 +615,14 @@ mod tests {
             .await;
 
         assert_eq!(denied.err().map(|error| error.status()), Some(StatusCode::FORBIDDEN));
+
+        grant
+            .scope(async |_| {
+                app.assert_database_missing("user_roles", json!({"user_id": target.id}))
+                    .await;
+                Ok(())
+            })
+            .await?;
 
         let assignment = service
             .grant_role(&manager_permit, &mut grant, RoleKey::new("reviewers"))
@@ -626,6 +641,10 @@ mod tests {
         let target = TestAccount::persist().await?;
 
         allow_role_grants("manager").await?;
+
+        db::table("role_grant_rules")
+            .insert(db::values! {source: "manager", target: "reviewers"})
+            .await?;
 
         db::table("user_roles")
             .insert(db::values! { user_id: actor.id, role: "manager" })
@@ -701,6 +720,18 @@ mod tests {
             .lock_for_update()
             .skip_locked();
 
+        let rule = db::default_connection()?
+            .outside_transaction()
+            .table("role_grant_rules")
+            .filter(db::col("source").eq("manager"))
+            .lock_for_update()
+            .skip_locked();
+
+        assert!(
+            rule.clone().pluck::<String>("target").await?.is_empty(),
+            "direct rule should be locked"
+        );
+
         assert_eq!(revocable.clone().pluck::<String>("role").await?, ["reviewers"]);
 
         assert!(
@@ -709,6 +740,8 @@ mod tests {
         );
 
         grant.rollback().await?;
+
+        assert_eq!(rule.pluck::<String>("target").await?, ["reviewers"]);
 
         assert_eq!(
             revocable.order_by("role").pluck::<String>("role").await?,

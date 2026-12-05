@@ -20,8 +20,8 @@ pub struct RoleGrantData {
 /// The actor and recipient approved for a role grant.
 ///
 /// The actor must have `roles.grant` and the recipient must be someone
-/// else. The service checks recipient eligibility and the requested role
-/// key in the transaction that writes the assignment.
+/// else. In the write transaction, the service checks the recipient and
+/// locks an assigned role with both the permission and a direct rule for the requested key.
 ///
 /// # Start with the authenticated actor
 ///

@@ -57,6 +57,12 @@ async fn manager_roles() -> laravel::Result<()> {
         .insert(db::values! { key: "delegates", name: "delegates" })
         .await?;
 
+    db::table("role_grant_rules")
+        .insert(db::values! {source: "manager", target: "reviewers"})
+        .await?;
+
+    allow_role_grants("delegates").await?;
+
     for role in ["reviewers", "manager"] {
         db::table("user_roles")
             .insert(db::values! { user_id: manager.id, role: role })

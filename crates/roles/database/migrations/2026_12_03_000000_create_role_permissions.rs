@@ -1,6 +1,7 @@
 use laravel::db::AnyTransaction;
 
-/// Creates the permission catalog and registers the permission for granting roles.
+/// Installs permission mappings, directed grant rules and the view of qualifying
+/// assignment paths shared by grant checks and catalog queries.
 ///
 /// # Errors
 ///
@@ -13,6 +14,16 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
              permission VARCHAR(255) REFERENCES permissions(key) ON UPDATE CASCADE ON DELETE CASCADE,
              PRIMARY KEY (role, permission)
          );
+         CREATE TABLE role_grant_rules (
+             source VARCHAR(255) REFERENCES roles(key) ON UPDATE CASCADE ON DELETE CASCADE,
+             target VARCHAR(255) REFERENCES roles(key) ON UPDATE CASCADE ON DELETE CASCADE,
+             PRIMARY KEY (source, target)
+         );
+         CREATE VIEW role_grant_paths AS
+             SELECT ur.user_id, ur.role AS source, rule.target
+             FROM user_roles ur
+             JOIN role_permissions rp ON rp.role = ur.role AND rp.permission = 'roles.grant'
+             JOIN role_grant_rules rule ON rule.source = ur.role;
          INSERT INTO permissions VALUES ('roles.grant')",
     )
     .unprepared()

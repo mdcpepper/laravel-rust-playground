@@ -135,14 +135,16 @@ async fn managers_create_and_list_runtime_roles(app: Application) -> laravel::Re
 
     let definition = json!({
         "key": "Audit.team_7-west", "name": "Équipe d’audit",
-        "permissions": ["reports.view", "roles.manage"]
+        "permissions": ["reports.view", "roles.manage"],
+        "grantable_roles": ["Audit.team_7-west", "curators"]
     });
 
     app.post("/api/roles")
         .acting_as(&actor)
         .json(json!({
             "key": "Audit.team_7-west", "name": "Équipe d’audit",
-            "permissions": ["roles.manage", "reports.view", "roles.manage"]
+            "permissions": ["roles.manage", "reports.view", "roles.manage"],
+            "grantable_roles": ["curators", "Audit.team_7-west", "curators"]
         }))
         .await
         .assert_status(201)
@@ -162,8 +164,8 @@ async fn managers_create_and_list_runtime_roles(app: Application) -> laravel::Re
         .assert_ok()
         .assert_exact_json(json!([
             definition,
-            { "key": "curators", "name": "Curators", "permissions": ["roles.manage"] },
-            empty
+            { "key": "curators", "name": "Curators", "permissions": ["roles.manage"], "grantable_roles": [] },
+            {"key":"visitors","name":"Visitors","permissions":[],"grantable_roles":[]}
         ]));
 
     let target = TestAccount::persist().await?;
@@ -200,7 +202,9 @@ async fn managers_edit_their_own_role_without_changing_its_key(app: Application)
             .json(patch)
             .await
             .assert_ok()
-            .assert_exact_json(json!({"key":"curators", "name":"Editors", "permissions":expected}));
+            .assert_exact_json(
+                json!({"key":"curators", "name":"Editors", "permissions":expected,"grantable_roles":[]}),
+            );
     }
 
     app.patch(url)
@@ -222,6 +226,12 @@ async fn managers_edit_their_own_role_without_changing_its_key(app: Application)
 async fn rejected_edits_preserve_the_original_policy(app: Application) -> laravel::Result<()> {
     let actor = policy_manager().await?;
 
+    app.patch("/api/roles/curators")
+        .acting_as(&actor)
+        .json(json!({"grantable_roles":["curators"]}))
+        .await
+        .assert_ok();
+
     for (field, value) in [
         ("key", json!("other")),
         ("actor_id", json!(actor.id)),
@@ -234,6 +244,11 @@ async fn rejected_edits_preserve_the_original_policy(app: Application) -> larave
         ("permissions", json!({})),
         ("permissions", json!({"0":"roles.manage"})),
         ("permissions", json!(["roles.manage", "undeclared"])),
+        ("grantable_roles", json!(["curators", "missing"])),
+        ("grantable_roles", json!(["bad\0key"])),
+        ("grantable_roles", json!({"0":"curators"})),
+        ("grantable_roles", json!([42])),
+        ("grantable_roles", json!(null)),
     ] {
         let mut patch = json!({ "name": "Changed", "permissions": ["reports.view"] });
         patch[field] = value;
@@ -257,7 +272,7 @@ async fn rejected_edits_preserve_the_original_policy(app: Application) -> larave
         .await
         .assert_ok()
         .assert_exact_json(json!([
-            { "key": "curators", "name": "Curators", "permissions": ["roles.manage"] }
+            { "key": "curators", "name": "Curators", "permissions": ["roles.manage"], "grantable_roles": ["curators"] }
         ]));
 
     app.assert_database_has("user_roles", json!({"user_id":actor.id, "role":"curators"}))
@@ -293,7 +308,7 @@ async fn failed_permission_writes_roll_back_the_whole_definition(app: Applicatio
         .await
         .assert_ok()
         .assert_exact_json(json!([
-            { "key": "curators", "name": "Curators", "permissions": ["roles.manage"] }
+            { "key": "curators", "name": "Curators", "permissions": ["roles.manage"], "grantable_roles": [] }
         ]));
 
     app.assert_database_has("user_roles", json!({"user_id":actor.id, "role":"curators"}))
@@ -363,6 +378,8 @@ async fn invalid_role_definitions_report_field_errors(app: Application) -> larav
         ("permissions", json!({})),
         ("permissions", json!({"0":"reports.view"})),
         ("permissions", json!(null)),
+        ("grantable_roles", json!(["audit", "missing"])),
+        ("grantable_roles", json!({})),
         ("user_id", json!(actor.id)),
     ] {
         let mut input = valid.clone();
@@ -428,7 +445,7 @@ async fn granting_roles_requires_the_grant_permission(app: Application) -> larav
     Ok(())
 }
 
-/// An actor with roles.grant can grant each role, including on a retry.
+/// An actor can grant each configured target, including on a retry.
 #[laravel::test(app = roles_app)]
 async fn a_custom_role_with_grant_permission_can_assign_roles(app: Application) -> laravel::Result<()> {
     let actor = TestAccount::persist().await?;
@@ -452,6 +469,9 @@ async fn a_custom_role_with_grant_permission_can_assign_roles(app: Application) 
         .await?;
 
     for role in ["reviewers", "manager", "night-auditor"] {
+        db::table("role_grant_rules")
+            .insert(db::values! {source: "delegates", target: role})
+            .await?;
         let body = json!({ "role": role });
 
         let assignment = json!({ "user_id": target.id, "role": role });
@@ -479,6 +499,78 @@ async fn a_custom_role_with_grant_permission_can_assign_roles(app: Application) 
 
     app.assert_database_count("user_roles", 4).await;
 
+    Ok(())
+}
+
+/// A grantor needs a direct edge from the same role that supplies assignment authority.
+#[laravel::test(app = management_app)]
+async fn only_direct_rules_on_an_authorizing_role_allow_assignments(app: Application) -> laravel::Result<()> {
+    let manager = policy_manager().await?;
+    let grantor = TestAccount::persist().await?;
+    let first = TestAccount::persist().await?;
+    let second = TestAccount::persist().await?;
+
+    for (key, permissions, targets) in [
+        ("readers", vec![], vec![]),
+        ("leads", vec!["roles.grant"], vec!["leads", "readers"]),
+        ("agents", vec!["roles.grant"], vec!["leads"]),
+        ("trainees", vec![], vec!["readers"]),
+    ] {
+        app.post("/api/roles")
+            .acting_as(&manager)
+            .json(json!({"key":key,"name":key,"permissions":permissions,"grantable_roles":targets}))
+            .await
+            .assert_status(201);
+    }
+
+    assign_role(&grantor, "agents").await?;
+    assign_role(&grantor, "trainees").await?;
+    assign_role(&grantor, "readers").await?;
+    let url = format!("/api/users/{}/roles", first.id);
+
+    app.post(&url)
+        .acting_as(&grantor)
+        .json(json!({"role":"readers"}))
+        .await
+        .assert_forbidden();
+    app.assert_database_missing("user_roles", json!({"user_id":first.id}))
+        .await;
+
+    app.patch("/api/roles/leads")
+        .acting_as(&manager)
+        .json(json!({"name":"Team leads","grantable_roles":["agents","leads","readers"]}))
+        .await
+        .assert_ok();
+    app.post(&url)
+        .acting_as(&grantor)
+        .json(json!({"role":"leads"}))
+        .await
+        .assert_status(201);
+    app.post(format!("/api/users/{}/roles", second.id))
+        .acting_as(&first)
+        .json(json!({"role":"leads"}))
+        .await
+        .assert_status(201);
+    app.post(&url)
+        .acting_as(&first)
+        .json(json!({"role":"leads"}))
+        .await
+        .assert_forbidden();
+
+    app.patch("/api/roles/agents")
+        .acting_as(&manager)
+        .json(json!({"grantable_roles":[]}))
+        .await
+        .assert_ok();
+    app.post(&url)
+        .acting_as(&grantor)
+        .json(json!({"role":"leads"}))
+        .await
+        .assert_forbidden();
+    app.assert_database_has("user_roles", json!({"user_id":first.id,"role":"leads"}))
+        .await;
+    app.assert_database_has("user_roles", json!({"user_id":second.id,"role":"leads"}))
+        .await;
     Ok(())
 }
 

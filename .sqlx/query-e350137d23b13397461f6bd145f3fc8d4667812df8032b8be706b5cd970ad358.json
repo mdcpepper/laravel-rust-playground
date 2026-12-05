@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH removed AS (\n    DELETE FROM role_grant_rules WHERE source = $1 AND target <> ALL($2::text[])\n)\nINSERT INTO role_grant_rules (source, target)\nSELECT $1, unnest($2::text[])\nON CONFLICT (source, target) DO NOTHING\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e350137d23b13397461f6bd145f3fc8d4667812df8032b8be706b5cd970ad358"
+}

@@ -14,7 +14,7 @@ use crate::{GrantRoles, Permission, Policy, UserPermissions};
 
 /// Stable identifier used by role routes and assignments. Renaming a role
 /// changes only its display name.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, laravel::Newtype, sqlx::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, laravel::Newtype, sqlx::Type)]
 #[serde(transparent)]
 #[sqlx(transparent)]
 pub struct RoleKey(String);
@@ -53,8 +53,13 @@ pub struct RoleDefinition {
     pub name: String,
 
     /// Required selection, stored as distinct permission keys in lexical order.
-    #[validate(present, PermissionArray)]
+    #[validate(present, KeyArray)]
     pub permissions: Vec<String>,
+
+    /// Direct targets this role may grant when it also supplies `roles.grant`.
+    #[serde(default)]
+    #[validate(KeyArray)]
+    pub grantable_roles: Vec<RoleKey>,
 }
 
 impl RoleDefinition {
@@ -165,20 +170,30 @@ pub struct RoleChanges {
     pub name: Sometimes<String>,
 
     /// Replacement selection, including an empty set to remove all permissions.
-    #[validate(PermissionArray)]
+    #[validate(KeyArray)]
     pub permissions: Sometimes<Vec<String>>,
+
+    /// Replacement targets. Omission preserves the role’s current rules.
+    #[validate(KeyArray)]
+    pub grantable_roles: Sometimes<Vec<RoleKey>>,
 }
 
-/// Prevents the form decoder from treating an empty JSON object as a request to clear permissions.
-struct PermissionArray;
+/// Requires a supplied selection to be a JSON array of string keys, including for an empty set.
+struct KeyArray;
 
-impl ValidationRule for PermissionArray {
+impl ValidationRule for KeyArray {
     fn validate(&self, field: &Field<'_>) -> impl Future<Output = Result<(), RuleError>> + Send {
-        ready(if field.value.is_some_and(|value| value.as_array().is_some()) {
-            Ok(())
-        } else {
-            Err(field.reject("The permissions field must be an array."))
-        })
+        ready(
+            if field.value.is_none_or(|value| {
+                value
+                    .as_array()
+                    .is_some_and(|keys| keys.iter().all(|key| key.as_str().is_some()))
+            }) {
+                Ok(())
+            } else {
+                Err(field.reject("Select an array of keys."))
+            },
+        )
     }
 }
 
@@ -193,7 +208,7 @@ impl RolePolicy {
         actor.has(permission)
     }
 
-    /// An actor with `roles.grant` can assign roles to another account.
+    /// Checks the general permission and recipient before the write checks the requested key.
     pub fn grant(actor: &UserPermissions, recipient: Ulid) -> bool {
         actor.has(GrantRoles::PERMISSION) && actor.id != recipient
     }

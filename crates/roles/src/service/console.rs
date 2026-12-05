@@ -9,7 +9,11 @@ use laravel::{
 
 use kernel::database::postgres_transaction;
 
-use crate::{ManageRoles, RoleKey, RolesService, data::RoleDefinition, repository::DatabaseRolesRepository};
+use crate::{
+    ManageRoles, RoleKey, RolesService,
+    data::RoleDefinition,
+    repository::{RolesRepository, insert_assignment},
+};
 
 /// Bootstrap or recover role management by assigning a new role with only roles.manage.
 ///
@@ -28,40 +32,48 @@ async fn bootstrap(
     service: Inject<RolesService>,
     console: &mut Console,
 ) -> laravel::Result<()> {
-    let role = RoleDefinition {
-        key: RoleKey::new(key),
-        name,
-        permissions: vec![ManageRoles::PERMISSION.key().to_owned()],
-    };
-
-    let key = db::transaction(async |tx| {
-        if !DatabaseRolesRepository::lock_recipient(tx, account).await? {
-            return Err(laravel::Error::msg(format!(
-                "Account {account} does not exist or has a pending invitation."
-            )));
-        }
-
-        let role = service.create_role_in(tx, role).await?;
-
-        let assignment = sqlx::query_file!(
-            "database/queries/grant_role.sql",
-            account.to_string(),
-            role.key.as_str()
-        )
-        .execute(&mut *postgres_transaction(tx)?.native().await?)
-        .await?;
-
-        if assignment.rows_affected() != 1 {
-            return Err(laravel::Error::msg("The new role could not be assigned."));
-        }
-
-        Ok(role.key)
-    })
-    .await?;
+    let key = service.bootstrap(account, RoleKey::new(key), name).await?;
 
     console.success(format!("Assigned role {} to account {account}.", key.as_str()));
 
     Ok(())
+}
+
+impl RolesService {
+    /// Creates a management role and assigns it to an eligible account in one transaction.
+    ///
+    /// # Errors
+    ///
+    /// Rejects ineligible accounts, invalid definitions and existing keys. A failed assignment
+    /// rolls back the new role.
+    async fn bootstrap(&self, account: Ulid, key: RoleKey, name: String) -> laravel::Result<RoleKey> {
+        let role = RoleDefinition {
+            key,
+            name,
+            grantable_roles: vec![],
+            permissions: vec![ManageRoles::PERMISSION.key().to_owned()],
+        };
+
+        db::transaction(async |tx| {
+            if !self.repository.lock_recipient(tx, account).await? {
+                return Err(laravel::Error::msg(format!(
+                    "Account {account} does not exist or has a pending invitation."
+                )));
+            }
+
+            let role = self.create_role_in(tx, role).await?;
+
+            let created =
+                insert_assignment(&mut *postgres_transaction(tx)?.native().await?, account, &role.key).await?;
+
+            if !created {
+                return Err(laravel::Error::msg("The new role could not be assigned."));
+            }
+
+            Ok(role.key)
+        })
+        .await
+    }
 }
 
 /// Checks the round trip because the ULID decoder discards overflowing high bits.

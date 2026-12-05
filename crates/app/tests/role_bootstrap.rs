@@ -65,7 +65,9 @@ async fn bootstrap_gives_a_roleless_registrant_only_management(app: Application)
         .with_cookies_from(&session)
         .await
         .assert_ok()
-        .assert_exact_json(json!([{"key":"Ops.v2", "name":"Policy editors", "permissions":["roles.manage"]}]));
+        .assert_exact_json(
+            json!([{"key":"Ops.v2", "name":"Policy editors", "permissions":["roles.manage"], "grantable_roles":[]}]),
+        );
 
     app.get(route!(Users::index)?)
         .with_cookies_from(&session)
@@ -150,8 +152,8 @@ async fn recovery_preserves_the_former_managers_policy_and_assignment(app: Appli
         .await
         .assert_ok()
         .assert_exact_json(json!([
-            {"key":"original", "name":"Original", "permissions":["roles.grant", "users.invite", "users.list"]},
-            {"key":"recovered", "name":"New editors", "permissions":["roles.manage"]}
+            {"key":"original", "name":"Original", "permissions":["roles.grant", "users.invite", "users.list"], "grantable_roles":[]},
+            {"key":"recovered", "name":"New editors", "permissions":["roles.manage"], "grantable_roles":[]}
         ]));
 
     app.assert_database_has("user_roles", json!({"user_id":id, "role":"original"}))

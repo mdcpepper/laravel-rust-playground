@@ -9,10 +9,15 @@ use crate::{RoleKey, data::RoleDefinition};
 pub(crate) struct RoleResource {
     /// Stable key used in routes and assignments.
     key: RoleKey,
+
     /// Editable display name.
     name: String,
+
     /// Selected permission keys in lexical order.
     permissions: Vec<String>,
+
+    /// Direct target keys in lexical order.
+    grantable_roles: Vec<RoleKey>,
 }
 
 impl From<RoleDefinition> for RoleResource {
@@ -21,6 +26,7 @@ impl From<RoleDefinition> for RoleResource {
             key: role.key,
             name: role.name,
             permissions: role.permissions,
+            grantable_roles: role.grantable_roles,
         }
     }
 }

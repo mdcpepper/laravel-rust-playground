@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT COALESCE(\n    (SELECT true FROM role_grant_paths WHERE user_id = $1::text AND target = $2\n     ORDER BY source LIMIT 1 FOR SHARE),\n    -- If a visible path disappeared while locking, retry with a fresh snapshot.\n    (SELECT false WHERE NOT EXISTS (\n        SELECT FROM role_grant_paths WHERE user_id = $1::text AND target = $2\n    ))\n) AS \"granted?\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "granted?",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "d2a1bc093c7dfe5d10223ab5d965d9440de70af6c8839db2de39f9fed1a5619d"
+}

@@ -4,6 +4,10 @@ use laravel::{auth::Auth, db, prelude::route, testing::prelude::*};
 use roles::{GrantRoles, ManageRoles, PermissionCatalog};
 use users::{AccountPassword, InviteUsers, ListUsers, User, UserFactory, http::handlers::Users};
 
+#[path = "support/locks.rs"]
+mod locks;
+#[path = "support/postgres.rs"]
+mod postgres;
 #[path = "support/roles.rs"]
 mod role_fixtures;
 use role_fixtures::assign_role;
@@ -27,7 +31,7 @@ async fn permission_catalog_matches_installed_packages(app: Application) -> lara
         ]
     );
 
-    for table in ["roles", "role_permissions", "user_roles"] {
+    for table in ["roles", "role_permissions", "role_grant_rules", "user_roles"] {
         app.assert_database_empty(table).await;
     }
 
@@ -74,6 +78,10 @@ async fn a_manager_grants_a_role_using_the_listed_account_id(app: Application) -
 
     db::table("role_permissions")
         .insert(db::values! { role: "readers", permission: ListUsers::PERMISSION.key() })
+        .await?;
+
+    db::table("role_grant_rules")
+        .insert(db::values! { source: "coordinators", target: "readers" })
         .await?;
 
     let login = app.post("/test/login").await;
@@ -167,7 +175,9 @@ async fn management_requires_a_session_and_rejects_forged_writes(app: Applicatio
         .with_cookies_from(&login)
         .await
         .assert_ok()
-        .assert_exact_json(json!([{"key":"editors","name":"editors","permissions":["roles.manage"]}]));
+        .assert_exact_json(
+            json!([{"key":"editors","name":"editors","permissions":["roles.manage"],"grantable_roles":[]}]),
+        );
 
     Ok(())
 }
@@ -194,12 +204,18 @@ async fn granted_permissions_follow_a_role_through_rename_and_revocation(app: Ap
 
     app.post("/api/roles")
         .acting_as(&manager)
-        .json(json!({"key":"operators","name":"Operators","permissions":["roles.grant"]}))
+        .json(json!({"key":"operators","name":"Operators","permissions":["roles.grant"],"grantable_roles":["readers"]}))
         .await
         .assert_status(201);
 
     let login = app.post("/test/login").await;
     login.assert_ok();
+
+    app.patch("/api/roles/delegates")
+        .acting_as(&manager)
+        .json(json!({"grantable_roles":["operators"]}))
+        .await
+        .assert_ok();
 
     app.post(format!("/api/users/{}/roles", delegate.id))
         .acting_as(&manager)
@@ -270,6 +286,79 @@ async fn granted_permissions_follow_a_role_through_rename_and_revocation(app: Ap
         .assert_forbidden();
 
     Ok(())
+}
+
+/// A blocked grant uses the policy that commits first, including a newly added alternate path.
+#[laravel::test]
+async fn concurrent_rule_transfer_rechecks_each_grantors_paths(_fixture: Application) -> laravel::Result<()> {
+    use laravel::db::sqlx::{self, Postgres};
+
+    let losing = User::factory().create().await?;
+    let retaining = User::factory().create().await?;
+    let first = User::factory().create().await?;
+    let second = User::factory().create().await?;
+
+    assign_role(&losing, "original", &[GrantRoles::PERMISSION]).await?;
+    assign_role(&retaining, "alternate", &[GrantRoles::PERMISSION]).await?;
+
+    db::table("user_roles")
+        .insert(db::values! {user_id: retaining.id, role: "original"})
+        .await?;
+
+    db::table("role_grant_rules")
+        .insert(db::values! {source: "original", target: "original"})
+        .await?;
+
+    let app = app::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_env("DATABASE_URL", postgres::commit_fixtures().await?)
+        .create();
+
+    app.boot().await?;
+
+    app.scope(async || {
+        let pool = db::default_connection()?.typed::<Postgres>()?.native_pool().await?;
+
+        let mut edit = pool.begin().await?;
+
+        sqlx::query("DELETE FROM role_grant_rules WHERE source = 'original' AND target = 'original'")
+            .execute(&mut *edit)
+            .await?;
+
+        sqlx::query("INSERT INTO role_grant_rules (source, target) VALUES ('alternate','original')")
+            .execute(&mut *edit)
+            .await?;
+
+        let body = json!({"role":"original"});
+
+        let (denied, granted, committed) = tokio::join!(
+            app.post(format!("/api/users/{}/roles", first.id))
+                .acting_as(&losing)
+                .json(&body),
+            app.post(format!("/api/users/{}/roles", second.id))
+                .acting_as(&retaining)
+                .json(&body),
+            async {
+                locks::wait_for_blocked_sessions(&pool, 2).await?;
+
+                Ok::<_, laravel::Error>(edit.commit().await?)
+            }
+        );
+
+        committed?;
+
+        denied.assert_forbidden();
+        granted.assert_status(201);
+
+        app.assert_database_missing("user_roles", json!({"user_id":first.id}))
+            .await;
+
+        app.assert_database_has("user_roles", json!({"user_id":second.id,"role":"original"}))
+            .await;
+
+        Ok(())
+    })
+    .await
 }
 
 /// Adds a login route to exercise the session guard registered by the application.

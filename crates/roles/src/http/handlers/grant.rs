@@ -28,8 +28,9 @@ pub(crate) struct RoleGrants<U, S>(PhantomData<(U, S)>);
 impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> RoleGrants<U, Service<R>> {
     /// `POST /api/users/{user}/roles` assigns a defined role to another account.
     ///
-    /// Requires a signed-in account with `roles.grant`. Supply the recipient's
-    /// ULID in the URL and the role's stable key in the `role` field.
+    /// Supply the recipient's ULID in the URL and the role's stable key in the
+    /// `role` field. The signed-in actor must hold one role with `roles.grant`
+    /// and a direct rule for that key. A chain of rules grants no further authority.
     ///
     /// # Grant a role to a listed account
     ///
@@ -67,7 +68,7 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> RoleGrants<U, Service<R>
     /// # Errors
     ///
     /// - `401` for guests.
-    /// - `403` without permission or for a grant to yourself.
+    /// - `403` without a qualifying direct rule or for a grant to yourself.
     /// - `404` for an invalid ULID, a missing account or a pending invitee.
     /// - `419` if the request fails the CSRF check.
     /// - `422` on `role` for a missing or unknown key.
