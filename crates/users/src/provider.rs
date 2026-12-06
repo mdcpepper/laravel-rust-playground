@@ -63,6 +63,12 @@ impl<R: UsersRepository + Default, I: InvitationRepository + Default> ServicePro
                 .middleware(laravel::http::middleware::PreventRequestForgery::new());
 
             route
+                .delete("/invitations/{invitation}", Invitations::<Service<R, I>>::destroy)
+                .middleware(EncryptCookies::default())
+                .middleware(StartSession)
+                .middleware(laravel::http::middleware::PreventRequestForgery::new());
+
+            route
                 .get("/users", Users::<Service<R, I>>::index)
                 .middleware(EncryptCookies::default())
                 .middleware(StartSession);

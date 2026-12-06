@@ -421,6 +421,55 @@ async fn concurrent_acceptances_allow_only_the_winning_password(fixture: Applica
     .await
 }
 
+/// Acceptance and withdrawal contend for the same pending account. Only one may commit.
+#[laravel::test(app = invitation_app)]
+async fn cancellation_and_acceptance_have_one_winner(fixture: Application) -> laravel::Result<()> {
+    let inviter = invite_fixtures::inviter().await?;
+
+    let code = invite_as(&fixture, &inviter).await?;
+
+    let pending = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?;
+
+    let path = format!("/api/invitations/{}", pending.id);
+
+    let app = app_with_committed_invitation().await?;
+
+    app.scope(async || {
+        let pool = db::default_connection()?.typed::<Postgres>()?.native_pool().await?;
+
+        let lock = lock_row(&pool, LOCK_ACCOUNT).await?;
+
+        let (accepted, cancelled, released) = tokio::join!(
+            accept(&app, &code, UserFactory::PASSWORD),
+            async { app.delete(&path).acting_as(&inviter).await },
+            async {
+                wait_for_blocked_sessions(&pool, 2).await?;
+                Ok::<_, laravel::Error>(lock.commit().await?)
+            }
+        );
+
+        released?;
+
+        if accepted.status().as_u16() == 204 {
+            cancelled.assert_not_found();
+
+            let recipient = User::find_or_fail(pending.id).await?;
+
+            assert!(recipient.invitation_accepted_at.is_some());
+        } else {
+            accepted.assert_unprocessable().assert_invalid(&["token"]);
+            cancelled.assert_no_content();
+            app.assert_model_missing(&pending).await;
+        }
+
+        app.assert_database_empty("invitations").await;
+        app.delete(&path).acting_as(&inviter).await.assert_not_found();
+
+        Ok(())
+    })
+    .await
+}
+
 /// Registration, re-invitation and acceptance all wait on the pending account as its deadline passes.
 #[laravel::test(app = invitation_app)]
 async fn competing_requests_at_expiry_leave_one_fresh_account(fixture: Application) -> laravel::Result<()> {

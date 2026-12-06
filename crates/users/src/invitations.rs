@@ -4,7 +4,7 @@ mod delivery;
 
 pub(crate) use delivery::Delivery;
 
-use laravel::{auth::Authorizable, str::Ulid, validation::InvalidInput};
+use laravel::{auth::Authorizable, routing::Params, str::Ulid, validation::InvalidInput};
 use roles::{Permission, Policy, RolePolicy, UserPermissions};
 use sha2::{Digest, Sha256};
 
@@ -50,6 +50,43 @@ impl Policy for InviteUsers {
         actor.authorize(RolePolicy::has_permission, Self::PERMISSION).await?;
 
         Ok(actor.id())
+    }
+}
+
+/// Permission to withdraw a particular pending invitation as its original inviter.
+/// The service checks ownership under lock before releasing the account.
+///
+/// A creation permit cannot authorize withdrawal.
+///
+/// ```compile_fail,E0308
+/// # use roles::Permit;
+/// # use users::{InviteUsers, UsersService};
+/// # async fn cancel(service: &UsersService, permit: &Permit<InviteUsers>) -> laravel::Result<()> {
+/// service.cancel_invitation(permit).await
+/// # }
+/// ```
+#[derive(Debug)]
+pub struct CancelInvitation {
+    /// Account whose current invitation authority must be locked.
+    pub(crate) inviter_id: Ulid,
+
+    /// Pending account named by the route.
+    pub(crate) invitation_id: Ulid,
+}
+
+impl Policy for CancelInvitation {
+    type Input = laravel::Result<Params<String>>;
+    type Target = Self;
+
+    async fn authorize(actor: &UserPermissions, input: Self::Input) -> laravel::Result<Self> {
+        let inviter_id = InviteUsers::authorize(actor, ()).await?;
+        let Params(id) = input?;
+        let invitation_id = kernel::parse_ulid(&id).map_err(|_invalid_ulid| laravel::abort(404))?;
+
+        Ok(Self {
+            inviter_id,
+            invitation_id,
+        })
     }
 }
 

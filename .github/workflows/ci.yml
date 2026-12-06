@@ -30,6 +30,7 @@ jobs:
                     --health-timeout 5s
                     --health-retries 10
         env:
+            TARPAULIN_VERSION: '0.38.0'
             CARGO_TERM_COLOR: always
             CARGO_INCREMENTAL: 0
             # Override .cargo/config.toml's shared local build-dir for rust-cache...
@@ -65,5 +66,32 @@ jobs:
             - name: Check Rust documentation
               run: cargo doc --workspace --no-deps --document-private-items
 
-            - name: Test
-              run: cargo test
+            - name: Run doctests
+              run: cargo test --locked --workspace --all-features --doc
+
+            - name: Cache Tarpaulin
+              id: tarpaulin
+              uses: actions/cache@v4
+              with:
+                  path: ~/.cargo/bin/cargo-tarpaulin
+                  key: ${{ runner.os }}-${{ runner.arch }}-tarpaulin-${{ env.TARPAULIN_VERSION }}
+
+            - name: Install Tarpaulin
+              if: steps.tarpaulin.outputs.cache-hit != 'true'
+              run: cargo install cargo-tarpaulin --version "$TARPAULIN_VERSION" --locked
+
+            - name: Test workspace with 90% minimum line coverage
+              id: coverage
+              env:
+                  RUSTFLAGS: -Dwarnings
+              run: >-
+                  cargo tarpaulin --locked --engine llvm --workspace --all-features
+                  --run-types Tests --skip-clean --timeout 600 --fail-under 90 --out Lcov --out Html --output-dir coverage
+
+            - name: Upload coverage reports
+              if: ${{ !cancelled() && steps.coverage.outcome != 'skipped' }}
+              uses: actions/upload-artifact@v4
+              with:
+                  name: coverage-report
+                  path: coverage/
+                  if-no-files-found: error

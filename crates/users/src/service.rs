@@ -10,7 +10,7 @@ use laravel::{
 use roles::Permit;
 
 use crate::{
-    AccountPassword, InviteUsers, ListUsers, NewAccount, UserData, UserEmail, UserName, UsersPage,
+    AccountPassword, CancelInvitation, InviteUsers, ListUsers, NewAccount, UserData, UserEmail, UserName, UsersPage,
     invitations::{Delivery, invalid_token, token_hash},
     repository::{DatabaseInvitationRepository, DatabaseUsersRepository, InvitationRepository, UsersRepository},
 };
@@ -168,6 +168,23 @@ impl<R: UsersRepository, I: InvitationRepository> Service<R, I> {
                 .await?;
 
             Ok(user)
+        })
+        .await
+    }
+
+    /// Withdraws the approved invitation and releases the original address in one transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns 403 if the actor has lost invitation authority or another inviter owns the
+    /// reservation, 404 if it is no longer pending and live, or a storage error.
+    pub async fn cancel_invitation(&self, permit: &Permit<CancelInvitation>) -> laravel::Result<()> {
+        db::transaction(async |tx| {
+            if !InviteUsers::PERMISSION.lock_in(tx, permit.inviter_id).await? {
+                return Err(laravel::abort(403));
+            }
+
+            self.invitations.cancel(tx, permit).await
         })
         .await
     }

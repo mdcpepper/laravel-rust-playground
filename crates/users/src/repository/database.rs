@@ -128,9 +128,25 @@ async fn release_expired_reservation(tx: &mut AnyTransaction<'_>, email: &UserEm
     if let Some(reservation) = reservation
         && reservation.expires_at <= timestamp(laravel::now().timestamp())?
     {
-        sqlx::query_file!("database/queries/release_pending_reservation.sql", reservation.id)
-            .execute(&mut *connection)
-            .await?;
+        release_pending_reservation(&mut connection, &reservation.id).await?;
+    }
+
+    Ok(())
+}
+
+/// Deletes a locked pending account and cascades to its invitation, queued mail and grants.
+/// The caller checks the reason for release while holding both row locks.
+///
+/// # Errors
+///
+/// Returns a storage error or 404 if the matching account could not be removed.
+pub(super) async fn release_pending_reservation(connection: &mut sqlx::PgConnection, id: &str) -> laravel::Result<()> {
+    let released = sqlx::query_file!("database/queries/release_pending_reservation.sql", id)
+        .execute(connection)
+        .await?;
+
+    if released.rows_affected() == 0 {
+        return Err(laravel::abort(404));
     }
 
     Ok(())

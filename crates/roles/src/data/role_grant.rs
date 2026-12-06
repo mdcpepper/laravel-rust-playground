@@ -51,7 +51,7 @@ pub struct RoleGrantData {
 ///
 /// A `GrantRoles` value holds two IDs. Wrapping those IDs in a permit by
 /// hand would skip the permission and self-grant checks. Rust rejects the
-/// struct literal because [`Permit`](crate::Permit)'s fields are private.
+/// struct literal because [`Permit`]'s fields are private.
 /// Call `actor.permit::<GrantRoles>(Ok(Params(recipient))).await?` to have
 /// the policy check both accounts.
 ///

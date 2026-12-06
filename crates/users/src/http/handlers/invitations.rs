@@ -1,12 +1,12 @@
-//! Creation of a pending invitation.
+//! Creation and withdrawal of pending invitations.
 
 use std::marker::PhantomData;
 
-use laravel::{prelude::*, validation::InvalidInput};
+use laravel::{http::NoContent, prelude::*, validation::InvalidInput};
 use roles::Authorized;
 
 use crate::{
-    InviteUsers, User, UserEmail, UserName,
+    CancelInvitation, InviteUsers, User, UserEmail, UserName,
     http::resources::CreatedInvitation,
     repository::{InvitationRepository, UsersRepository},
     service::Service,
@@ -28,7 +28,7 @@ pub(crate) struct Invitation {
     roles: Vec<String>,
 }
 
-/// Invitation creation for the injected account service.
+/// Invitation actions for the injected account service.
 pub(crate) struct Invitations<S>(PhantomData<S>);
 
 impl<R: UsersRepository, I: InvitationRepository> Invitations<Service<R, I>> {
@@ -85,5 +85,22 @@ impl<R: UsersRepository, I: InvitationRepository> Invitations<Service<R, I>> {
                 requested_roles: [],
             }),
         ))
+    }
+
+    /// `DELETE /api/invitations/{invitation}` withdraws the pending account identified
+    /// by the `id` returned at creation. Returns an empty 204 and releases the address.
+    ///
+    /// # Errors
+    ///
+    /// Returns 401 for guests, 403 without current invitation authority or for another
+    /// inviter, 404 for an invalid ID or a reservation that is no longer live,
+    /// and 419 if the request fails CSRF protection. Storage failures roll back the release.
+    pub(crate) async fn destroy(
+        inviter: Authorized<User, CancelInvitation>,
+        service: Inject<Service<R, I>>,
+    ) -> laravel::Result<NoContent> {
+        service.cancel_invitation(inviter.permit()).await?;
+
+        Ok(NoContent)
     }
 }

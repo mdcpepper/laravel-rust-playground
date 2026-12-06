@@ -21,13 +21,6 @@ use crate::{
 /// service. Put the actor ID and any approved resource or query in the
 /// target so callers only supply those values once.
 ///
-/// | Action | Input to authorize | What the permit retains |
-/// | --- | --- | --- |
-/// | [`ManageRoles`](crate::ManageRoles) | `()` | The manager's account ID |
-/// | [`EditRole`](crate::EditRole) | Role key from the route | The manager's ID and the validated key |
-/// | [`GrantRoles`](crate::GrantRoles) | Recipient ULID from the route | The actor's ID and the other account's ID |
-/// | [`RevokeRole`](crate::RevokeRole) | Recipient ULID and stable role key from the route | The manager's ID, recipient ID and role key |
-///
 /// # Implement an action in a domain package
 ///
 /// The users package defines its invitation policy this way. Any holder of

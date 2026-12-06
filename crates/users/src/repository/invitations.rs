@@ -14,9 +14,9 @@ use laravel::{
 };
 use sqlx::types::time::PrimitiveDateTime;
 
-use super::database::timestamp;
+use super::database::{release_pending_reservation, timestamp};
 
-use crate::invitations::Delivery;
+use crate::{CancelInvitation, invitations::Delivery};
 
 /// Storage for invitation acceptance and delivery.
 pub trait InvitationRepository: Send + Sync + 'static {
@@ -33,6 +33,17 @@ pub trait InvitationRepository: Send + Sync + 'static {
         inviter_id: Ulid,
         delivery: &Delivery,
         now: Timestamp,
+    ) -> impl Future<Output = laravel::Result<()>> + Send;
+
+    /// Locks and releases a live pending reservation owned by the approved actor.
+    ///
+    /// # Errors
+    ///
+    /// Returns 403 for another owner, 404 for a retired reservation, or a storage error.
+    fn cancel(
+        &self,
+        tx: &mut AnyTransaction<'_>,
+        target: &CancelInvitation,
     ) -> impl Future<Output = laravel::Result<()>> + Send;
 
     /// Finds the original inviter for a live code, if still present.
@@ -118,6 +129,27 @@ impl InvitationRepository for DatabaseInvitationRepository {
         .await?;
 
         Ok(())
+    }
+
+    async fn cancel<'conn>(&self, tx: &mut AnyTransaction<'conn>, target: &CancelInvitation) -> laravel::Result<()> {
+        let id = target.invitation_id.to_string();
+
+        let mut connection = postgres_transaction(tx)?.native().await?;
+
+        let invitation = sqlx::query_file!("database/queries/lock_invitation_for_cancellation.sql", &id)
+            .fetch_optional(&mut *connection)
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+
+        if invitation.expires_at <= timestamp(laravel::now().timestamp())? {
+            return Err(laravel::abort(404));
+        }
+
+        if invitation.inviter_id.as_deref() != Some(target.inviter_id.to_string().as_str()) {
+            return Err(laravel::abort(403));
+        }
+
+        release_pending_reservation(&mut connection, &id).await
     }
 
     async fn find_inviter<'conn>(
@@ -235,6 +267,7 @@ impl InvitationRepository for DatabaseInvitationRepository {
 #[cfg(test)]
 mod tests {
     use laravel::{crypt, db, testing::prelude::*};
+    use serde::Deserialize;
 
     use crate::{
         InviteUsers, User, UserFactory,
@@ -243,9 +276,20 @@ mod tests {
 
     use super::{DatabaseInvitationRepository, InvitationRepository};
 
-    /// A worker can finish an old delivery after re-invitation. Its code and lease belong to the retired ID.
+    /// A worker can finish an expired delivery after re-invitation.
     #[laravel::test(app = users_app)]
     async fn a_delayed_delivery_cannot_affect_a_replacement(app: Application) -> laravel::Result<()> {
+        assert_replacement_survives_delivery(&app, false).await
+    }
+
+    /// Withdraws a claimed invitation while its worker holds the code and has yet to acknowledge it.
+    #[laravel::test(app = users_app)]
+    async fn a_cancelled_delivery_cannot_acknowledge_a_replacement(app: Application) -> laravel::Result<()> {
+        assert_replacement_survives_delivery(&app, true).await
+    }
+
+    /// Retires a claimed invitation and interleaves its acknowledgement with the replacement's lease.
+    async fn assert_replacement_survives_delivery(app: &Application, cancel: bool) -> laravel::Result<()> {
         app.freeze_second();
 
         let first_inviter = User::factory().create().await?;
@@ -263,7 +307,7 @@ mod tests {
 
         first.assert_status(201);
 
-        let retired = first.json()["id"].clone();
+        let retired = String::deserialize(&first.json()["id"])?;
 
         let queue = DatabaseInvitationRepository;
 
@@ -274,7 +318,14 @@ mod tests {
 
         let old_code = crypt::decrypt_string(&old_delivery.encrypted_code)?;
 
-        app.travel(49.hours());
+        if cancel {
+            app.delete(format!("/api/invitations/{retired}"))
+                .acting_as(&first_inviter)
+                .await
+                .assert_no_content();
+        } else {
+            app.travel(49.hours());
+        }
 
         let now = laravel::now();
 
@@ -284,7 +335,7 @@ mod tests {
 
         replacement.assert_status(201);
 
-        let id = replacement.json()["id"].clone();
+        let id = String::deserialize(&replacement.json()["id"])?;
 
         assert_ne!(retired, id);
 
@@ -297,15 +348,20 @@ mod tests {
 
         assert_eq!(expiry, Some(now.clone().plus(48.hours()).timestamp()));
 
-        queue.mark_delivered(&old_delivery.token_hash, old_lease).await?;
+        let unknown = app
+            .post("/api/invitations/accept")
+            .json(json!({"token": "unknown", "password": UserFactory::PASSWORD}))
+            .await;
+
+        unknown.assert_unprocessable().assert_invalid(&["token"]);
 
         app.post("/api/invitations/accept")
             .json(json!({"token": old_code, "password": UserFactory::PASSWORD}))
             .await
             .assert_unprocessable()
-            .assert_invalid(&["token"]);
+            .assert_exact_json(unknown.json());
 
-        let (new_delivery, _) = queue
+        let (new_delivery, new_lease) = queue
             .claim()
             .await?
             .ok_or_else(|| laravel::Error::msg("Expected a due invitation"))?;
@@ -314,10 +370,27 @@ mod tests {
 
         assert_ne!(old_code, new_code);
 
+        if cancel {
+            assert_eq!(old_lease, new_lease);
+        }
+
+        queue.mark_delivered(&old_delivery.token_hash, old_lease).await?;
+
+        app.assert_database_has(
+            "invitations",
+            json!({"user_id": id, "encrypted_code": new_delivery.encrypted_code}),
+        )
+        .await;
+
         app.post("/api/invitations/accept")
             .json(json!({"token": new_code, "password": UserFactory::PASSWORD}))
             .await
             .assert_no_content();
+
+        app.delete(format!("/api/invitations/{id}"))
+            .acting_as(&next_inviter)
+            .await
+            .assert_not_found();
 
         app.travel(49.hours());
 

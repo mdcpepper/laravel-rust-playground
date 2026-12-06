@@ -27,7 +27,7 @@ mod testing;
 mod user;
 
 pub use data::{NewAccount, UserData, UserEmail, UserName, UsersPage};
-pub use invitations::InviteUsers;
+pub use invitations::{CancelInvitation, InviteUsers};
 pub use password::AccountPassword;
 pub use provider::UsersServiceProvider;
 pub use service::UsersService;
