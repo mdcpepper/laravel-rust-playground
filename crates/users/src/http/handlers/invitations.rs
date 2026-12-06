@@ -45,6 +45,7 @@ impl<R: UsersRepository, I: InvitationRepository> Invitations<Service<R, I>> {
     /// Returns `201` once the pending account and delivery are stored.
     /// The inviter stays signed in. The [scheduler](crate::invitations::deliver_pending)
     /// emails the one-time code separately. It expires 48 hours after issue.
+    /// At that instant a new invitation may reserve the address with a fresh account and code.
     ///
     /// ```json
     /// {

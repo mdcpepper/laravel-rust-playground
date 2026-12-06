@@ -437,6 +437,29 @@ async fn rejected_edits_preserve_the_original_policy(app: Application) -> larave
     Ok(())
 }
 
+/// Role edits check management authority, then the route key, before validating the patch.
+#[laravel::test(app = management_app)]
+async fn malformed_role_edits_check_permission_before_the_key_and_body(app: Application) -> laravel::Result<()> {
+    let manager = policy_manager().await?;
+    let member = TestAccount::persist().await?;
+
+    let url = "/api/roles/-invalid";
+    let patch = json!({"name": null});
+
+    app.patch(url).acting_as(&member).json(&patch).await.assert_forbidden();
+    app.patch(url).acting_as(&manager).json(&patch).await.assert_not_found();
+
+    app.get("/api/roles")
+        .acting_as(&manager)
+        .await
+        .assert_ok()
+        .assert_exact_json(json!([
+            {"key": "curators", "name": "Curators", "permissions": ["roles.manage"], "grantable_roles": []}
+        ]));
+
+    Ok(())
+}
+
 /// A missing host migration causes a foreign key failure after the role write.
 #[laravel::test(app = management_app)]
 async fn failed_permission_writes_roll_back_the_whole_definition(app: Application) -> laravel::Result<()> {

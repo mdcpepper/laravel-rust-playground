@@ -50,6 +50,7 @@ impl<R: UsersRepository, I: InvitationRepository> Registrations<Service<R, I>> {
     /// characters, including any spaces at either end.
     ///
     /// Returns `201` with the account's ULID and an empty `roles` array.
+    /// At the 48-hour deadline, an expired invitation releases its address for a new account.
     /// The caller stays signed out. Registration sends no email.
     ///
     /// ```json
@@ -65,7 +66,7 @@ impl<R: UsersRepository, I: InvitationRepository> Registrations<Service<R, I>> {
     ///
     /// - `403` if already signed in. The existing session is preserved.
     /// - `422` for invalid or unexpected fields, including `roles`. An address
-    ///   already in use, even by a pending invitee, is an `email` error.
+    ///   held by an active account or a live invitation is an `email` error.
     ///   [Uniqueness checks](UserEmail) ignore case and surrounding whitespace.
     /// - `429` after five attempts per IP in an hour, including invalid submissions.
     ///   `Retry-After` gives the wait in seconds.

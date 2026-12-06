@@ -4,9 +4,9 @@ use laravel::{
     db::{self, AnyTransaction},
     hash::PasswordHash,
     model::FillValue,
-    time::ToSpan,
     validation::Validate,
 };
+
 use roles::Permit;
 
 use crate::{
@@ -84,6 +84,7 @@ impl<R: UsersRepository, I: InvitationRepository> Service<R, I> {
     /// Inserts an unverified account in the caller's transaction.
     ///
     /// The caller supplies validated account details and a prepared credential.
+    /// An expired reservation is released in the same transaction.
     /// The insert assigns a fresh ULID and grants no roles.
     ///
     /// # Errors
@@ -214,10 +215,7 @@ impl<R: UsersRepository, I: InvitationRepository> Service<R, I> {
         let mut first_error = None;
 
         for _ in 0..100 {
-            let now = laravel::now().timestamp();
-
-            let Some((delivery, lease_until)) = self.invitations.claim(now, now.checked_add(5.minutes())?).await?
-            else {
+            let Some((delivery, lease_until)) = self.invitations.claim().await? else {
                 break;
             };
 
@@ -344,11 +342,14 @@ mod tests {
     #[laravel::test(app = mock_accounts_app)]
     async fn registration_propagates_an_account_storage_error(app: Application) -> laravel::Result<()> {
         let failure = "Account storage unavailable";
+
         let mut repository = MockUsersRepository::new();
+
         repository
             .expect_insert()
             .once()
             .return_once(move |_| Err(laravel::Error::msg(failure)));
+
         app.swap(Service {
             repository,
             invitations: DatabaseInvitationRepository,
@@ -369,12 +370,16 @@ mod tests {
     #[laravel::test(app = mock_invitations_app)]
     async fn invitation_delivery_propagates_a_lease_error(app: Application) {
         let failure = "Invitation lease unavailable";
+
         let mut invitations = MockInvitationRepository::new();
+
         invitations
             .expect_claim()
             .once()
-            .return_once(move |_, _| Err(laravel::Error::msg(failure)));
+            .return_once(move || Err(laravel::Error::msg(failure)));
+
         invitations.expect_mark_delivered().never();
+
         app.swap(Service {
             repository: DatabaseUsersRepository,
             invitations,
@@ -382,12 +387,13 @@ mod tests {
 
         let service = app.resolve::<MockInvitations>().await;
         let result = service.deliver_pending_invitations().await;
+
         assert_eq!(result.err().map(|e| e.to_string()).as_deref(), Some(failure));
     }
 
-    /// A rejected invitation insert rolls back the pending account and queued work.
+    /// A rejected replacement insert restores the expired reservation and its queued delivery.
     #[laravel::test(app = mock_invitations_app)]
-    async fn an_invitation_write_failure_leaves_no_account_or_delivery(app: Application) -> laravel::Result<()> {
+    async fn a_replacement_write_failure_restores_the_expired_reservation(app: Application) -> laravel::Result<()> {
         let inviter = User::factory().create().await?;
 
         assign_reader(&inviter).await?;
@@ -395,6 +401,16 @@ mod tests {
         db::table("role_permissions")
             .insert(db::values! { role: "reader", permission: InviteUsers::PERMISSION.key() })
             .await?;
+
+        app.freeze_second();
+
+        let permit = acting_user(&app, &inviter).await?.permit::<InviteUsers>(()).await?;
+
+        let original = UsersService::default()
+            .invite(&permit, "Original".into(), "blocked@example.test".into())
+            .await?;
+
+        app.travel(48.hours());
 
         let failure = "Invitation storage unavailable";
 
@@ -417,9 +433,19 @@ mod tests {
             .assert_status(500)
             .assert_json_path("message", failure);
 
-        app.assert_database_count("users", 1).await;
+        app.assert_database_count("users", 2).await;
+
+        app.assert_database_has("users", json!({"id": original.id, "name": "Original"}))
+            .await;
+
         app.assert_database_count("user_roles", 1).await;
-        app.assert_database_count("invitations", 0).await;
+        app.assert_database_count("invitations", 1).await;
+
+        app.assert_database_has(
+            "invitations",
+            json!({"user_id": original.id, "email": "blocked@example.test"}),
+        )
+        .await;
 
         Ok(())
     }

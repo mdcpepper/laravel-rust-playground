@@ -421,6 +421,71 @@ async fn concurrent_acceptances_allow_only_the_winning_password(fixture: Applica
     .await
 }
 
+/// Registration, re-invitation and acceptance all wait on the pending account as its deadline passes.
+#[laravel::test(app = invitation_app)]
+async fn competing_requests_at_expiry_leave_one_fresh_account(fixture: Application) -> laravel::Result<()> {
+    fixture.freeze_second();
+
+    let inviter = invite_fixtures::inviter().await?;
+
+    let code = invite_as(&fixture, &inviter).await?;
+
+    let pending = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?;
+
+    let expires_at = laravel::now().plus(48.hours()).timestamp();
+
+    let app = app_with_committed_invitation().await?;
+    app.travel_to(expires_at.checked_sub(1.seconds())?);
+
+    app.scope(async || {
+        let pool = db::default_connection()?.typed::<Postgres>()?.native_pool().await?;
+        let lock = lock_row(&pool, LOCK_ACCOUNT).await?;
+
+        let registration = app.post("/api/register").json(json!({
+            "name": "Registrant", "email": EMAIL, "password": UserFactory::PASSWORD
+        }));
+
+        let invitation = app.post("/api/invitations").acting_as(&inviter).json(json!({
+            "name": "Replacement", "email": EMAIL.to_uppercase()
+        }));
+
+        let (registered, invited, accepted, released) = tokio::join!(
+            async { registration.await },
+            async { invitation.await },
+            accept(&app, &code, UserFactory::PASSWORD),
+            async {
+                wait_for_blocked_sessions(&pool, 3).await?;
+                app.travel_to(expires_at);
+                Ok::<_, laravel::Error>(lock.commit().await?)
+            }
+        );
+
+        released?;
+
+        accepted.assert_unprocessable().assert_invalid(&["token"]);
+
+        let (winner, duplicate, invitations) = if registered.status().as_u16() == 201 {
+            (registered, invited, 0)
+        } else {
+            (invited, registered, 1)
+        };
+
+        winner.assert_status(201);
+
+        duplicate.assert_unprocessable().assert_invalid(&["email"]);
+
+        let id = winner.json()["id"].clone();
+
+        app.assert_database_has("users", json!({"id": id})).await;
+        app.assert_model_missing(&pending).await;
+        app.assert_database_count("users", 2).await;
+        app.assert_database_count("invitations", invitations).await;
+
+        Ok(())
+    })
+    .await
+}
+
 /// A code that expires while acceptance waits on the account lock leaves the account pending.
 #[laravel::test(app = invitation_app)]
 async fn acceptance_rechecks_expiry_after_waiting_for_the_account(fixture: Application) -> laravel::Result<()> {

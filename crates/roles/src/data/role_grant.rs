@@ -11,7 +11,7 @@ use laravel::{
 
 use kernel::parse_ulid;
 
-use crate::{Permission, Policy, RoleKey, RolePolicy, UserPermissions};
+use crate::{Permission, Permit, Policy, RoleKey, RolePolicy, UserPermissions};
 
 /// The assignment returned after granting a role to an account.
 #[derive(Debug)]
@@ -35,10 +35,8 @@ pub struct RoleGrantData {
 /// # Start with the authenticated actor
 ///
 /// A loaded account could be the actor, the recipient or any other record.
-/// The attempted call below fails at `roles::testing`. That module is
-/// internal test code and is unavailable to dependent crates. In a handler,
-/// extract [`ActingUser`](crate::ActingUser) from the request. In an HTTP
-/// test, sign in the fixture with `acting_as` and exercise the route.
+/// In a handler, extract [`ActingUser`](crate::ActingUser) from the request.
+/// In an HTTP test, sign in the fixture with `acting_as` and exercise the route.
 ///
 /// ```compile_fail
 /// # use laravel::{auth::Authenticatable, routing::Params, str::Ulid};
@@ -133,7 +131,7 @@ impl Policy for GrantRoles {
     }
 }
 
-impl crate::Permit<GrantRoles> {
+impl Permit<GrantRoles> {
     /// Issues a grant permit after checking the domain recipient or its deferred input error.
     ///
     /// # Errors

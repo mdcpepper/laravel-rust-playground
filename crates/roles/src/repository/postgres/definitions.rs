@@ -33,6 +33,7 @@ pub(super) async fn create_as_manager(
     role: laravel::Result<RoleDefinition>,
 ) -> laravel::Result<RoleDefinition> {
     permissions::lock_manager(tx, permit.actor_id).await?;
+
     create(tx, role?).await
 }
 
@@ -50,6 +51,7 @@ pub(super) async fn create(
     }
 
     RoleDefinition::validate_name(&role.name)?;
+
     role.permissions = laravel::config()
         .section::<PermissionCatalog>()
         .select(role.permissions)?;
@@ -83,6 +85,7 @@ pub(super) async fn edit(
     changes: laravel::Result<RoleChanges>,
 ) -> laravel::Result<RoleDefinition> {
     let key = &permit.role;
+
     let target = sqlx::query_file_scalar!("database/queries/lock_role.sql", key.as_str())
         .fetch_optional(&mut *tx.native().await?)
         .await?;

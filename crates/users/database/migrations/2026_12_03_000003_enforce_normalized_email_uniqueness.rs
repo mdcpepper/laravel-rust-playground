@@ -6,12 +6,9 @@ use laravel::db::AnyTransaction;
 ///
 /// Index creation fails if existing accounts already share an equivalent address.
 pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-    tx.query(
-        "CREATE UNIQUE INDEX users_normalized_email_unique ON users
-         (casefold(regexp_replace(email COLLATE pg_unicode_fast, '^[[:space:]]+|[[:space:]]+$', '', 'g')))",
-    )
-    .statement()
-    .await?;
+    tx.query(include_str!("../queries/normalized_email_index.sql"))
+        .unprepared()
+        .await?;
 
     Ok(())
 }

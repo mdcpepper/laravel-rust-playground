@@ -80,3 +80,16 @@ impl AccountPassword {
         Ok(PasswordHash::from(hash.to_string()))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::AccountPassword;
+
+    /// Debug output always hides the submitted password.
+    #[test]
+    fn password_debug_output_redacts_the_submitted_value() {
+        let password = AccountPassword::from("recognizable test password");
+
+        assert_eq!(format!("{password:?}"), "AccountPassword([redacted])");
+    }
+}

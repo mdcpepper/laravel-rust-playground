@@ -62,17 +62,13 @@ pub trait InvitationRepository: Send + Sync + 'static {
         password: &PasswordHash,
     ) -> impl Future<Output = laravel::Result<bool>> + Send;
 
-    /// Leases one due, unexpired invitation until `retry_at`, skipping locked rows.
+    /// Leases one due invitation for five minutes, skipping locked rows and rechecking expiry under lock.
     /// Commits before sending so no row lock is held during mail delivery.
     ///
     /// # Errors
     ///
     /// Returns a storage error if the lease cannot be acquired or decoded.
-    fn claim(
-        &self,
-        now: Timestamp,
-        retry_at: Timestamp,
-    ) -> impl Future<Output = laravel::Result<Option<(Delivery, PrimitiveDateTime)>>> + Send;
+    fn claim(&self) -> impl Future<Output = laravel::Result<Option<(Delivery, PrimitiveDateTime)>>> + Send;
 
     /// Clears the encrypted code and delivery time only if the digest and
     /// lease still match. A stale acknowledgement leaves a newer lease alone.
@@ -179,33 +175,43 @@ impl InvitationRepository for DatabaseInvitationRepository {
         Ok(activated.rows_affected() == 1)
     }
 
-    async fn claim(
-        &self,
-        now: Timestamp,
-        retry_at: Timestamp,
-    ) -> laravel::Result<Option<(Delivery, PrimitiveDateTime)>> {
-        db::transaction(async |tx| {
-            let tx = postgres_transaction(tx)?;
+    async fn claim(&self) -> laravel::Result<Option<(Delivery, PrimitiveDateTime)>> {
+        loop {
+            let mut tx = db::begin().await?;
+
+            let now = laravel::now().timestamp();
 
             let claimed = sqlx::query_file!(
                 "database/queries/claim_invitation.sql",
-                timestamp(retry_at)?,
-                timestamp(now)?
+                timestamp(now.checked_add(5.minutes())?)?,
+                timestamp(now)?,
             )
-            .fetch_optional(&mut *tx.native().await?)
+            .fetch_optional(&mut *postgres_transaction(&mut tx)?.native().await?)
             .await?;
 
-            Ok(claimed.map(|row| {
-                let delivery = Delivery {
-                    token_hash: row.token_hash,
-                    email: row.email,
-                    encrypted_code: row.encrypted_code,
-                };
+            let Some(row) = claimed else {
+                tx.commit().await?;
+                return Ok(None);
+            };
 
-                (delivery, row.lease_until)
-            }))
-        })
-        .await
+            // The lease update can wait on PostgreSQL past either deadline.
+            let locked_at = timestamp(laravel::now().timestamp())?;
+
+            if row.expires_at <= locked_at || row.lease_until <= locked_at {
+                tx.rollback().await?;
+                continue;
+            }
+
+            tx.commit().await?;
+
+            let delivery = Delivery {
+                token_hash: row.token_hash,
+                email: row.email,
+                encrypted_code: row.encrypted_code,
+            };
+
+            return Ok(Some((delivery, row.lease_until)));
+        }
     }
 
     async fn mark_delivered(&self, token_hash: &[u8], lease_until: PrimitiveDateTime) -> laravel::Result<()> {
@@ -223,5 +229,108 @@ impl InvitationRepository for DatabaseInvitationRepository {
             Ok(())
         })
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use laravel::{crypt, db, testing::prelude::*};
+
+    use crate::{
+        InviteUsers, User, UserFactory,
+        testing::{assign_reader, users_app},
+    };
+
+    use super::{DatabaseInvitationRepository, InvitationRepository};
+
+    /// A worker can finish an old delivery after re-invitation. Its code and lease belong to the retired ID.
+    #[laravel::test(app = users_app)]
+    async fn a_delayed_delivery_cannot_affect_a_replacement(app: Application) -> laravel::Result<()> {
+        app.freeze_second();
+
+        let first_inviter = User::factory().create().await?;
+        let next_inviter = User::factory().create().await?;
+
+        assign_reader(&first_inviter).await?;
+        assign_reader(&next_inviter).await?;
+
+        db::table("role_permissions")
+            .insert(db::values! { role: "reader", permission: InviteUsers::PERMISSION.key() })
+            .await?;
+
+        let body = json!({"name": "Invitee", "email": "invitee@example.test"});
+        let first = app.post("/api/invitations").acting_as(&first_inviter).json(&body).await;
+
+        first.assert_status(201);
+
+        let retired = first.json()["id"].clone();
+
+        let queue = DatabaseInvitationRepository;
+
+        let (old_delivery, old_lease) = queue
+            .claim()
+            .await?
+            .ok_or_else(|| laravel::Error::msg("Expected a due invitation"))?;
+
+        let old_code = crypt::decrypt_string(&old_delivery.encrypted_code)?;
+
+        app.travel(49.hours());
+
+        let now = laravel::now();
+
+        assert!(queue.claim().await?.is_none());
+
+        let replacement = app.post("/api/invitations").acting_as(&next_inviter).json(&body).await;
+
+        replacement.assert_status(201);
+
+        let id = replacement.json()["id"].clone();
+
+        assert_ne!(retired, id);
+
+        app.assert_database_missing("users", json!({"id": retired})).await;
+
+        let expiry = db::table("invitations")
+            .filter(db::col("inviter_id").eq(next_inviter.id))
+            .value::<laravel::time::Timestamp>("expires_at")
+            .await?;
+
+        assert_eq!(expiry, Some(now.clone().plus(48.hours()).timestamp()));
+
+        queue.mark_delivered(&old_delivery.token_hash, old_lease).await?;
+
+        app.post("/api/invitations/accept")
+            .json(json!({"token": old_code, "password": UserFactory::PASSWORD}))
+            .await
+            .assert_unprocessable()
+            .assert_invalid(&["token"]);
+
+        let (new_delivery, _) = queue
+            .claim()
+            .await?
+            .ok_or_else(|| laravel::Error::msg("Expected a due invitation"))?;
+
+        let new_code = crypt::decrypt_string(&new_delivery.encrypted_code)?;
+
+        assert_ne!(old_code, new_code);
+
+        app.post("/api/invitations/accept")
+            .json(json!({"token": new_code, "password": UserFactory::PASSWORD}))
+            .await
+            .assert_no_content();
+
+        app.travel(49.hours());
+
+        app.post("/api/invitations")
+            .acting_as(&first_inviter)
+            .json(body)
+            .await
+            .assert_unprocessable()
+            .assert_invalid(&["email"]);
+
+        app.assert_database_has("users", json!({"id": id})).await;
+        app.assert_database_missing("user_roles", json!({"user_id": id})).await;
+
+        Ok(())
     }
 }

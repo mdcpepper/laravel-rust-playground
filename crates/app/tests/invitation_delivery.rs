@@ -1,12 +1,19 @@
 //! Delivery and retry of user invitations issued through the HTTP endpoint.
 
 use laravel::{
-    config::mail::Resend, db, foundation::ApplicationBuilder, http::client, testing::prelude::*, time::Timestamp,
+    config::mail::{MailerConfig, Resend},
+    db,
+    foundation::ApplicationBuilder,
+    http::client,
+    testing::prelude::*,
+    time::Timestamp,
 };
 
 use users::invitations::deliver_pending;
 #[path = "support/inviters.rs"]
 mod invite_fixtures;
+#[path = "support/locks.rs"]
+mod locks;
 #[path = "support/postgres.rs"]
 mod postgres;
 use invite_fixtures::inviter;
@@ -25,6 +32,19 @@ fn with_resend(builder: ApplicationBuilder) -> ApplicationBuilder {
 /// Runs the invitation HTTP request with the test database and mail provider.
 fn mail_app() -> Application {
     with_resend(app::testing::configure()).create()
+}
+
+/// Tries Resend first and reaches a logging transport through a nested fallback.
+fn nested_failover_app() -> Application {
+    with_resend(app::testing::configure())
+        .with_config(|config, _| {
+            config.mail.add_mailer("fallback", MailerConfig::failover(["log"]));
+            config
+                .mail
+                .add_mailer("primary", MailerConfig::failover(["resend", "fallback"]));
+            config.mail.default = "primary".into();
+        })
+        .create()
 }
 
 /// Starts a delivery worker that reads the committed invitation work.
@@ -129,6 +149,17 @@ async fn a_mail_failure_retries_the_same_code_after_restart(app: Application) ->
 /// Logging mail transports must leave secret invitations available for real delivery.
 #[laravel::test]
 async fn log_mailer_keeps_the_invitation_queued(app: Application) -> laravel::Result<()> {
+    assert_invitation_stays_queued(&app).await
+}
+
+/// A logging fallback anywhere in the chain prevents even the first transport from sending.
+#[laravel::test(app = nested_failover_app)]
+async fn nested_log_fallback_keeps_the_invitation_queued(app: Application) -> laravel::Result<()> {
+    assert_invitation_stays_queued(&app).await
+}
+
+/// Checks that refusing delivery preserves the issued invitation code for a later attempt.
+async fn assert_invitation_stays_queued(app: &Application) -> laravel::Result<()> {
     let mail = laravel::mail::fake();
 
     let inviter = inviter().await?;
@@ -139,17 +170,76 @@ async fn log_mailer_keeps_the_invitation_queued(app: Application) -> laravel::Re
         .await
         .assert_status(201);
 
+    let encrypted_code = db::table("invitations")
+        .value::<String>("encrypted_code")
+        .await?
+        .ok_or_else(|| laravel::Error::msg("Expected a queued invitation code"))?;
+
     assert!(deliver_pending().await.is_err());
 
     mail.assert_nothing_sent();
 
     assert_eq!(
         db::table("invitations")
-            .filter(db::col("encrypted_code").is_not_null())
+            .filter(db::col("encrypted_code").eq(encrypted_code) & db::col("deliver_at").is_not_null())
             .count()
             .await?,
         1
     );
 
     Ok(())
+}
+
+/// A worker waiting for PostgreSQL at the deadline leaves the expired delivery untouched.
+#[laravel::test(app = mail_app)]
+async fn delivery_cannot_claim_a_code_that_expired_while_waiting(fixture: Application) -> laravel::Result<()> {
+    fixture.freeze_second();
+
+    let issued_at = laravel::now().timestamp();
+    let expires_at = issued_at.checked_add(48.hours())?;
+
+    fixture
+        .post("/api/invitations")
+        .acting_as(&inviter().await?)
+        .json(json!({"name": "Invitee", "email": "waiting@example.test"}))
+        .await
+        .assert_status(201);
+
+    let worker = mail_worker(&postgres::commit_fixtures().await?);
+    worker.travel_to(expires_at.checked_sub(1.seconds())?);
+
+    worker
+        .scope(async || {
+            let http = client::fake().with("api.resend.com/emails", json!({"id": "sent"}));
+
+            let pool = db::default_connection()?
+                .typed::<db::sqlx::Postgres>()?
+                .native_pool()
+                .await?;
+
+            let mut lock = pool.begin().await?;
+
+            db::sqlx::query("LOCK TABLE invitations IN SHARE MODE")
+                .execute(&mut *lock)
+                .await?;
+
+            let (delivery, released) = tokio::join!(deliver_pending(), async {
+                locks::wait_for_blocked_sessions(&pool, 1).await?;
+                worker.travel_to(expires_at);
+                Ok::<_, laravel::Error>(lock.commit().await?)
+            });
+
+            released?;
+            delivery?;
+
+            http.assert_sent_count(0);
+
+            assert_eq!(
+                db::table("invitations").value::<Timestamp>("deliver_at").await?,
+                Some(issued_at)
+            );
+
+            Ok(())
+        })
+        .await
 }

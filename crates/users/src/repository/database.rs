@@ -12,7 +12,7 @@ use sqlx::types::time::{OffsetDateTime, PrimitiveDateTime};
 
 use roles::Permit;
 
-use crate::{ListUsers, NewAccount, UserData, UsersPage};
+use crate::{ListUsers, NewAccount, UserData, UserEmail, UsersPage};
 
 use super::UsersRepository;
 
@@ -25,6 +25,8 @@ pub struct DatabaseUsersRepository;
 
 impl UsersRepository for DatabaseUsersRepository {
     async fn create(&self, tx: &mut AnyTransaction<'_>, id: Ulid, account: NewAccount) -> laravel::Result<UserData> {
+        release_expired_reservation(tx, &account.email).await?;
+
         let tx = postgres_transaction(tx)?;
 
         let now = OffsetDateTime::from_unix_timestamp_nanos(laravel::now().timestamp().as_nanosecond())?;
@@ -107,6 +109,31 @@ impl UsersRepository for DatabaseUsersRepository {
             total,
         })
     }
+}
+
+/// Locks a matching pending account and its invitation before reading the clock.
+/// Deleting the account cascades to its invitation, delivery lease and role assignments.
+/// The caller keeps the locks until the replacement commits or rolls back.
+///
+/// # Errors
+///
+/// Returns an error if the reservation cannot be locked or released.
+async fn release_expired_reservation(tx: &mut AnyTransaction<'_>, email: &UserEmail) -> laravel::Result<()> {
+    let mut connection = postgres_transaction(tx)?.native().await?;
+
+    let reservation = sqlx::query_file!("database/queries/lock_pending_reservation.sql", email.as_str())
+        .fetch_optional(&mut *connection)
+        .await?;
+
+    if let Some(reservation) = reservation
+        && reservation.expires_at <= timestamp(laravel::now().timestamp())?
+    {
+        sqlx::query_file!("database/queries/release_pending_reservation.sql", reservation.id)
+            .execute(&mut *connection)
+            .await?;
+    }
+
+    Ok(())
 }
 
 /// Encodes UTC at the connection's configured precision, matching Laravel's timestamp bindings.

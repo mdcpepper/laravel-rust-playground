@@ -8,4 +8,4 @@ WHERE user_id = (
     LIMIT 1
     FOR UPDATE SKIP LOCKED
 )
-RETURNING token_hash, email, deliver_at AS "lease_until!", encrypted_code AS "encrypted_code!"
+RETURNING expires_at, token_hash, email, deliver_at AS "lease_until!", encrypted_code AS "encrypted_code!"
