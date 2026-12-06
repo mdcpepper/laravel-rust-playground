@@ -33,6 +33,11 @@ async fn inviting_users_checks_permission_before_validating_fields(app: Applicat
 async fn inviting_users_reserves_roleless_pending_accounts(app: Application) -> laravel::Result<()> {
     let inviter = inviter().await?;
 
+    for catalog in ["/api/roles", "/api/permissions", "/api/roles/grantable"] {
+        app.get(catalog).await.assert_unauthorized();
+        app.get(catalog).acting_as(&inviter).await.assert_forbidden();
+    }
+
     for (i, requested) in [None, Some(json!([]))].into_iter().enumerate() {
         let email = format!("Reader{i}@example.test");
 

@@ -25,6 +25,17 @@ pub trait RolesRepository: Send + Sync + 'static {
         tx: &mut AnyTransaction<'_>,
     ) -> impl Future<Output = laravel::Result<Vec<RoleDefinition>>> + Send;
 
+    /// Lists the actor's direct targets with the permissions and grant powers each confers.
+    ///
+    /// # Errors
+    ///
+    /// Returns a storage error if the choices cannot be read.
+    fn grantable_roles(
+        &self,
+        tx: &mut AnyTransaction<'_>,
+        actor_id: Ulid,
+    ) -> impl Future<Output = laravel::Result<Vec<RoleDefinition>>> + Send;
+
     /// Inserts a definition and its selected permissions in the same transaction.
     ///
     /// # Errors

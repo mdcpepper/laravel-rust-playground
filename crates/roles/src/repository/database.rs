@@ -38,6 +38,20 @@ impl RolesRepository for DatabaseRolesRepository {
         )
     }
 
+    async fn grantable_roles<'conn>(
+        &self,
+        tx: &mut AnyTransaction<'conn>,
+        actor_id: Ulid,
+    ) -> laravel::Result<Vec<RoleDefinition>> {
+        Ok(sqlx::query_file_as!(
+            RoleDefinition,
+            "database/queries/grantable_roles.sql",
+            actor_id.to_string()
+        )
+        .fetch_all(&mut *postgres_transaction(tx)?.native().await?)
+        .await?)
+    }
+
     async fn create<'conn>(&self, tx: &mut AnyTransaction<'conn>, role: &RoleDefinition) -> laravel::Result<()> {
         let tx = postgres_transaction(tx)?;
 

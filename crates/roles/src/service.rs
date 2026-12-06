@@ -53,6 +53,20 @@ impl<R: RolesRepository> Service<R> {
         .await
     }
 
+    /// Returns the authenticated actor's direct choices and their effective powers.
+    ///
+    /// # Errors
+    ///
+    /// Returns 403 without grant permission, or a permission decoding or storage error.
+    pub(crate) async fn grantable_roles(&self, actor_id: Ulid) -> laravel::Result<Vec<RoleDefinition>> {
+        db::transaction(async |tx| {
+            self.require_permission_in(tx, actor_id, GrantRoles::PERMISSION).await?;
+
+            self.repository.grantable_roles(tx, actor_id).await
+        })
+        .await
+    }
+
     /// Locks the manager's current grant and creates an unassigned role and
     /// its permission mappings in one transaction.
     ///

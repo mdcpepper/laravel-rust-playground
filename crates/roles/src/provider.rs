@@ -15,7 +15,7 @@ use laravel::{
 
 use crate::{
     GrantRoles, ManageRoles, RolesService,
-    http::handlers::{Permissions, RoleGrants, Roles},
+    http::handlers::{GrantableRoles, Permissions, RoleGrants, Roles},
     repository::RolesRepository,
     service::Service,
 };
@@ -55,8 +55,10 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository + Default> ServiceProvide
                 .group(|route| {
                     route.get("/permissions", Permissions::<U, Service<R>>::index);
                     route.get("/roles", Roles::<U, Service<R>>::index);
+                    route.get("/roles/grantable", GrantableRoles::<U, Service<R>>::index);
                     route.post("/roles", Roles::<U, Service<R>>::store);
                     route.patch("/roles/{role}", Roles::<U, Service<R>>::update);
+                    route.patch("/roles/grantable", Roles::<U, Service<R>>::update_grantable);
                     route.post("/users/{user}/roles", RoleGrants::<U, Service<R>>::store);
                 });
         });

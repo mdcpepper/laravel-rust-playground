@@ -128,6 +128,126 @@ async fn assign_role(account: &TestAccount, role: &str) -> laravel::Result<()> {
     Ok(())
 }
 
+/// Managers need grant authority to see choices, even when they can inspect the full catalog.
+#[laravel::test(app = management_app)]
+async fn grantable_roles_require_grant_permission_even_for_managers(app: Application) -> laravel::Result<()> {
+    let manager = policy_manager().await?;
+    let choices = "/api/roles/grantable";
+
+    app.get(choices).acting_as(&manager).await.assert_forbidden();
+
+    allow_role_grants("curators").await?;
+
+    app.get(choices)
+        .acting_as(&manager)
+        .await
+        .assert_ok()
+        .assert_exact_json(json!([]));
+
+    app.get("/api/roles")
+        .acting_as(&manager)
+        .await
+        .assert_ok()
+        .assert_json_count(1);
+
+    app.get("/api/permissions").acting_as(&manager).await.assert_ok();
+
+    Ok(())
+}
+
+/// Overlapping assignments expose each direct choice once and only its effective onward grants.
+#[laravel::test(app = management_app)]
+async fn grantable_roles_show_direct_choices_and_their_current_powers(app: Application) -> laravel::Result<()> {
+    let manager = policy_manager().await?;
+    let grantor = TestAccount::persist().await?;
+    let choices = "/api/roles/grantable";
+
+    for (key, permissions, targets) in [
+        ("readers", vec!["reports.view"], vec![]),
+        ("observers", vec![], vec!["readers"]),
+        ("leads", vec!["roles.grant"], vec!["readers"]),
+        ("agents", vec!["roles.grant"], vec!["observers", "agents", "leads"]),
+        ("deputies", vec!["roles.grant"], vec!["leads"]),
+        ("trainees", vec![], vec!["readers"]),
+    ] {
+        app.post("/api/roles")
+            .acting_as(&manager)
+            .json(json!({"key": key, "name": key, "permissions": permissions, "grantable_roles": targets}))
+            .await
+            .assert_status(201);
+    }
+
+    for source in ["deputies", "trainees"] {
+        assign_role(&grantor, source).await?;
+    }
+
+    app.get(choices)
+        .acting_as(&grantor)
+        .await
+        .assert_ok()
+        .assert_exact_json(json!([
+            {"key":"leads", "name":"leads", "permissions":["roles.grant"], "grantable_roles":["readers"]}
+        ]));
+
+    assign_role(&grantor, "agents").await?;
+
+    app.patch("/api/roles/leads")
+        .acting_as(&manager)
+        .json(json!({"name":"Team leads", "permissions":["roles.grant","reports.view"], "grantable_roles":["readers","agents"]}))
+        .await
+        .assert_ok();
+
+    app.get(choices).acting_as(&grantor).await.assert_ok().assert_exact_json(json!([
+        {"key":"agents", "name":"agents", "permissions":["roles.grant"], "grantable_roles":["agents","leads","observers"]},
+        {"key":"leads", "name":"Team leads", "permissions":["reports.view","roles.grant"], "grantable_roles":["agents","readers"]},
+        {"key":"observers", "name":"observers", "permissions":[], "grantable_roles":[]}
+    ]));
+
+    app.patch("/api/roles/agents")
+        .acting_as(&manager)
+        .json(json!({"grantable_roles":[]}))
+        .await
+        .assert_ok();
+
+    let recipient = TestAccount::persist().await?;
+
+    app.post(format!("/api/users/{}/roles", recipient.id))
+        .acting_as(&grantor)
+        .json(json!({"role":"observers"}))
+        .await
+        .assert_forbidden();
+
+    app.assert_database_missing("user_roles", json!({"user_id": recipient.id}))
+        .await;
+
+    app.get(choices).acting_as(&grantor).await.assert_ok().assert_exact_json(json!([
+        {"key":"leads", "name":"Team leads", "permissions":["reports.view","roles.grant"], "grantable_roles":["agents","readers"]}
+    ]));
+
+    Ok(())
+}
+
+/// The discovery URL is also a valid role's management URL for PATCH.
+#[laravel::test(app = management_app)]
+async fn managers_can_edit_a_role_keyed_grantable(app: Application) -> laravel::Result<()> {
+    let manager = policy_manager().await?;
+
+    app.post("/api/roles")
+        .acting_as(&manager)
+        .json(json!({"key":"grantable", "name":"Original", "permissions":[]}))
+        .await
+        .assert_status(201);
+
+    app.patch("/api/roles/grantable")
+        .acting_as(&manager)
+        .json(json!({"name":"Renamed"}))
+        .await
+        .assert_ok()
+        .assert_json_path("name", "Renamed");
+
+    Ok(())
+}
+
 /// Managers can delegate management in a new role without gaining assignment authority.
 #[laravel::test(app = management_app)]
 async fn managers_create_and_list_runtime_roles(app: Application) -> laravel::Result<()> {
@@ -335,7 +455,7 @@ async fn management_requires_its_own_permission(app: Application) -> laravel::Re
         .await
         .assert_forbidden();
 
-    for url in ["/api/roles/manager", "/api/roles/missing"] {
+    for url in ["/api/roles/manager", "/api/roles/missing", "/api/roles/grantable"] {
         app.patch(url)
             .acting_as(&actor)
             .json(json!({"permissions":["*"]}))

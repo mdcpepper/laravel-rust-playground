@@ -6,6 +6,8 @@
 //!
 //! [Managing definitions](ManageRoles) and [assigning roles](GrantRoles)
 //! require separate permissions. A role's display name has no effect on either check.
+//! Grantors can list their eligible choices at `GET /api/roles/grantable`.
+//! Managers can inspect the entire policy at `GET /api/roles`.
 //!
 //! ## Authorizing a service call
 //!

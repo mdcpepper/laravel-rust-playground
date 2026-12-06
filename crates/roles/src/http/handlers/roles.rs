@@ -5,9 +5,10 @@ use std::marker::PhantomData;
 use laravel::{auth::Authenticatable, prelude::*, str::Ulid};
 
 use crate::{
-    EditRole, ManageRoles,
+    EditRole, ManageRoles, RoleKey,
     data::{RoleChanges, RoleDefinition},
     http::{authorized::AuthorizedUser, resources::RoleResource},
+    permit::Actor,
     repository::RolesRepository,
     service::Service,
 };
@@ -104,14 +105,33 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, Service<R>> {
     /// Authorization and target checks take precedence over field errors.
     /// A failed edit preserves the definition and its assignments.
     pub(crate) async fn update(
-        manager: AuthorizedUser<U, EditRole, R>,
+        actor: Actor<U, R>,
+        role: laravel::Result<Params<RoleKey>>,
         service: Inject<Service<R>>,
-        input: laravel::Result<Valid<RoleChanges>>,
+        request: laravel::Result<Request>,
     ) -> laravel::Result<Json<RoleResource>> {
-        let role = service
-            .edit_role(manager.permit(), input.map(|Valid(changes)| changes))
-            .await?;
+        let permit = actor.permit::<EditRole>(role).await?;
+
+        let changes = match request {
+            Ok(request) => request.validate::<RoleChanges>().await.map_err(Into::into),
+            Err(error) => Err(error),
+        };
+
+        let role = service.edit_role(&permit, changes).await?;
 
         Ok(Json(role.into()))
+    }
+
+    /// Edits the role at the literal discovery path, which takes routing precedence over `{role}`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same authorization, field and storage errors as [`Self::update`].
+    pub(crate) async fn update_grantable(
+        actor: Actor<U, R>,
+        service: Inject<Service<R>>,
+        request: laravel::Result<Request>,
+    ) -> laravel::Result<Json<RoleResource>> {
+        Self::update(actor, Ok(Params(RoleKey::new("grantable"))), service, request).await
     }
 }

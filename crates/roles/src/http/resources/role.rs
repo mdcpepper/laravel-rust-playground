@@ -4,7 +4,7 @@ use serde::Serialize;
 
 use crate::{RoleKey, data::RoleDefinition};
 
-/// The policy fields exposed to a role manager.
+/// The policy fields exposed in the role catalog and the grantor's choices.
 #[derive(Debug, Serialize)]
 pub(crate) struct RoleResource {
     /// Stable key used in routes and assignments.
@@ -16,7 +16,7 @@ pub(crate) struct RoleResource {
     /// Selected permission keys in lexical order.
     permissions: Vec<String>,
 
-    /// Direct target keys in lexical order.
+    /// Direct target keys in lexical order. Grantor choices include only active rules.
     grantable_roles: Vec<RoleKey>,
 }
 
