@@ -7,13 +7,7 @@ use laravel::{
     str::Ulid,
 };
 
-use kernel::database::postgres_transaction;
-
-use crate::{
-    ManageRoles, RoleKey, RolesService,
-    data::{RoleDefinition, parse_account},
-    repository::{RolesRepository, insert_assignment},
-};
+use crate::{RoleKey, RolesService, data::parse_account};
 
 /// Bootstrap or recover role management by assigning a new role with only roles.manage.
 ///
@@ -47,31 +41,6 @@ impl RolesService {
     /// Rejects ineligible accounts, invalid definitions and existing keys. A failed assignment
     /// rolls back the new role.
     async fn bootstrap(&self, account: Ulid, key: RoleKey, name: String) -> laravel::Result<RoleKey> {
-        let role = RoleDefinition {
-            key,
-            name,
-            grantable_roles: vec![],
-            permissions: vec![ManageRoles::PERMISSION.key().to_owned()],
-        };
-
-        db::transaction(async |tx| {
-            if !self.repository.lock_recipient(tx, account).await? {
-                return Err(laravel::Error::msg(format!(
-                    "Account {account} does not exist or has a pending invitation."
-                )));
-            }
-
-            let role = self.create_role_in(tx, role).await?;
-
-            let created =
-                insert_assignment(&mut *postgres_transaction(tx)?.native().await?, account, &role.key).await?;
-
-            if !created {
-                return Err(laravel::Error::msg("The new role could not be assigned."));
-            }
-
-            Ok(role.key)
-        })
-        .await
+        db::transaction(async |tx| self.repository.bootstrap_management(tx, account, key, name).await).await
     }
 }

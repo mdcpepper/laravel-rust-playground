@@ -3,13 +3,11 @@
 use laravel::{
     auth::{Authenticatable, Authenticated},
     db::{self, AnyTransaction},
-    routing::Params,
     str::Ulid,
-    validation::Sometimes,
 };
 
 use super::{
-    EditRole, GrantRoles, ManageRoles, Permission, PermissionCatalog, Permit, RoleGrantData, RoleKey,
+    EditRole, GrantRoles, ManageRoles, Permission, Permit, RoleGrantData, RoleKey,
     data::{RoleChanges, RoleDefinition},
     repository::{DatabaseRolesRepository, RolesRepository},
 };
@@ -79,38 +77,7 @@ impl<R: RolesRepository> Service<R> {
         permit: &Permit<ManageRoles>,
         role: laravel::Result<RoleDefinition>,
     ) -> laravel::Result<RoleDefinition> {
-        db::transaction(async |tx| {
-            self.lock_manager(tx, permit.actor_id).await?;
-
-            self.create_role_in(tx, role?).await
-        })
-        .await
-    }
-
-    /// Creates a new definition after the manager or trusted console has authorized the operation.
-    ///
-    /// # Errors
-    ///
-    /// Returns a field error for invalid details or a key collision. Storage errors propagate.
-    async fn create_role_in(
-        &self,
-        tx: &mut AnyTransaction<'_>,
-        mut role: RoleDefinition,
-    ) -> laravel::Result<RoleDefinition> {
-        if !role.key.is_valid() {
-            laravel::validation::invalid!(key => "Use 1–255 ASCII letters, digits, dots, hyphens or underscores. Start with a letter or digit.");
-        }
-
-        RoleDefinition::validate_name(&role.name)?;
-        role.permissions = laravel::config()
-            .section::<PermissionCatalog>()
-            .select(role.permissions)?;
-
-        role.grantable_roles.sort_unstable();
-        role.grantable_roles.dedup();
-        self.repository.create(tx, &role).await?;
-
-        Ok(role)
+        db::transaction(async |tx| self.repository.create(tx, permit, role).await).await
     }
 
     /// Updates only the supplied fields of the role approved by the permit.
@@ -128,43 +95,7 @@ impl<R: RolesRepository> Service<R> {
         permit: &Permit<EditRole>,
         changes: laravel::Result<RoleChanges>,
     ) -> laravel::Result<RoleDefinition> {
-        db::transaction(async |tx| {
-            // Managers can revoke their own grant, so take the edit lock before sharing the grant.
-            let exists = self.repository.lock_role(tx, &permit.role).await?;
-
-            self.lock_manager(tx, permit.actor_id).await?;
-
-            if !exists {
-                return Err(laravel::abort(404));
-            }
-
-            let mut changes = changes?;
-
-            if let Sometimes::Present(name) = &changes.name {
-                RoleDefinition::validate_name(name)?;
-            }
-
-            if let Sometimes::Present(keys) = changes.permissions {
-                changes.permissions =
-                    Sometimes::Present(laravel::config().section::<PermissionCatalog>().select(keys)?);
-            }
-
-            self.repository.edit(tx, &permit.role, changes).await
-        })
-        .await
-    }
-
-    /// Locks the assignment and mapping that authorize a policy change.
-    ///
-    /// # Errors
-    ///
-    /// Returns 403 if management authority was lost or a storage error.
-    async fn lock_manager(&self, tx: &mut AnyTransaction<'_>, actor_id: Ulid) -> laravel::Result<()> {
-        if !self.lock_permission_in(tx, actor_id, ManageRoles::PERMISSION).await? {
-            return Err(laravel::abort(403));
-        }
-
-        Ok(())
+        db::transaction(async |tx| self.repository.edit(tx, permit, changes).await).await
     }
 
     /// Resolves the distinct permissions supplied by the account's current roles.
@@ -216,7 +147,7 @@ impl<R: RolesRepository> Service<R> {
     pub(crate) async fn grant_role_as<U: Authenticatable<Id = Ulid>>(
         &self,
         actor: &Authenticated<U>,
-        recipient: laravel::Result<Params<Ulid>>,
+        recipient: laravel::Result<Ulid>,
         role: laravel::Result<RoleKey>,
     ) -> laravel::Result<RoleGrantData> {
         db::transaction(async |tx| {
@@ -300,7 +231,7 @@ impl<R: RolesRepository> Service<R> {
         role: RoleKey,
     ) -> laravel::Result<RoleGrantData> {
         self.repository
-            .authorize_and_grant(tx, permit.actor_id, Ok(Params(permit.recipient_id)), Ok(role))
+            .authorize_and_grant(tx, permit.actor_id, Ok(permit.recipient_id), Ok(role))
             .await
     }
 }

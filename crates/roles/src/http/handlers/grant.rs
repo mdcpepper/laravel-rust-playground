@@ -81,6 +81,7 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> RoleGrants<U, Service<R>
         service: Inject<Service<R>>,
         input: laravel::Result<Valid<GrantRole>>,
     ) -> laravel::Result<RoleGrantResponse> {
+        let recipient = recipient.map(|Params(id)| id);
         let grant = service
             .grant_role_as(&actor, recipient, input.map(|Valid(input)| input.role))
             .await?;

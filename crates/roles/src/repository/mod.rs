@@ -1,18 +1,17 @@
 //! Storage for role definitions and assignments.
 
-use laravel::{db::AnyTransaction, routing::Params, str::Ulid};
+use laravel::{db::AnyTransaction, str::Ulid};
 
 use crate::{
-    Permission, RoleGrantData, RoleKey,
+    EditRole, ManageRoles, Permission, Permit, RevokeRole, RoleGrantData, RoleKey,
     data::{RoleChanges, RoleDefinition},
 };
 
-mod database;
-mod revocation;
+mod postgres;
 
+pub(super) use postgres::DatabaseRolesRepository;
 #[cfg(test)]
-pub(super) use database::MockDatabaseRolesRepository as MockRolesRepository;
-pub(super) use database::{DatabaseRolesRepository, insert_assignment};
+pub(super) use postgres::MockDatabaseRolesRepository as MockRolesRepository;
 
 /// Reads and writes role policy and assignments in the caller's transaction.
 pub trait RolesRepository: Send + Sync + 'static {
@@ -37,63 +36,39 @@ pub trait RolesRepository: Send + Sync + 'static {
         actor_id: Ulid,
     ) -> impl Future<Output = laravel::Result<Vec<RoleDefinition>>> + Send;
 
-    /// Inserts a definition and its selected permissions in the same transaction.
+    /// Locks the manager's current authority before validating and creating a definition.
     ///
     /// # Errors
     ///
-    /// Returns a field error on a key collision or a storage error.
+    /// Returns 403 for lost authority, a field error for invalid input or a key collision, or a storage error.
     fn create(
         &self,
         tx: &mut AnyTransaction<'_>,
-        role: &RoleDefinition,
-    ) -> impl Future<Output = laravel::Result<()>> + Send;
+        permit: &Permit<ManageRoles>,
+        role: laravel::Result<RoleDefinition>,
+    ) -> impl Future<Output = laravel::Result<RoleDefinition>> + Send;
 
-    /// Serializes edits to this definition and reports whether it exists.
+    /// Locks the target and management grant, applies the edit and reads back its definition.
     ///
     /// # Errors
     ///
-    /// Returns a storage error if the lock cannot be acquired.
-    fn lock_role(
-        &self,
-        tx: &mut AnyTransaction<'_>,
-        key: &RoleKey,
-    ) -> impl Future<Output = laravel::Result<bool>> + Send;
-
-    /// Applies changes to a locked role and reads back its complete definition.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error if any write or the final read fails.
+    /// Returns 403 for lost authority, 404 for a missing role, a field error or a storage error.
     fn edit(
         &self,
         tx: &mut AnyTransaction<'_>,
-        key: &RoleKey,
-        changes: RoleChanges,
+        permit: &Permit<EditRole>,
+        changes: laravel::Result<RoleChanges>,
     ) -> impl Future<Output = laravel::Result<RoleDefinition>> + Send;
 
-    /// Locks both accounts in ID order so simultaneous self or reciprocal revocations
-    /// cannot deadlock upgrading shared assignment locks. Reports whether the recipient exists.
+    /// Rechecks the manager's authority and removes the approved assignment atomically.
     ///
     /// # Errors
     ///
-    /// Returns a storage error if the locks cannot be acquired.
-    fn lock_revocation_accounts(
+    /// Returns 403 for lost authority, 404 for a missing account or role, or a storage error.
+    fn revoke(
         &self,
         tx: &mut AnyTransaction<'_>,
-        actor: Ulid,
-        recipient: Ulid,
-    ) -> impl Future<Output = laravel::Result<bool>> + Send;
-
-    /// Removes one assignment for an existing role, including an already absent assignment.
-    ///
-    /// # Errors
-    ///
-    /// Returns 404 for a missing role or a storage error.
-    fn remove_assignment(
-        &self,
-        tx: &mut AnyTransaction<'_>,
-        recipient: Ulid,
-        role: &RoleKey,
+        permit: &Permit<RevokeRole>,
     ) -> impl Future<Output = laravel::Result<()>> + Send;
 
     /// Reads the distinct permissions assigned through the account's roles.
@@ -120,17 +95,6 @@ pub trait RolesRepository: Send + Sync + 'static {
         permission: Permission,
     ) -> impl Future<Output = laravel::Result<bool>> + Send;
 
-    /// Locks the recipient in the caller's transaction and reports whether the account is eligible.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error if the lookup or lock fails.
-    fn lock_recipient(
-        &self,
-        tx: &mut AnyTransaction<'_>,
-        id: Ulid,
-    ) -> impl Future<Output = laravel::Result<bool>> + Send;
-
     /// Checks the grant against locked assignments and writes in the same transaction.
     ///
     /// # Errors
@@ -142,7 +106,7 @@ pub trait RolesRepository: Send + Sync + 'static {
         &self,
         tx: &mut AnyTransaction<'_>,
         actor_id: Ulid,
-        recipient: laravel::Result<Params<Ulid>>,
+        recipient: laravel::Result<Ulid>,
         role: laravel::Result<RoleKey>,
     ) -> impl Future<Output = laravel::Result<RoleGrantData>> + Send;
 }

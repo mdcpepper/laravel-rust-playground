@@ -101,3 +101,17 @@ impl Policy for GrantRoles {
         })
     }
 }
+
+impl crate::Permit<GrantRoles> {
+    /// Issues a grant permit after checking the domain recipient or its deferred input error.
+    ///
+    /// # Errors
+    ///
+    /// Returns a policy denial or invalid recipient error.
+    pub(crate) async fn for_recipient(
+        actor: &UserPermissions,
+        recipient: laravel::Result<Ulid>,
+    ) -> laravel::Result<Self> {
+        Self::issue(actor, recipient.map(Params)).await
+    }
+}
