@@ -8,6 +8,7 @@ use crate::{
 };
 
 mod database;
+mod revocation;
 
 #[cfg(test)]
 pub(super) use database::MockDatabaseRolesRepository as MockRolesRepository;
@@ -69,6 +70,31 @@ pub trait RolesRepository: Send + Sync + 'static {
         key: &RoleKey,
         changes: RoleChanges,
     ) -> impl Future<Output = laravel::Result<RoleDefinition>> + Send;
+
+    /// Locks both accounts in ID order so simultaneous self or reciprocal revocations
+    /// cannot deadlock upgrading shared assignment locks. Reports whether the recipient exists.
+    ///
+    /// # Errors
+    ///
+    /// Returns a storage error if the locks cannot be acquired.
+    fn lock_revocation_accounts(
+        &self,
+        tx: &mut AnyTransaction<'_>,
+        actor: Ulid,
+        recipient: Ulid,
+    ) -> impl Future<Output = laravel::Result<bool>> + Send;
+
+    /// Removes one assignment for an existing role, including an already absent assignment.
+    ///
+    /// # Errors
+    ///
+    /// Returns 404 for a missing role or a storage error.
+    fn remove_assignment(
+        &self,
+        tx: &mut AnyTransaction<'_>,
+        recipient: Ulid,
+        role: &RoleKey,
+    ) -> impl Future<Output = laravel::Result<()>> + Send;
 
     /// Reads the distinct permissions assigned through the account's roles.
     ///

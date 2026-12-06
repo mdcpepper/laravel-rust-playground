@@ -15,6 +15,7 @@ use super::{
 };
 
 mod console;
+mod revocation;
 
 /// Manages role definitions, resolves account permissions and assigns roles in PostgreSQL.
 ///
@@ -311,7 +312,7 @@ mod tests {
     use laravel::{db, http::StatusCode, routing::Params, testing::prelude::*};
 
     use crate::{
-        ActingUser, EditRole, GrantRoles, ManageRoles, RoleKey,
+        ActingUser, EditRole, GrantRoles, ManageRoles, RevokeRole, RoleKey,
         data::RoleChanges,
         permit::Actor,
         repository::MockRolesRepository,
@@ -320,9 +321,9 @@ mod tests {
 
     use super::{RolesService, Service};
 
-    /// Revoking the manager's authority invalidates previously issued edit and creation permits.
+    /// Losing management authority invalidates outstanding creation, edit and revocation permits.
     #[laravel::test(app = roles_app)]
-    async fn stale_management_permits_cannot_overwrite_policy(app: Application) -> laravel::Result<()> {
+    async fn stale_management_permits_cannot_change_policy_or_assignments(app: Application) -> laravel::Result<()> {
         use laravel::validation::Sometimes::Present;
 
         let manager = TestAccount::persist().await?;
@@ -340,6 +341,10 @@ mod tests {
         let create = actor.permit::<ManageRoles>(()).await?;
         let edit = actor.permit::<EditRole>(Ok(Params(RoleKey::new("manager")))).await?;
 
+        let revoke = actor
+            .permit::<RevokeRole>(Ok(Params((manager.id.to_string(), RoleKey::new("manager")))))
+            .await?;
+
         app.patch("/api/roles/manager")
             .acting_as(&manager)
             .json(json!({"name":"Former managers","permissions":["roles.grant"]}))
@@ -347,6 +352,9 @@ mod tests {
             .assert_ok();
 
         let service = app.resolve::<RolesService>().await;
+
+        let denied = db::transaction(async |tx| service.revoke_role(&revoke, tx).await).await;
+        assert_eq!(denied.err().map(|e| e.status()), Some(StatusCode::FORBIDDEN));
 
         let denied = service
             .edit_role(

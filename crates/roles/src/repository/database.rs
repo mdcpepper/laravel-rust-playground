@@ -5,7 +5,7 @@
     expect(clippy::unused_async_trait_impl, reason = "Mockall generates ready futures")
 )]
 
-use super::RolesRepository;
+use super::{RolesRepository, revocation};
 
 use kernel::database::postgres_transaction;
 use laravel::{
@@ -75,6 +75,24 @@ impl RolesRepository for DatabaseRolesRepository {
             .await?;
 
         Ok(role.is_some())
+    }
+
+    async fn lock_revocation_accounts<'conn>(
+        &self,
+        tx: &mut AnyTransaction<'conn>,
+        actor: Ulid,
+        recipient: Ulid,
+    ) -> laravel::Result<bool> {
+        revocation::lock_accounts(postgres_transaction(tx)?, actor, recipient).await
+    }
+
+    async fn remove_assignment<'conn>(
+        &self,
+        tx: &mut AnyTransaction<'conn>,
+        recipient: Ulid,
+        role: &RoleKey,
+    ) -> laravel::Result<()> {
+        revocation::remove_assignment(postgres_transaction(tx)?, recipient, role).await
     }
 
     async fn edit<'conn>(

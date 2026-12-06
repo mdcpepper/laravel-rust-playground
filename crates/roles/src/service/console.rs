@@ -11,7 +11,7 @@ use kernel::database::postgres_transaction;
 
 use crate::{
     ManageRoles, RoleKey, RolesService,
-    data::RoleDefinition,
+    data::{RoleDefinition, parse_account},
     repository::{RolesRepository, insert_assignment},
 };
 
@@ -74,17 +74,4 @@ impl RolesService {
         })
         .await
     }
-}
-
-/// Checks the round trip because the ULID decoder discards overflowing high bits.
-///
-/// # Errors
-///
-/// Rejects malformed or overflowing IDs before looking up the account.
-fn parse_account(value: &str) -> Result<Ulid, &'static str> {
-    value
-        .parse::<Ulid>()
-        .ok()
-        .filter(|id| id.to_string().eq_ignore_ascii_case(value))
-        .ok_or("Enter a valid 26-character account ULID.")
 }

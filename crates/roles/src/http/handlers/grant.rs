@@ -1,4 +1,4 @@
-//! The role grant endpoint for an individual user.
+//! Granting a role to an individual account.
 
 use std::marker::PhantomData;
 

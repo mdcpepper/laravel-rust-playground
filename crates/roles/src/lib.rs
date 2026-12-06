@@ -7,7 +7,8 @@
 //! [Managing definitions](ManageRoles) and [assigning roles](GrantRoles)
 //! require separate permissions. A role's display name has no effect on either check.
 //! Grantors can list their eligible choices at `GET /api/roles/grantable`.
-//! Managers can inspect the entire policy at `GET /api/roles`.
+//! Managers can inspect the entire policy at `GET /api/roles` and [revoke an assignment](RevokeRole)
+//! at `DELETE /api/users/{user}/roles/{role}`.
 //!
 //! ## Authorizing a service call
 //!
@@ -34,7 +35,9 @@ mod service;
 #[cfg(test)]
 mod testing;
 
-pub use data::{EditRole, GrantRoles, ManageRoles, Permission, PermissionCatalog, RoleGrantData, RoleKey, RolePolicy};
+pub use data::{
+    EditRole, GrantRoles, ManageRoles, Permission, PermissionCatalog, RevokeRole, RoleGrantData, RoleKey, RolePolicy,
+};
 pub use http::authorized::Authorized;
 pub use permit::{ActingUser, Permit, Policy, UserPermissions};
 pub use provider::RolesServiceProvider;

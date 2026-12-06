@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id = $2::text AS \"recipient!\"\nFROM users\nWHERE id IN ($1::text, $2::text)\nORDER BY id\nFOR NO KEY UPDATE\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "recipient!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "ec0b8790c0a897c6863b1ec231f3935cd5665ce657f7253890137adb81f7a97f"
+}

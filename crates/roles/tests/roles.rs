@@ -1,5 +1,7 @@
 //! Feature coverage for role management and assignments.
 
+#[path = "roles/revocation.rs"]
+mod revocation;
 mod support;
 
 use laravel::db;
@@ -79,25 +81,59 @@ fn locking_app() -> Application {
         .create()
 }
 
+/// Loads the account committed by the locking host's seeder.
+///
+/// # Errors
+///
+/// Returns a storage error or an error if the seeded manager is missing.
+async fn seeded_manager() -> laravel::Result<TestAccount> {
+    Ok(TestAccount {
+        id: db::table("users")
+            .value("id")
+            .await?
+            .ok_or_else(|| laravel::Error::msg("missing seeded manager"))?,
+    })
+}
+
 /// A rename locks both grants even though neither grant is being modified.
 #[laravel::test(app = locking_app)]
 async fn policy_edits_hold_the_supporting_assignment_and_permission(app: Application) -> laravel::Result<()> {
-    let actor = TestAccount {
-        id: db::table("users").value("id").await?.expect("seeded manager"),
-    };
+    let actor = seeded_manager().await?;
+
     app.patch("/api/roles/curators")
         .acting_as(&actor)
         .json(json!({ "name": "Editors" }))
         .await
         .assert_ok();
 
+    assert_management_grant_locked().await
+}
+
+/// Checks the seeded grant from an independent transaction.
+///
+/// # Errors
+///
+/// Returns a storage error if either table cannot be queried.
+///
+/// # Panics
+///
+/// Panics if a supporting row is missing or can be locked by the second transaction.
+async fn assert_management_grant_locked() -> laravel::Result<()> {
     // The request's writes remain inside the test transaction until rollback.
     for table in ["user_roles", "role_permissions"] {
         let grants = db::default_connection()?.outside_transaction().table(table);
-        assert_eq!(grants.clone().pluck::<String>("role").await?, ["curators"]);
+
+        assert_eq!(
+            grants.clone().pluck::<String>("role").await?,
+            ["curators"],
+            "the seeded grant must be visible in {table}"
+        );
+
         let unlocked = grants.lock_for_update().skip_locked().pluck::<String>("role").await?;
-        assert!(unlocked.is_empty(), "the edit must hold the grant in {table}");
+
+        assert!(unlocked.is_empty(), "the write must hold the grant in {table}");
     }
+
     Ok(())
 }
 
