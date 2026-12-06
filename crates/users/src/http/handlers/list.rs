@@ -85,6 +85,8 @@ mod tests {
         testing::prelude::*,
     };
 
+    use kernel::parse_ulid;
+
     use crate::{
         User, UserData, UsersPage,
         service::Service,
@@ -103,12 +105,12 @@ mod tests {
 
         let users = vec![
             Ok(UserData {
-                id: "01ARZ3NDEKTSV4RRFFQ69G5FAV".parse()?,
+                id: parse_ulid("01ARZ3NDEKTSV4RRFFQ69G5FAV").map_err(laravel::Error::msg)?,
                 name: "Ada".into(),
                 email: "ada@example.com".into(),
             }),
             Ok(UserData {
-                id: "01ARZ3NDEKTSV4RRFFQ69G5FAW".parse()?,
+                id: parse_ulid("01ARZ3NDEKTSV4RRFFQ69G5FAW").map_err(laravel::Error::msg)?,
                 name: "Lin".into(),
                 email: "lin@example.com".into(),
             }),

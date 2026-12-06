@@ -1,5 +1,6 @@
 //! Trusted console access to role creation and assignment for hosts that opt in.
 
+use kernel::parse_ulid;
 use laravel::{
     console::{Console, command},
     container::Inject,
@@ -7,7 +8,7 @@ use laravel::{
     str::Ulid,
 };
 
-use crate::{RoleKey, RolesService, data::parse_account};
+use crate::{RoleKey, RolesService};
 
 /// Bootstrap or recover role management by assigning a new role with only roles.manage.
 ///
@@ -17,7 +18,7 @@ use crate::{RoleKey, RolesService, data::parse_account};
 #[command("roles:bootstrap")]
 async fn bootstrap(
     /// ULID of an existing, non-pending account. Verify ownership before granting access.
-    #[arg(value_parser = parse_account)]
+    #[arg(value_parser = parse_ulid)]
     account: Ulid,
     /// Unused, permanent role key.
     key: String,

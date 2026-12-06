@@ -5,7 +5,7 @@
     expect(clippy::unused_async_trait_impl, reason = "Mockall generates ready futures")
 )]
 
-use kernel::database::postgres_transaction;
+use kernel::{database::postgres_transaction, parse_ulid};
 use laravel::{
     db::{self, AnyTransaction},
     hash::PasswordHash,
@@ -139,7 +139,12 @@ impl InvitationRepository for DatabaseInvitationRepository {
         .fetch_optional(&mut *tx.native().await?)
         .await?;
 
-        Ok(inviter.flatten().map(|id| id.parse()).transpose()?)
+        inviter
+            .flatten()
+            .as_deref()
+            .map(parse_ulid)
+            .transpose()
+            .map_err(laravel::Error::msg)
     }
 
     async fn accept<'conn>(

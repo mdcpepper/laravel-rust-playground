@@ -5,12 +5,13 @@ use std::marker::PhantomData;
 use laravel::{
     auth::{Authenticatable, Authenticated},
     container::Inject,
-    routing::Params,
     str::Ulid,
     validation::Valid,
 };
 
-use crate::{RoleKey, http::responses::RoleGrantResponse, repository::RolesRepository, service::Service};
+use crate::{
+    GrantRecipient, RoleKey, http::responses::RoleGrantResponse, repository::RolesRepository, service::Service,
+};
 
 /// A single role to assign to the account identified by the route.
 #[laravel::input]
@@ -77,11 +78,10 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> RoleGrants<U, Service<R>
     /// Database failures propagate without creating an assignment.
     pub(crate) async fn store(
         actor: Authenticated<U>,
-        recipient: laravel::Result<Params<Ulid>>,
+        GrantRecipient(recipient): GrantRecipient,
         service: Inject<Service<R>>,
         input: laravel::Result<Valid<GrantRole>>,
     ) -> laravel::Result<RoleGrantResponse> {
-        let recipient = recipient.map(|Params(id)| id);
         let grant = service
             .grant_role_as(&actor, recipient, input.map(|Valid(input)| input.role))
             .await?;

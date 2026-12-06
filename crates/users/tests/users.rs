@@ -56,6 +56,29 @@ async fn role_membership_alone_does_not_grant_users_list(app: Application) -> la
     Ok(())
 }
 
+/// An invalid stored ID fails the page before any account data is returned.
+#[laravel::test(app = domain_app)]
+async fn listing_rejects_an_overflowing_stored_id(app: Application) -> laravel::Result<()> {
+    let reader = User::factory().create().await?;
+
+    assign_custom_reader(&reader, "auditor").await?;
+
+    let account = User::factory().create().await?;
+
+    db::table("users")
+        .filter(db::col("id").eq(account.id))
+        .update(db::values! { id: "80000000000000000000000000" })
+        .await?;
+
+    app.get(route!(Users::index)?)
+        .acting_as(&reader)
+        .await
+        .assert_internal_server_error()
+        .assert_json_missing_path("data");
+
+    Ok(())
+}
+
 /// Reuses the session cookie from login to read two consecutive pages of users.
 #[laravel::test(app = domain_app)]
 async fn a_custom_role_with_users_list_can_read_consecutive_pages(app: Application) -> laravel::Result<()> {

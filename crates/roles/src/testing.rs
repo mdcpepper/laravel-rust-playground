@@ -12,8 +12,8 @@ mod support;
 pub(crate) use support::{TestAccount, allow_role_grants};
 
 use crate::{
-    ActingUser, GrantRoles, Permission, RolePolicy, RolesServiceProvider, http::authorized::AuthorizedUser,
-    provider::Provider, repository::MockRolesRepository, service::Service,
+    ActingUser, GrantRoles, ManageRoles, Permission, RolePolicy, RolesServiceProvider,
+    http::authorized::AuthorizedUser, provider::Provider, repository::MockRolesRepository, service::Service,
 };
 
 /// Permission contributed by this test host.
@@ -22,6 +22,25 @@ pub(crate) const VIEW_REPORTS: Permission = Permission::new("reports.view");
 /// Runs the roles tests with the account fixture and production roles migrations.
 pub(crate) fn roles_app() -> Application {
     configure().seed_once(support::test_roles).create()
+}
+
+/// Creates an account holding the seeded manager role with current management authority.
+///
+/// # Errors
+///
+/// Returns a storage error if the account, assignment or permission mapping cannot be inserted.
+pub(crate) async fn management_account() -> laravel::Result<TestAccount> {
+    let manager = TestAccount::persist().await?;
+
+    db::table("user_roles")
+        .insert(db::values! { user_id: manager.id, role: "manager" })
+        .await?;
+
+    db::table("role_permissions")
+        .insert(db::values! { role: "manager", permission: ManageRoles::PERMISSION.key() })
+        .await?;
+
+    Ok(manager)
 }
 
 /// Registers the mock service for role grant and authorization tests.

@@ -1,6 +1,6 @@
 //! Storage for session identities and credentials.
 
-use kernel::database::postgres_transaction;
+use kernel::{database::postgres_transaction, parse_ulid};
 use laravel::{auth::RememberToken, db, hash::PasswordHash, str::Ulid, time::Timestamp};
 use sqlx::types::time::PrimitiveDateTime;
 
@@ -122,7 +122,7 @@ impl TryFrom<AuthUserRow> for User {
 
     fn try_from(row: AuthUserRow) -> laravel::Result<Self> {
         Ok(Self {
-            id: row.id.parse()?,
+            id: parse_ulid(&row.id).map_err(laravel::Error::msg)?,
             name: row.name,
             email: row.email,
             email_verified_at: row.email_verified_at.map(decode_timestamp).transpose()?,

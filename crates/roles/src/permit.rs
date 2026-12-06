@@ -107,10 +107,9 @@ pub trait Policy: Sized + Send + Sync + 'static {
 /// }
 /// ```
 ///
-/// [`GrantRoles`](crate::GrantRoles) takes a route extraction result as its
-/// input. Here `Ok(Params(recipient))` supplies an ID the caller has already
-/// parsed. A handler can pass the route result through so the policy can
-/// deny an unauthorized actor before reporting an invalid recipient.
+/// Here `Ok(Params(recipient))` supplies an ID the caller has already parsed.
+/// In a handler, [`GrantRecipient`](crate::GrantRecipient) checks the route
+/// text for overflow and defers any error until the policy checks permission.
 ///
 /// # Recheck permission in the transaction
 ///
@@ -249,8 +248,8 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Actor<U, R> {
     /// # Errors
     ///
     /// Returns lookup, decoding, or policy errors before issuing a permit.
-    pub async fn permit<P: Policy>(&self, input: P::Input) -> laravel::Result<Permit<P>> {
-        Permit::<P>::issue(&self.permissions().await?, input).await
+    pub async fn permit<P: Policy>(&self, input: impl Into<P::Input> + Send) -> laravel::Result<Permit<P>> {
+        Permit::<P>::issue(&self.permissions().await?, input.into()).await
     }
 
     /// Loads the account's current permissions from the registered roles service.

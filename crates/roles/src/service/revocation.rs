@@ -17,3 +17,42 @@ impl<R: RolesRepository> Service<R> {
         self.repository.revoke(tx, permit).await
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use laravel::{db, http::StatusCode, routing::Params, testing::prelude::*};
+
+    use crate::{
+        ActingUser, RevokeRole, RoleKey, RolesService,
+        testing::{management_account, roles_app},
+    };
+
+    /// Losing management authority invalidates an issued permit for an existing assignment.
+    #[laravel::test(app = roles_app)]
+    async fn stale_revocation_permit_cannot_remove_an_assignment(app: Application) -> laravel::Result<()> {
+        let manager = management_account().await?;
+
+        let actor = ActingUser::new(manager.clone());
+
+        let revoke = actor
+            .permit::<RevokeRole>(Ok(Params((manager.id.to_string(), RoleKey::new("manager")))))
+            .await?;
+
+        app.patch("/api/roles/manager")
+            .acting_as(&manager)
+            .json(json!({"name":"Former managers","permissions":["roles.grant"]}))
+            .await
+            .assert_ok();
+
+        let service = app.resolve::<RolesService>().await;
+
+        let denied = db::transaction(async |tx| service.revoke_role(&revoke, tx).await).await;
+
+        assert_eq!(denied.err().map(|e| e.status()), Some(StatusCode::FORBIDDEN));
+
+        app.assert_database_has("user_roles", json!({"user_id":manager.id,"role":"manager"}))
+            .await;
+
+        Ok(())
+    }
+}

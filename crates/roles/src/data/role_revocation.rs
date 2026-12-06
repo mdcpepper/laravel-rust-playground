@@ -1,8 +1,8 @@
 //! The authorization policy for revoking an individual role assignment.
 
+use kernel::parse_ulid;
 use laravel::{routing::Params, str::Ulid};
 
-use super::parse_account;
 use crate::{ManageRoles, Policy, RoleKey, UserPermissions};
 
 /// Management authority to revoke one live assignment, including the manager's own.
@@ -46,7 +46,7 @@ impl Policy for RevokeRole {
 
         let Params((recipient, role)) = input?;
 
-        let recipient_id = parse_account(&recipient).map_err(|_invalid_ulid| laravel::abort(404))?;
+        let recipient_id = parse_ulid(&recipient).map_err(|_invalid_ulid| laravel::abort(404))?;
 
         if !role.is_valid() {
             return Err(laravel::abort(404));

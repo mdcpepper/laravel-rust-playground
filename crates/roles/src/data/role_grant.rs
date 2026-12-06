@@ -1,6 +1,15 @@
 //! Role grants, their authorized recipients, and the resulting assignments.
 
-use laravel::{auth::Authorizable, routing::Params, str::Ulid};
+use std::convert::Infallible;
+
+use laravel::{
+    auth::Authorizable,
+    axum::{extract::FromRequestParts, http::request::Parts},
+    routing::Params,
+    str::Ulid,
+};
+
+use kernel::parse_ulid;
 
 use crate::{Permission, Policy, RoleKey, RolePolicy, UserPermissions};
 
@@ -80,18 +89,40 @@ impl GrantRoles {
     pub const PERMISSION: Permission = Permission::new("roles.grant");
 }
 
+/// The requested recipient or a route error to report after checking grant permission.
+#[derive(Debug)]
+pub struct GrantRecipient(pub(crate) laravel::Result<Ulid>);
+
+impl From<laravel::Result<Params<Ulid>>> for GrantRecipient {
+    fn from(recipient: laravel::Result<Params<Ulid>>) -> Self {
+        Self(recipient.map(|Params(id)| id))
+    }
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for GrantRecipient {
+    type Rejection = Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        let recipient = Params::<String>::from_request_parts(parts, state)
+            .await
+            .and_then(|Params(id)| parse_ulid(&id).map_err(|_invalid_ulid| laravel::abort(404)));
+
+        Ok(Self(recipient))
+    }
+}
+
 impl Policy for GrantRoles {
-    type Input = laravel::Result<Params<Ulid>>;
+    type Input = GrantRecipient;
     type Target = Self;
 
-    async fn authorize(actor: &UserPermissions, input: Self::Input) -> laravel::Result<Self> {
+    async fn authorize(actor: &UserPermissions, GrantRecipient(input): Self::Input) -> laravel::Result<Self> {
         if input.is_err() {
             actor
                 .authorize(RolePolicy::has_permission, GrantRoles::PERMISSION)
                 .await?;
         }
 
-        let Params(recipient_id) = input?;
+        let recipient_id = input?;
 
         actor.authorize(RolePolicy::grant, recipient_id).await?;
 
@@ -112,6 +143,59 @@ impl crate::Permit<GrantRoles> {
         actor: &UserPermissions,
         recipient: laravel::Result<Ulid>,
     ) -> laravel::Result<Self> {
-        Self::issue(actor, recipient.map(Params)).await
+        Self::issue(actor, GrantRecipient(recipient)).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use laravel::{http::StatusCode, routing::Params, testing::prelude::*};
+
+    use crate::{
+        permit::Actor,
+        repository::MockRolesRepository,
+        service::Service,
+        testing::{TestAccount, VIEW_REPORTS, mock_roles_app},
+    };
+
+    use super::GrantRoles;
+
+    /// Direct permit issuance uses the registered permission lookup and enforces the recipient rule.
+    #[laravel::test(app = mock_roles_app)]
+    async fn grant_permits_require_current_permission_and_a_different_recipient(
+        app: Application,
+    ) -> laravel::Result<()> {
+        let actor = Actor::<_, MockRolesRepository>::new(TestAccount::new());
+        let actor_id = actor.user().id;
+
+        let recipient = TestAccount::new().id;
+
+        let mut repository = MockRolesRepository::new();
+
+        repository
+            .expect_permissions()
+            .withf(move |_, id| *id == actor_id)
+            .times(2)
+            .returning(|_, _| Ok(vec![GrantRoles::PERMISSION]));
+
+        repository
+            .expect_permissions()
+            .withf(move |_, id| *id == actor_id)
+            .once()
+            .returning(|_, _| Ok(vec![VIEW_REPORTS]));
+
+        app.swap(Service { repository });
+
+        let permit = actor.permit::<GrantRoles>(Ok(Params(recipient))).await?;
+
+        assert_eq!((permit.actor_id, permit.recipient_id), (actor_id, recipient));
+
+        for target in [actor_id, recipient] {
+            let denied = actor.permit::<GrantRoles>(Ok(Params(target))).await;
+
+            assert_eq!(denied.err().map(|e| e.status()), Some(StatusCode::FORBIDDEN));
+        }
+
+        Ok(())
     }
 }

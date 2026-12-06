@@ -1,6 +1,6 @@
 //! PostgreSQL storage for user accounts.
 
-use kernel::database::postgres_transaction;
+use kernel::{database::postgres_transaction, parse_ulid};
 use laravel::{
     db::{self, AnyTransaction},
     str::Ulid,
@@ -43,7 +43,7 @@ impl UsersRepository for DatabaseUsersRepository {
 
         match result {
             Ok(user) => Ok(UserData {
-                id: user.id.parse()?,
+                id: parse_ulid(&user.id).map_err(laravel::Error::msg)?,
                 name: user.name.into(),
                 email: user.email.into(),
             }),
@@ -89,7 +89,7 @@ impl UsersRepository for DatabaseUsersRepository {
 
                 while let Some(user) = rows.try_next().await? {
                     yield UserData {
-                        id: user.id.parse()?,
+                        id: parse_ulid(&user.id).map_err(laravel::Error::msg)?,
                         name: user.name.into(),
                         email: user.email.into(),
                     };

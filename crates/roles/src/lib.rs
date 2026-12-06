@@ -36,7 +36,8 @@ mod service;
 mod testing;
 
 pub use data::{
-    EditRole, GrantRoles, ManageRoles, Permission, PermissionCatalog, RevokeRole, RoleGrantData, RoleKey, RolePolicy,
+    EditRole, GrantRecipient, GrantRoles, ManageRoles, Permission, PermissionCatalog, RevokeRole, RoleGrantData,
+    RoleKey, RolePolicy,
 };
 pub use http::authorized::Authorized;
 pub use permit::{ActingUser, Permit, Policy, UserPermissions};

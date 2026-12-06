@@ -119,4 +119,24 @@ mod tests {
             .await
             .assert_ok();
     }
+
+    /// A grant permit requires a recipient inside the 128-bit ULID range.
+    #[laravel::test(app = mock_roles_app)]
+    async fn grant_permit_rejects_an_overflowing_recipient(app: Application) {
+        let actor = TestAccount::new();
+
+        let mut repository = MockRolesRepository::new();
+
+        repository
+            .expect_permissions()
+            .once()
+            .return_once(|_, _| Ok(vec![GrantRoles::PERMISSION]));
+
+        app.swap(Service { repository });
+
+        app.get("/api/grant-checks/80000000000000000000000000")
+            .acting_as(&actor)
+            .await
+            .assert_not_found();
+    }
 }
