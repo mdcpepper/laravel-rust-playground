@@ -2,13 +2,11 @@
 
 use std::marker::PhantomData;
 
-use laravel::prelude::*;
+use laravel::{db, prelude::*};
 
 use crate::{
-    AccountPassword, UserEmail, UserName,
-    http::resources::CreatedAccount,
-    repository::{InvitationRepository, UsersRepository},
-    service::Service,
+    AccountPassword, UserEmail, UserName, actions::register_user::Action as RegisterUser,
+    http::resources::CreatedAccount, repository::UsersRepository,
 };
 
 /// Public registration fields.
@@ -28,10 +26,10 @@ pub(crate) struct Registration {
     password: AccountPassword,
 }
 
-/// Guest registration for the injected account service.
+/// Guest registration through the injected action.
 pub(crate) struct Registrations<S>(PhantomData<S>);
 
-impl<R: UsersRepository, I: InvitationRepository> Registrations<Service<R, I>> {
+impl<R: UsersRepository> Registrations<RegisterUser<R>> {
     /// `POST /api/register` creates an unverified account for a guest.
     ///
     /// Send exactly these three fields.
@@ -73,10 +71,12 @@ impl<R: UsersRepository, I: InvitationRepository> Registrations<Service<R, I>> {
     ///
     /// Hashing or storage failures leave no new account.
     pub(crate) async fn store(
-        service: Inject<Service<R, I>>,
+        register: Inject<RegisterUser<R>>,
         Valid(input): Valid<Registration>,
     ) -> laravel::Result<(StatusCode, Json<CreatedAccount>)> {
-        let user = service.register(input.name, input.email, input.password).await?;
+        let password = input.password.hash().await?;
+
+        let user = db::transaction(async |tx| register.execute(tx, input.name, input.email, password).await).await?;
 
         Ok((
             StatusCode::CREATED,

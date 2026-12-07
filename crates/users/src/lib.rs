@@ -32,10 +32,12 @@ mod testing;
 mod user;
 
 pub use actions::list_users::{ApprovedUsersPage, ListUsers};
-pub use actions::{CancelInvitationAction, IssueInvitation, ListUsersAction, ResendInvitationAction};
+pub use actions::{
+    AcceptInvitation, CancelInvitationAction, IssueInvitation, ListUsersAction, RegisterUser, ResendInvitationAction,
+};
 pub use data::{NewAccount, UserData, UserEmail, UserName, UsersPage};
 pub use invitations::{CancelInvitation, InviteUsers, ResendInvitation};
-pub use password::AccountPassword;
+pub use password::{AccountPassword, HashedAccountPassword};
 pub use provider::UsersServiceProvider;
 pub use service::UsersService;
 pub use session_auth::configure_session_auth;

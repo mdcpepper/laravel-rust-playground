@@ -17,7 +17,7 @@ use laravel::{
     testing::{TestResponse, prelude::*},
 };
 use users::{
-    User, UserFactory,
+    AcceptInvitation, AccountPassword, RegisterUser, User, UserFactory,
     http::handlers::{Users, sessions},
     invitations::deliver_pending,
 };
@@ -86,6 +86,44 @@ async fn accept(app: &Application, token: &str, password: &str) -> TestResponse 
     app.post(ACCEPT)
         .json(json!({ "token": token, "password": password }))
         .await
+}
+
+/// The caller can roll back both registration and acceptance, then retry the same invitation.
+#[laravel::test(app = invitation_app)]
+async fn registration_and_acceptance_roll_back_with_the_callers_transaction(app: Application) -> laravel::Result<()> {
+    let code = invite(&app).await?;
+
+    let register = app.resolve::<RegisterUser>().await;
+
+    let accept_invitation = app.resolve::<AcceptInvitation>().await;
+
+    let registration_password = AccountPassword::from(UserFactory::PASSWORD).hash().await?;
+    let invitee_password = AccountPassword::from(UserFactory::PASSWORD).hash().await?;
+
+    let mut tx = db::begin().await?;
+
+    let registered = register
+        .execute(
+            &mut tx,
+            "Guest".into(),
+            "guest@example.test".into(),
+            registration_password,
+        )
+        .await?;
+
+    accept_invitation.execute(&mut tx, &code, invitee_password).await?;
+
+    tx.rollback().await?;
+
+    app.assert_database_missing("users", json!({ "id": registered.id }))
+        .await;
+
+    app.assert_database_has("users", json!({ "email": EMAIL, "invitation_accepted_at": null }))
+        .await;
+
+    accept(&app, &code, UserFactory::PASSWORD).await.assert_no_content();
+
+    Ok(())
 }
 
 /// Accepting verifies the invited email and permits a separate sign-in as a roleless account.

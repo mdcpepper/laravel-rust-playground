@@ -19,6 +19,10 @@ use tokio::task::spawn_blocking;
 #[serde(transparent)]
 pub struct AccountPassword(String);
 
+/// A credential validated and hashed with Argon2 by [`AccountPassword::hash`].
+#[derive(Debug)]
+pub struct HashedAccountPassword(pub(crate) PasswordHash);
+
 impl fmt::Debug for AccountPassword {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("AccountPassword([redacted])")
@@ -49,6 +53,15 @@ impl FillValue<PasswordHash> for AccountPassword {
 }
 
 impl AccountPassword {
+    /// Prepares a validated credential before starting a registration or acceptance transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns a password field error outside the 15–128 character range, or a hashing error.
+    pub async fn hash(self) -> laravel::Result<HashedAccountPassword> {
+        FillValue::<PasswordHash>::fill(self).await.map(HashedAccountPassword)
+    }
+
     /// Verifies the candidate on a blocking worker. If the hash is missing
     /// or cannot be parsed, hashes the candidate before returning `false`.
     ///

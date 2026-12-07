@@ -13,7 +13,7 @@ use laravel::{
 
 use crate::{
     InviteUsers, ListUsers, UsersService,
-    actions::{cancel_invitation, issue_invitation, list_users, resend_invitation},
+    actions::{accept_invitation, cancel_invitation, issue_invitation, list_users, register_user, resend_invitation},
     http::{
         handlers::{
             invitation_acceptances::InvitationAcceptances, invitation_resends::InvitationResends,
@@ -40,6 +40,8 @@ impl<R: UsersRepository + Default, I: InvitationRepository + Default> ServicePro
     }
 
     fn register(&self, app: &mut Registrar) {
+        app.instance(register_user::Action::<R>::default());
+        app.instance(accept_invitation::Action::<I>::default());
         app.instance(list_users::Action::<R>::default());
         app.instance(issue_invitation::Action::<R, I>::default());
         app.instance(cancel_invitation::Action::<I>::default());
@@ -58,13 +60,16 @@ impl<R: UsersRepository + Default, I: InvitationRepository + Default> ServicePro
                 .middleware(GuestAttemptLimit::SIGN_IN);
 
             route
-                .post("/invitations/accept", InvitationAcceptances::<Service<R, I>>::store)
+                .post(
+                    "/invitations/accept",
+                    InvitationAcceptances::<accept_invitation::Action<I>>::store,
+                )
                 .middleware(EncryptCookies::default())
                 .middleware(StartSession)
                 .middleware(GuestAttemptLimit::INVITATION_ACCEPTANCE);
 
             route
-                .post("/register", Registrations::<Service<R, I>>::store)
+                .post("/register", Registrations::<register_user::Action<R>>::store)
                 .middleware(EncryptCookies::default())
                 .middleware(StartSession)
                 .middleware(GuestAttemptLimit::REGISTRATION);

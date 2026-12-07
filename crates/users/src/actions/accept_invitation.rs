@@ -1,0 +1,117 @@
+//! Activating an invited account with its single-use code.
+
+use laravel::db::AnyTransaction;
+
+use crate::{
+    HashedAccountPassword,
+    invitations::{InvitationAcceptance, token_hash},
+    repository::InvitationRepository,
+};
+
+/// Accepts an invitation through the selected invitation repository.
+#[derive(Debug, Default)]
+pub struct Action<I> {
+    /// Storage for pending invitations.
+    invitations: I,
+}
+
+impl<I: InvitationRepository> Action<I> {
+    /// Locks the invitation and the original inviter's current grants in the caller's transaction.
+    /// Assigns the approved roles, verifies the address, sets the password and consumes the code.
+    ///
+    /// # Errors
+    ///
+    /// Returns a token field error for an unusable code or lost grant authority, or a storage error.
+    pub async fn execute(
+        &self,
+        tx: &mut AnyTransaction<'_>,
+        token: &str,
+        password: HashedAccountPassword,
+    ) -> laravel::Result<()> {
+        let acceptance = InvitationAcceptance::prepare(tx, token_hash(token)).await?;
+
+        self.invitations.accept(acceptance, &password.0).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use laravel::{db, prelude::route, testing::prelude::*};
+
+    use crate::{
+        InviteUsers, IssueInvitation, User, UserFactory,
+        http::handlers::invitation_acceptances::InvitationAcceptances,
+        repository::MockInvitationRepository,
+        testing::{assign_reader, mock_invitations_app, with_actor},
+    };
+
+    use super::Action;
+
+    /// A storage failure during acceptance propagates to the guest.
+    #[laravel::test(app = mock_invitations_app)]
+    async fn invitation_acceptance_propagates_a_repository_error(app: Application) -> laravel::Result<()> {
+        let inviter = User::factory().create().await?;
+
+        assign_reader(&inviter).await?;
+
+        db::table("role_permissions")
+            .insert(db::values! { role: "reader", permission: InviteUsers::PERMISSION.key() })
+            .await?;
+
+        with_actor(&app, &inviter, async |_, actor| {
+            let permit = actor.permit::<InviteUsers>(()).await?;
+
+            db::transaction(async |tx| {
+                IssueInvitation::default()
+                    .execute(
+                        &permit,
+                        tx,
+                        None,
+                        Ok(("Recipient".into(), "recipient@example.test".into())),
+                    )
+                    .await
+            })
+            .await?;
+
+            Ok(())
+        })
+        .await?;
+
+        let encrypted = db::table("invitations")
+            .value::<String>("encrypted_code")
+            .await?
+            .ok_or_else(|| laravel::Error::msg("expected the pending invitation"))?;
+
+        let token = laravel::crypt::decrypt_string(&encrypted)?;
+
+        let failure = "Invitation storage unavailable";
+
+        let mut invitations = MockInvitationRepository::new();
+
+        invitations
+            .expect_accept()
+            .once()
+            .return_once(move |_, _| Err(laravel::Error::msg(failure)));
+
+        app.swap(Action { invitations });
+
+        app.post(route!(
+            InvitationAcceptances::<Action<MockInvitationRepository>>::store
+        )?)
+        .json(json!({ "token": token, "password": UserFactory::PASSWORD }))
+        .await
+        .assert_status(500)
+        .assert_json_path("message", failure);
+
+        app.assert_database_has("invitations", json!({ "encrypted_code": encrypted }))
+            .await;
+
+        app.assert_database_has(
+            "users",
+            json!({ "email": "recipient@example.test", "invitation_accepted_at": null }),
+        )
+        .await;
+
+        Ok(())
+    }
+}
