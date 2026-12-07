@@ -69,6 +69,18 @@ pub struct CancelInvitation;
 
 /// Authorizes rotating a pending invitation's code for its original inviter.
 ///
+/// Locking the request permission is one step. The resend action also locks the
+/// invitation, checks its owner and rechecks any role powers approved at issue.
+/// Only the resulting transaction-bound invitation can rotate the code.
+///
+/// ```compile_fail,E0599
+/// # use roles::WritePermit;
+/// # use users::ResendInvitation;
+/// async fn rotate(permit: WritePermit<'_, '_, '_, ResendInvitation>) -> laravel::Result<()> {
+///     permit.rotate().await
+/// }
+/// ```
+///
 /// A cancellation permit cannot authorize a resend.
 ///
 /// ```compile_fail,E0308

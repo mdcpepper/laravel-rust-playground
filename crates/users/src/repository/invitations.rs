@@ -24,7 +24,11 @@ use crate::{
     invitations::{Delivery, InvitationAcceptance},
 };
 
-use super::{UsersRepository, database::timestamp, reservations::PendingInvitation};
+use super::{
+    UsersRepository,
+    database::timestamp,
+    reservations::{PendingInvitation, ResendAuthorizedInvitation},
+};
 
 /// Fields required to reserve a new account for an invitation.
 #[derive(Validate)]
@@ -181,7 +185,10 @@ pub trait InvitationRepository: Send + Sync + 'static {
     /// # Errors
     ///
     /// Returns expiry, throttle or storage errors.
-    fn resend(&self, invitation: PendingInvitation<'_, '_>) -> impl Future<Output = laravel::Result<()>> + Send;
+    fn resend(
+        &self,
+        invitation: ResendAuthorizedInvitation<'_, '_>,
+    ) -> impl Future<Output = laravel::Result<()>> + Send;
 
     /// Activates the approved pending account and consumes its code in the checked transaction.
     ///
@@ -260,7 +267,7 @@ impl InvitationRepository for DatabaseInvitationRepository {
         PendingInvitation::cancel_owned(permit).await
     }
 
-    async fn resend<'tx, 'conn>(&self, invitation: PendingInvitation<'tx, 'conn>) -> laravel::Result<()> {
+    async fn resend<'tx, 'conn>(&self, invitation: ResendAuthorizedInvitation<'tx, 'conn>) -> laravel::Result<()> {
         invitation.rotate().await
     }
 

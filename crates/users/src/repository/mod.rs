@@ -22,7 +22,7 @@ use laravel::db::AnyTransaction;
 use roles::ReadPermit;
 
 use crate::{ListUsers, NewAccount, UserData, UsersPage};
-pub(super) use reservations::PendingInvitation;
+pub(super) use reservations::ResendAuthorizedInvitation;
 
 /// Creates and lists user accounts.
 pub trait UsersRepository: Send + Sync + 'static {

@@ -5,7 +5,7 @@ use roles::Permit;
 
 use crate::{
     ResendInvitation,
-    repository::{DatabaseInvitationRepository, InvitationRepository, PendingInvitation},
+    repository::{DatabaseInvitationRepository, InvitationRepository, ResendAuthorizedInvitation},
 };
 
 /// Resends an invitation through the selected repository.
@@ -30,7 +30,7 @@ impl<I: InvitationRepository> ResendInvitationAction<I> {
         tx: &mut AnyTransaction<'_>,
         input: laravel::Result<()>,
     ) -> laravel::Result<()> {
-        let invitation = PendingInvitation::authorize_resend(tx, permit).await?;
+        let invitation = ResendAuthorizedInvitation::authorize(tx, permit).await?;
 
         input?;
 
