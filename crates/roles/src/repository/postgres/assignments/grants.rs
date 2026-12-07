@@ -1,10 +1,13 @@
 //! Direct grant choices and role assignment under a locked grant path.
 
-use laravel::{db::Transaction, str::Ulid};
+use laravel::{db::Transaction, str::Ulid, validation};
 use sqlx::Postgres;
 
 use super::super::permissions;
-use crate::{GrantRecipient, GrantRoles, RoleGrantData, RoleKey, UserPermissions, data::RoleDefinition};
+use crate::{
+    GrantRecipient, GrantRoles, RoleGrantData, RoleKey, UserPermissions,
+    data::{RequestedRole, RoleDefinition},
+};
 
 /// Returns the direct targets the actor can grant and each target's effective powers.
 ///
@@ -33,7 +36,7 @@ pub(in crate::repository::postgres) async fn authorize_and_grant(
     tx: &mut Transaction<'_, Postgres>,
     actor: Ulid,
     recipient: laravel::Result<Ulid>,
-    role: laravel::Result<RoleKey>,
+    role: laravel::Result<RequestedRole>,
 ) -> laravel::Result<RoleGrantData> {
     let grant = authorize_grant(tx, actor, recipient).await?;
 
@@ -71,7 +74,7 @@ async fn authorize_grant<'tx, 'conn>(
 /// A grant for a locked recipient, awaiting authorization for the specific role.
 ///
 /// Once the recipient is locked, the only choice left for the caller is
-/// which role to assign. [`insert_role`](Self::insert_role) takes that key
+/// which role to assign. [`insert_role`](Self::insert_role) takes that request
 /// and uses the transaction and recipient held here. This prevents a caller
 /// from checking one recipient and writing to another, or opening a second
 /// transaction that lacks the lock.
@@ -92,22 +95,24 @@ impl LockedGrant<'_, '_> {
     /// # Errors
     ///
     /// Returns 422 for an invalid role or 403 without a qualifying path. Storage errors propagate.
-    async fn insert_role(self, role: RoleKey) -> laravel::Result<RoleGrantData> {
-        if !role.is_valid() {
-            laravel::validation::invalid!(role => "The selected role is invalid.");
+    async fn insert_role(self, requested: RequestedRole) -> laravel::Result<RoleGrantData> {
+        if !requested.key.is_valid() {
+            validation::invalid!(role => "The selected role is invalid.");
         }
 
-        let catalog_role = sqlx::query_file_scalar!("database/queries/find_role.sql", role.as_str())
+        let catalog_role = sqlx::query_file_scalar!("database/queries/find_role.sql", requested.key.as_str())
             .fetch_optional(&mut *self.tx.native().await?)
             .await?;
 
         let Some(role) = catalog_role else {
-            laravel::validation::invalid!(role => "The selected role is invalid.");
+            validation::invalid!(role => "The selected role is invalid.");
         };
 
         if !lock_grant_path(self.tx, self.actor_id, &role).await? {
             return Err(laravel::abort(403));
         }
+
+        requested.field_validation?;
 
         match super::insert_assignment(&mut *self.tx.native().await?, self.recipient_id, &role).await {
             Ok(created) => Ok(RoleGrantData {
@@ -166,14 +171,14 @@ mod tests {
         }};
     }
 
-    /// Only the writer that holds the lock can insert, and it accepts just the role key.
+    /// Only the writer that holds the lock can insert, and it accepts just the requested role.
     #[test]
     fn insert_requires_the_checked_transaction_and_recipient() {
         type Grant = LockedGrant<'static, 'static>;
         type Transaction = &'static mut AnyTransaction<'static>;
 
         fn accepts_checked_grant<F: Future<Output = laravel::Result<RoleGrantData>>>(
-            _: impl FnOnce(Grant, RoleKey) -> F,
+            _: impl FnOnce(Grant, RequestedRole) -> F,
         ) {
         }
 
@@ -181,8 +186,8 @@ mod tests {
 
         accepts_checked_grant(insert);
 
-        assert_cannot_call!(insert, (&'static Permit<GrantRoles>, RoleKey));
-        assert_cannot_call!(insert, (Grant, Transaction, RoleKey));
-        assert_cannot_call!(insert, (Grant, Ulid, RoleKey));
+        assert_cannot_call!(insert, (&'static Permit<GrantRoles>, RequestedRole));
+        assert_cannot_call!(insert, (Grant, Transaction, RequestedRole));
+        assert_cannot_call!(insert, (Grant, Ulid, RequestedRole));
     }
 }

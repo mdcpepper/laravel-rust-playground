@@ -5,21 +5,31 @@ use std::marker::PhantomData;
 use laravel::{
     auth::{Authenticatable, Authenticated},
     container::Inject,
+    http::Request,
     str::Ulid,
-    validation::Valid,
+    validation::ValidationError,
 };
 
 use crate::{
-    GrantRecipient, RoleKey, http::responses::RoleGrantResponse, repository::RolesRepository, service::Service,
+    GrantRecipient, RoleKey, data::RequestedRole, http::responses::RoleGrantResponse, repository::RolesRepository,
+    service::Service,
 };
 
 /// A single role to assign to the account identified by the route.
 #[laravel::input]
 #[derive(Debug)]
 #[validate(authenticated)]
-pub(crate) struct GrantRole {
+#[serde(deny_unknown_fields)]
+struct GrantRole {
     /// Role requested by the actor.
     #[validate(required)]
+    role: RoleKey,
+}
+
+/// Reads the role for authorization when the full request has field errors.
+#[laravel::input]
+struct SubmittedRole {
+    /// Role named in the rejected request.
     role: RoleKey,
 }
 
@@ -29,9 +39,10 @@ pub(crate) struct RoleGrants<U, S>(PhantomData<(U, S)>);
 impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> RoleGrants<U, Service<R>> {
     /// `POST /api/users/{user}/roles` assigns a defined role to another account.
     ///
-    /// Supply the recipient's ULID in the URL and the role's stable key in the
-    /// `role` field. The signed-in actor must hold one role with `roles.grant`
-    /// and a direct rule for that key. A chain of rules grants no further authority.
+    /// Supply the recipient's ULID in the URL. The JSON body accepts only
+    /// `role`, the role's stable key. The signed-in actor must hold one role
+    /// with `roles.grant` and a direct rule for that key. A chain of rules
+    /// grants no further authority.
     ///
     /// # Grant a role to a listed account
     ///
@@ -72,7 +83,9 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> RoleGrants<U, Service<R>
     /// - `403` without a qualifying direct rule or for a grant to yourself.
     /// - `404` for an invalid ULID, a missing account or a pending invitee.
     /// - `419` if the request fails the CSRF check.
-    /// - `422` on `role` for a missing or unknown key.
+    /// - `422` on `role` for a missing, malformed or unknown key, or on an
+    ///   unexpected body field even when its value is `null`. A rejected grant
+    ///   leaves all assignments unchanged.
     ///
     /// Authorization and recipient checks take precedence over field errors.
     /// Database failures propagate without creating an assignment.
@@ -80,13 +93,36 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> RoleGrants<U, Service<R>
         actor: Authenticated<U>,
         GrantRecipient(recipient): GrantRecipient,
         service: Inject<Service<R>>,
-        input: laravel::Result<Valid<GrantRole>>,
+        request: laravel::Result<Request>,
     ) -> laravel::Result<RoleGrantResponse> {
-        let grant = service
-            .grant_role_as(&actor, recipient, input.map(|Valid(input)| input.role))
-            .await?;
+        let role = requested_role(request).await;
+
+        let grant = service.grant_role_as(&actor, recipient, role).await?;
 
         Ok(RoleGrantResponse::from(grant))
+    }
+}
+
+/// Keeps field errors with a readable role so its direct grant rule can be checked first.
+///
+/// # Errors
+///
+/// Returns the original request error if the role cannot be read or validation cannot run.
+async fn requested_role(request: laravel::Result<Request>) -> laravel::Result<RequestedRole> {
+    let request = request?;
+
+    let errors = match request.validate::<GrantRole>().await {
+        Ok(input) => return Ok(input.role.into()),
+        Err(ValidationError::Invalid(errors)) => errors,
+        Err(ValidationError::Failed(error)) => return Err(error),
+    };
+
+    match request.parse::<SubmittedRole>() {
+        Ok(input) => Ok(RequestedRole {
+            key: input.role,
+            field_validation: Err(errors),
+        }),
+        Err(_) => Err(errors.into()),
     }
 }
 

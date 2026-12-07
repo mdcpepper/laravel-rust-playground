@@ -3,8 +3,8 @@
 use laravel::{db::AnyTransaction, str::Ulid};
 
 use crate::{
-    EditRole, ManageRoles, Permission, Permit, RevokeRole, RoleGrantData, RoleKey,
-    data::{RoleChanges, RoleDefinition},
+    EditRole, ManageRoles, Permission, Permit, RevokeRole, RoleGrantData,
+    data::{RequestedRole, RoleChanges, RoleDefinition},
 };
 
 pub(crate) mod postgres;
@@ -107,6 +107,6 @@ pub trait RolesRepository: Send + Sync + 'static {
         tx: &mut AnyTransaction<'_>,
         actor_id: Ulid,
         recipient: laravel::Result<Ulid>,
-        role: laravel::Result<RoleKey>,
+        role: laravel::Result<RequestedRole>,
     ) -> impl Future<Output = laravel::Result<RoleGrantData>> + Send;
 }

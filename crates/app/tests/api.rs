@@ -113,16 +113,14 @@ async fn a_grantor_can_assign_a_role_using_the_listed_account_id(app: Applicatio
         .expect("the listed account ID is a string");
 
     let grants = format!("/api/users/{id}/roles");
+    let body_with_actor_id = json!({ "role": "readers", "actor_id": grantor.id });
 
-    app.post(&grants)
-        .json(json!({ "role": "readers" }))
-        .await
-        .assert_unauthorized();
+    app.post(&grants).json(&body_with_actor_id).await.assert_unauthorized();
 
     app.post(&grants)
         .with_cookies_from(&login)
         .header("sec-fetch-site", "cross-site")
-        .json(json!({ "role": "coordinators" }))
+        .json(body_with_actor_id)
         .await
         .assert_status(419);
 

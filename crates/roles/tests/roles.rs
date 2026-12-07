@@ -602,7 +602,11 @@ async fn granting_roles_requires_the_grant_permission(app: Application) -> larav
 
     let actor = TestAccount::persist().await?;
 
-    app.post(&url).acting_as(&actor).json(&body).await.assert_forbidden();
+    app.post(&url)
+        .acting_as(&actor)
+        .json(json!({ "role": "coordinators", "actor_id": target.id }))
+        .await
+        .assert_forbidden();
 
     app.post("/api/users/42/roles")
         .acting_as(&actor)
@@ -681,6 +685,62 @@ async fn a_custom_role_with_grant_permission_can_assign_roles(app: Application) 
     Ok(())
 }
 
+/// Grants with extra fields fail before creating or changing an assignment, even on retry.
+#[laravel::test(app = roles_app)]
+async fn extra_grant_fields_leave_assignments_unchanged(app: Application) -> laravel::Result<()> {
+    let grantor = TestAccount::persist().await?;
+    let recipient = TestAccount::persist().await?;
+    let other = TestAccount::persist().await?;
+
+    allow_role_grants("coordinators").await?;
+    assign_role(&grantor, "coordinators").await?;
+
+    db::table("role_grant_rules")
+        .insert(db::values! { source: "coordinators", target: "reviewers" })
+        .await?;
+
+    let url = format!("/api/users/{}/roles", recipient.id);
+    let conflicting_recipient = json!({ "role": "reviewers", "user_id": other.id });
+
+    for (field, body) in [
+        ("user_id", conflicting_recipient.clone()),
+        ("actor_id", json!({ "role": "reviewers", "actor_id": other.id })),
+        ("note", json!({ "role": "reviewers", "note": null })),
+    ] {
+        app.post(&url)
+            .acting_as(&grantor)
+            .json(body)
+            .await
+            .assert_unprocessable()
+            .assert_invalid(&[field]);
+    }
+
+    let authority = json!({ "user_id": grantor.id, "role": "coordinators" });
+
+    app.assert_database_count("user_roles", 1).await;
+    app.assert_database_has("user_roles", &authority).await;
+
+    app.post(&url)
+        .acting_as(&grantor)
+        .json(json!({ "role": "reviewers" }))
+        .await
+        .assert_status(201);
+
+    app.post(&url)
+        .acting_as(&grantor)
+        .json(conflicting_recipient)
+        .await
+        .assert_unprocessable()
+        .assert_invalid(&["user_id"]);
+
+    app.assert_database_count("user_roles", 2).await;
+    app.assert_database_has("user_roles", authority).await;
+    app.assert_database_has("user_roles", json!({ "user_id": recipient.id, "role": "reviewers" }))
+        .await;
+
+    Ok(())
+}
+
 /// A grantor needs a direct edge from the same role that supplies assignment authority.
 #[laravel::test(app = management_app)]
 async fn only_direct_rules_on_an_authorizing_role_allow_assignments(app: Application) -> laravel::Result<()> {
@@ -705,6 +765,7 @@ async fn only_direct_rules_on_an_authorizing_role_allow_assignments(app: Applica
     assign_role(&grantor, "agents").await?;
     assign_role(&grantor, "trainees").await?;
     assign_role(&grantor, "readers").await?;
+
     let url = format!("/api/users/{}/roles", first.id);
 
     app.post(&url)
@@ -712,6 +773,13 @@ async fn only_direct_rules_on_an_authorizing_role_allow_assignments(app: Applica
         .json(json!({"role":"readers"}))
         .await
         .assert_forbidden();
+
+    app.post(&url)
+        .acting_as(&grantor)
+        .json(json!({ "role": "readers", "user_id": second.id }))
+        .await
+        .assert_forbidden();
+
     app.assert_database_missing("user_roles", json!({"user_id":first.id}))
         .await;
 
@@ -720,16 +788,19 @@ async fn only_direct_rules_on_an_authorizing_role_allow_assignments(app: Applica
         .json(json!({"name":"Team leads","grantable_roles":["agents","leads","readers"]}))
         .await
         .assert_ok();
+
     app.post(&url)
         .acting_as(&grantor)
         .json(json!({"role":"leads"}))
         .await
         .assert_status(201);
+
     app.post(format!("/api/users/{}/roles", second.id))
         .acting_as(&first)
         .json(json!({"role":"leads"}))
         .await
         .assert_status(201);
+
     app.post(&url)
         .acting_as(&first)
         .json(json!({"role":"leads"}))
@@ -741,15 +812,19 @@ async fn only_direct_rules_on_an_authorizing_role_allow_assignments(app: Applica
         .json(json!({"grantable_roles":[]}))
         .await
         .assert_ok();
+
     app.post(&url)
         .acting_as(&grantor)
         .json(json!({"role":"leads"}))
         .await
         .assert_forbidden();
+
     app.assert_database_has("user_roles", json!({"user_id":first.id,"role":"leads"}))
         .await;
+
     app.assert_database_has("user_roles", json!({"user_id":second.id,"role":"leads"}))
         .await;
+
     Ok(())
 }
 
@@ -766,7 +841,7 @@ async fn grantors_cannot_grant_roles_to_themselves(app: Application) -> laravel:
 
     app.post(&url)
         .acting_as(&grantor)
-        .json(json!({}))
+        .json(json!({ "user_id": null }))
         .await
         .assert_forbidden();
 
@@ -813,7 +888,7 @@ async fn grants_require_a_known_role_and_existing_recipient(app: Application) ->
     for missing_recipient in [url.as_str(), "/api/users/42/roles"] {
         app.post(missing_recipient)
             .acting_as(&grantor)
-            .json(json!({ "role": "reviewers" }))
+            .json(json!({ "role": "reviewers", "user_id": grantor.id }))
             .await
             .assert_not_found();
     }

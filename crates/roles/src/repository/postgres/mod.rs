@@ -9,18 +9,22 @@
     expect(clippy::unused_async_trait_impl, reason = "Mockall generates ready futures")
 )]
 
+use laravel::{db::AnyTransaction, str::Ulid};
+
+use kernel::database::postgres_transaction;
+
 pub(crate) mod assignments;
 mod definitions;
 mod permissions;
 
-use super::RolesRepository;
 use assignments::{grants, revocation};
 
-use kernel::database::postgres_transaction;
-use laravel::{db::AnyTransaction, str::Ulid};
+use crate::{
+    EditRole, ManageRoles, Permission, Permit, RevokeRole, RoleGrantData,
+    data::{RequestedRole, RoleChanges, RoleDefinition},
+};
 
-use crate::data::{RoleChanges, RoleDefinition};
-use crate::{EditRole, ManageRoles, Permission, Permit, RevokeRole, RoleGrantData, RoleKey};
+use super::RolesRepository;
 
 /// Stores role policy and grants in PostgreSQL.
 #[derive(Debug, Default)]
@@ -88,7 +92,7 @@ impl RolesRepository for DatabaseRolesRepository {
         tx: &mut AnyTransaction<'conn>,
         actor_id: Ulid,
         recipient: laravel::Result<Ulid>,
-        role: laravel::Result<RoleKey>,
+        role: laravel::Result<RequestedRole>,
     ) -> laravel::Result<RoleGrantData> {
         grants::authorize_and_grant(postgres_transaction(tx)?, actor_id, recipient, role).await
     }

@@ -7,11 +7,31 @@ use laravel::{
     axum::{extract::FromRequestParts, http::request::Parts},
     routing::Params,
     str::Ulid,
+    validation::InvalidInput,
 };
 
 use kernel::parse_ulid;
 
 use crate::{Permission, Policy, RoleKey, RolePolicy, UserPermissions};
+
+/// A role key that can be authorized even if other submitted fields are invalid.
+#[derive(Debug)]
+pub struct RequestedRole {
+    /// Role whose direct grant rule must be checked.
+    pub(crate) key: RoleKey,
+
+    /// Field validation that must succeed before writing the assignment.
+    pub(crate) field_validation: Result<(), InvalidInput>,
+}
+
+impl From<RoleKey> for RequestedRole {
+    fn from(key: RoleKey) -> Self {
+        Self {
+            key,
+            field_validation: Ok(()),
+        }
+    }
+}
 
 /// The assignment returned after granting a role to an account.
 #[derive(Debug)]

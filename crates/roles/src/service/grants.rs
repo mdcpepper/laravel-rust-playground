@@ -7,7 +7,11 @@ use laravel::{
 };
 
 use super::Service;
-use crate::{GrantRoles, Permit, RoleGrantData, RoleKey, data::RoleDefinition, repository::RolesRepository};
+use crate::{
+    GrantRoles, Permit, RoleGrantData, RoleKey,
+    data::{RequestedRole, RoleDefinition},
+    repository::RolesRepository,
+};
 
 impl<R: RolesRepository> Service<R> {
     /// Returns the authenticated actor's direct choices and their effective powers.
@@ -33,7 +37,7 @@ impl<R: RolesRepository> Service<R> {
         &self,
         actor: &Authenticated<U>,
         recipient: laravel::Result<Ulid>,
-        role: laravel::Result<RoleKey>,
+        role: laravel::Result<RequestedRole>,
     ) -> laravel::Result<RoleGrantData> {
         db::transaction(async |tx| {
             self.repository
@@ -117,7 +121,7 @@ impl<R: RolesRepository> Service<R> {
     ) -> laravel::Result<RoleGrantData> {
         let target = permit.target()?;
         self.repository
-            .authorize_and_grant(tx, target.actor_id, Ok(target.recipient_id), Ok(role))
+            .authorize_and_grant(tx, target.actor_id, Ok(target.recipient_id), Ok(role.into()))
             .await
     }
 }
