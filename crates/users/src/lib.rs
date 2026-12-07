@@ -35,7 +35,7 @@ pub use actions::{
     ListUsersAction, RegisterUserAction, ResendInvitationAction,
 };
 pub use data::{NewAccount, UserData, UserEmail, UserName, UsersPage};
-pub use invitations::{CancelInvitation, InviteUsers, ResendInvitation};
+pub use invitations::{CancelInvitation, InviteUsers, InviteWithRoles, ResendInvitation};
 pub use password::{AccountPassword, HashedAccountPassword};
 pub use provider::UsersServiceProvider;
 pub use session_auth::configure_session_auth;

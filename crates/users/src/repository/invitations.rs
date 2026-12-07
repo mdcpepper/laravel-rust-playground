@@ -19,7 +19,8 @@ use kernel::database::postgres_transaction;
 use roles::{InvitationRoles, Permit, RoleKey, WritePermit};
 
 use crate::{
-    CancelInvitation, InviteUsers, NewAccount, UserData, UserEmail, UserName,
+    CancelInvitation, NewAccount, UserData, UserEmail, UserName,
+    actions::InvitationPolicy,
     invitations::{Delivery, InvitationAcceptance},
 };
 
@@ -65,23 +66,13 @@ impl<'tx, 'conn> InvitationIssue<'tx, 'conn> {
     /// # Errors
     ///
     /// Propagates a request denial, account conflict or storage failure.
-    pub(crate) async fn reserve(
+    pub(crate) async fn reserve<P: InvitationPolicy>(
         users: &impl UsersRepository,
         tx: &'tx mut AnyTransaction<'conn>,
-        permit: &Permit<InviteUsers>,
-        grants: Option<&Permit<InvitationRoles>>,
+        permit: &Permit<P>,
         details: laravel::Result<(UserName, UserEmail)>,
     ) -> laravel::Result<Self> {
-        let roles = match grants {
-            Some(grants) => {
-                permit.require_same_actor(grants)?;
-                permit.require_in(tx).await?;
-                Some(InvitationRoles::approve(tx, grants).await?)
-            }
-            None => None,
-        };
-
-        let write = WritePermit::lock(permit, tx).await?;
+        let (inviter_id, roles) = P::approve(permit, tx).await?;
 
         let (name, email) = details?;
 
@@ -98,7 +89,6 @@ impl<'tx, 'conn> InvitationIssue<'tx, 'conn> {
             password: "!".into(),
         };
 
-        let (tx, inviter) = write.into_parts()?;
         let user = users.create(tx, account).await?;
         let deliver_at = laravel::now().timestamp();
         let delivery = Delivery::new(&user.email, deliver_at.checked_add(48.hours())?)?;
@@ -106,7 +96,7 @@ impl<'tx, 'conn> InvitationIssue<'tx, 'conn> {
         Ok(Self {
             tx,
             user,
-            inviter_id: *inviter,
+            inviter_id,
             roles,
             delivery,
             deliver_at,

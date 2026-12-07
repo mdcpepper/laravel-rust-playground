@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH chosen AS MATERIALIZED (\n    SELECT DISTINCT ON (target) target, source\n    FROM role_grant_paths\n    WHERE user_id = $1::text AND target = ANY($2::text[])\n    ORDER BY target, source\n), locked AS (\n    SELECT FROM chosen\n    JOIN role_grant_paths path USING (target, source)\n    WHERE path.user_id = $1::text\n    ORDER BY chosen.target\n    FOR SHARE OF path\n)\nSELECT CASE\n    WHEN EXISTS (SELECT unnest($2::text[]) EXCEPT SELECT target FROM chosen) THEN false\n    WHEN (SELECT count(*) FROM locked) = (SELECT count(*) FROM chosen) THEN true\n    -- A chosen path disappeared during the lock wait. Retry with a fresh snapshot.\nEND AS \"granted?\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "granted?",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "497f1d5bf68da4fe400249aea201833e5c77bf2aec4f8e8460ed394390b3392c"
+}

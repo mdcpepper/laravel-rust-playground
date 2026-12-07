@@ -62,12 +62,7 @@ mod tests {
             let permit = actor.permit::<InviteUsers>(()).await?;
             db::transaction(async |tx| {
                 <IssueInvitationAction>::default()
-                    .execute(
-                        &permit,
-                        tx,
-                        None,
-                        Ok(("Recipient".into(), "recipient@example.test".into())),
-                    )
+                    .execute(&permit, tx, Ok(("Recipient".into(), "recipient@example.test".into())))
                     .await
             })
             .await?;

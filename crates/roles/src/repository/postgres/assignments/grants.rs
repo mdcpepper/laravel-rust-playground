@@ -57,7 +57,7 @@ impl<'tx, 'conn> LockedGrant<'tx, 'conn> {
             validation::invalid!(role => "The selected role is invalid.");
         };
 
-        if !lock_grant_path(tx, target.actor_id, &role).await? {
+        if !lock_grant_paths(tx, target.actor_id, &[&role]).await? {
             return Err(laravel::abort(403));
         }
 
@@ -76,7 +76,7 @@ impl<'tx, 'conn> LockedGrant<'tx, 'conn> {
     ///
     /// Returns 404 if the recipient disappears, or a storage error.
     pub(in crate::repository::postgres) async fn insert(self) -> laravel::Result<RoleGrantData> {
-        match super::insert_assignment(&mut *self.tx.native().await?, self.recipient_id, &self.role).await {
+        match super::insert_assignments(&mut *self.tx.native().await?, self.recipient_id, &[&self.role]).await {
             Ok(created) => Ok(RoleGrantData {
                 user_id: self.recipient_id,
                 role: self.role,
@@ -88,21 +88,25 @@ impl<'tx, 'conn> LockedGrant<'tx, 'conn> {
     }
 }
 
-/// Locks one assigned role, its grant permission and its direct rule for the target.
+/// Locks one supporting assignment, grant permission and direct rule for each distinct target in one query.
 ///
 /// # Errors
 ///
-/// Returns a database error if the path cannot be checked.
-pub(super) async fn lock_grant_path(
+/// Returns a database error if the paths cannot be checked.
+pub(super) async fn lock_grant_paths(
     tx: &mut Transaction<'_, Postgres>,
     actor_id: Ulid,
-    target: &RoleKey,
+    targets: &[&RoleKey],
 ) -> laravel::Result<bool> {
+    if targets.is_empty() {
+        return Ok(true);
+    }
+
     loop {
         let granted = sqlx::query_file_scalar!(
-            "database/queries/lock_grant_path.sql",
+            "database/queries/lock_grant_paths.sql",
             actor_id.to_string(),
-            target.as_str()
+            targets as &[&RoleKey],
         )
         .fetch_one(&mut *tx.native().await?)
         .await?;

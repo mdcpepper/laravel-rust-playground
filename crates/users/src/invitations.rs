@@ -5,14 +5,14 @@ mod delivery;
 
 use std::future;
 
-pub use crate::actions::InviteUsers;
+pub use crate::actions::{InviteUsers, InviteWithRoles};
 pub(crate) use acceptance::InvitationAcceptance;
 pub(crate) use delivery::Delivery;
 
 use laravel::{db, routing::Params, str::Ulid, validation::InvalidInput};
 use sha2::{Digest, Sha256};
 
-use roles::{Permission, Policy, UserPermissions};
+use roles::{Policy, UserPermissions};
 
 use crate::{
     actions::{AcknowledgeInvitationDeliveryAction, ClaimInvitationDeliveryAction},
@@ -93,7 +93,7 @@ pub struct OwnedInvitation {
 }
 
 impl Policy for CancelInvitation {
-    const PERMISSION: Permission = InviteUsers::PERMISSION;
+    type Requires = InviteUsers;
 
     type Input = laravel::Result<Params<String>>;
     type Target = OwnedInvitation;
@@ -107,7 +107,7 @@ impl Policy for CancelInvitation {
 }
 
 impl Policy for ResendInvitation {
-    const PERMISSION: Permission = InviteUsers::PERMISSION;
+    type Requires = InviteUsers;
     type Input = laravel::Result<Params<String>>;
     type Target = OwnedInvitation;
 
@@ -268,8 +268,7 @@ mod tests {
 
             for (name, email) in [("   ", "recipient@example.test"), ("Recipient", "invalid email")] {
                 let result =
-                    db::transaction(async |tx| issue.execute(&permit, tx, None, Ok((name.into(), email.into()))).await)
-                        .await;
+                    db::transaction(async |tx| issue.execute(&permit, tx, Ok((name.into(), email.into()))).await).await;
 
                 assert_eq!(
                     result.err().map(|error| error.status()),
@@ -309,7 +308,7 @@ mod tests {
 
             let result = db::transaction(async |tx| {
                 issue
-                    .execute(&permit, tx, None, Ok(("Invitee".into(), "invitee@example.test".into())))
+                    .execute(&permit, tx, Ok(("Invitee".into(), "invitee@example.test".into())))
                     .await
             })
             .await;

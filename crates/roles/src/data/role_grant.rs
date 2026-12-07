@@ -12,7 +12,7 @@ use laravel::{
 
 use kernel::parse_ulid;
 
-use crate::{Permission, Policy, RoleKey, RolePolicy, UserPermissions};
+use crate::{Permission, PermissionKey, Policy, RoleKey, RolePolicy, UserPermissions};
 
 /// A role key that can be authorized even if other submitted fields are invalid.
 #[derive(Debug)]
@@ -106,7 +106,11 @@ pub struct GrantRoles {
 
 impl GrantRoles {
     /// The permission required to assign roles to another account.
-    pub const PERMISSION: Permission = <Self as Policy>::PERMISSION;
+    pub const PERMISSION: Permission = <Self as PermissionKey>::PERMISSION;
+}
+
+impl PermissionKey for GrantRoles {
+    const PERMISSION: Permission = Permission::new("roles.grant");
 }
 
 /// The requested recipient or a route error to report after checking grant permission.
@@ -132,7 +136,7 @@ impl<S: Send + Sync> FromRequestParts<S> for GrantRecipient {
 }
 
 impl Policy for GrantRoles {
-    const PERMISSION: Permission = Permission::new("roles.grant");
+    type Requires = Self;
 
     type Input = GrantRecipient;
     type Target = Self;

@@ -1,11 +1,12 @@
 //! Creation and withdrawal of pending invitations.
 
 use laravel::{db, http::NoContent, prelude::*};
-use roles::{ActingUser, Authorized, InvitationRoles, KeyArray, RoleKey};
+use roles::{ActingUser, Authorized, KeyArray, RoleKey};
 use serde_json::Value;
 
 use crate::{
-    CancelInvitation, CancelInvitationAction, InviteUsers, IssueInvitationAction, User, UserEmail, UserName,
+    CancelInvitation, CancelInvitationAction, InviteUsers, InviteWithRoles, IssueInvitationAction, User, UserEmail,
+    UserName,
     http::resources::CreatedInvitation,
     repository::{InvitationRepository, UsersRepository},
 };
@@ -89,7 +90,7 @@ impl Invitations {
     ///
     /// Encryption or storage failures roll back both the account and the invitation.
     pub(crate) async fn store<R: UsersRepository, I: InvitationRepository>(
-        inviter: Authorized<User, InviteUsers>,
+        inviter: ActingUser<User>,
         issue: Inject<IssueInvitationAction<R, I>>,
         request: Request,
     ) -> laravel::Result<(StatusCode, Json<CreatedInvitation>)> {
@@ -100,17 +101,20 @@ impl Invitations {
             ),
             Err(error) => {
                 let roles = request.parse::<SubmittedRoles>().ok().and_then(SubmittedRoles::targets);
+
                 (roles, Err(error.into()))
             }
         };
 
-        let grants = match requested {
-            Some(keys) => Some(ActingUser::permit::<InvitationRoles>(&inviter, keys).await?),
-            None => None,
-        };
+        let (user, requested_roles) = if let Some(keys) = requested {
+            let permit = inviter.permit::<InviteWithRoles>(keys).await?;
 
-        let (user, requested_roles) =
-            db::transaction(async |tx| issue.execute(inviter.permit(), tx, grants.as_ref(), details).await).await?;
+            db::transaction(async |tx| issue.execute(&permit, tx, details).await).await?
+        } else {
+            let permit = inviter.permit::<InviteUsers>(()).await?;
+
+            db::transaction(async |tx| issue.execute(&permit, tx, details).await).await?
+        };
 
         Ok((
             StatusCode::CREATED,

@@ -1,5 +1,6 @@
 //! Issuing policy-checked permits for an authenticated account.
 
+pub(crate) mod requirement;
 pub(crate) mod transaction;
 
 use std::{fmt, marker::PhantomData, sync::Arc};
@@ -10,15 +11,17 @@ use laravel::{
     str::Ulid,
 };
 
+use kernel::database::postgres_transaction;
+
 use crate::{
-    Permission, ResolvePermissionsAction, RolePolicy,
+    Permission, PermissionRequirement, ResolvePermissionsAction, RolePolicy,
     repository::{DatabaseRolesRepository, RolesRepository},
 };
 
 /// Defines what an actor must be allowed to do and what the action may use.
 ///
-/// Each action declares its required [`PERMISSION`](Self::PERMISSION). The
-/// issuer checks that key against the actor's [effective permissions](UserPermissions)
+/// Each action declares its permission requirement in [`Requires`](Self::Requires). The
+/// issuer checks it against the actor's [effective permissions](UserPermissions)
 /// before asking [`authorize_target`](Self::authorize_target) to check the
 /// proposed input. On success, the [permit](Permit) retains the target for
 /// the action. Include the actor ID and the approved resource or query so
@@ -32,12 +35,16 @@ use crate::{
 ///
 /// ```rust
 /// use laravel::str::Ulid;
-/// use roles::{Permission, Policy, UserPermissions};
+/// use roles::{Permission, PermissionKey, Policy, UserPermissions};
 ///
 /// struct InviteUsers;
 ///
-/// impl Policy for InviteUsers {
+/// impl PermissionKey for InviteUsers {
 ///     const PERMISSION: Permission = Permission::new("users.invite");
+/// }
+///
+/// impl Policy for InviteUsers {
+///     type Requires = Self;
 ///     type Input = ();
 ///     type Target = Ulid;
 ///
@@ -52,14 +59,51 @@ use crate::{
 /// a `&Permit<YourAction>` parameter. Recheck the approved actor's grant
 /// where the action reads or writes the protected data.
 ///
-/// Use the same permission constant at issuance and at the transaction
-/// check. Rust checks the type of permit each action asks for. Choosing
-/// the right permission key is a domain rule. Test it by asking a directory
+/// Choosing the required keys is a domain rule. Test it by asking a directory
 /// reader with only `users.list` to issue an invitation. The action should
 /// deny the request and leave the pending account count unchanged.
+///
+/// # Combine permissions for an action
+///
+/// Use [`And`](crate::And) and [`Or`](crate::Or) to combine keys at any depth. The following
+/// policy requires `reports.view` plus either `roles.manage` or `roles.grant`. The action takes
+/// `&Permit<ViewRoleReport>`. The operands contribute only their permission keys. The report
+/// policy approves its own target.
+///
+/// ```
+/// use roles::{And, GrantRoles, ManageRoles, Or, Permission, PermissionKey, Policy, UserPermissions};
+/// use laravel::str::Ulid;
+///
+/// struct ViewRoleReport;
+/// impl PermissionKey for ViewRoleReport {
+///     const PERMISSION: Permission = Permission::new("reports.view");
+/// }
+///
+/// impl Policy for ViewRoleReport {
+///     type Requires = And<Self, Or<ManageRoles, GrantRoles>>;
+///     type Input = ();
+///     type Target = Ulid;
+///
+///     async fn authorize_target(actor: &UserPermissions, (): ()) -> laravel::Result<Ulid> {
+///         Ok(actor.id())
+///     }
+/// }
+/// ```
+///
+/// Transactional reads evaluate the full expression against one current permission snapshot.
+/// Writes lock a grant for each key needed by a satisfying branch through the end of the
+/// transaction. Either branch of an `Or` can support the write, even if grants changed after issuance.
+/// Two policies with the same requirement still approve different operations.
+///
+/// ```compile_fail,E0308
+/// # use roles::{Permit, Policy};
+/// fn reuse<A: Policy, B: Policy<Requires = A::Requires>>(permit: &Permit<A>) -> &Permit<B> {
+///     permit
+/// }
+/// ```
 pub trait Policy: Sized + Send + Sync + 'static {
-    /// Permission checked before preparing the target and rechecked by protected operations.
-    const PERMISSION: Permission;
+    /// Permission expression checked before preparing the target and again in the protected transaction.
+    type Requires: PermissionRequirement;
 
     /// Handler input for the policy, such as route parameters or `()`.
     type Input: Send;
@@ -238,39 +282,28 @@ impl<P: Policy> Permit<P> {
         Ok(self.actor_id)
     }
 
-    /// Requires two policy decisions used together to belong to the same actor and current request.
-    ///
-    /// # Errors
-    ///
-    /// Returns 403 if either request has ended or the actors differ.
-    pub fn require_same_actor<Q: Policy>(&self, other: &Permit<Q>) -> laravel::Result<()> {
-        if self.actor_id()? != other.actor_id()? {
-            return Err(laravel::abort(403));
-        }
-
-        Ok(())
-    }
-
-    /// Rechecks the declared permission before opening a protected read.
+    /// Rechecks the policy's permission requirement before opening a protected read.
     ///
     /// # Errors
     ///
     /// Returns 403 for another request or lost permission. Storage errors propagate.
     pub async fn require_in(&self, tx: &mut AnyTransaction<'_>) -> laravel::Result<&P::Target> {
-        P::PERMISSION.require_in(tx, self.actor_id()?).await?;
+        P::Requires::RULE.require_in(tx, self.actor_id()?).await?;
 
         self.target()
     }
 
-    /// Locks the grant for this action in the transaction that will use the target.
+    /// Locks grants satisfying this action's requirement in the transaction that will use the target.
     ///
     /// # Errors
     ///
     /// Returns 403 for another request or a missing grant. Storage errors propagate.
     pub async fn lock_in(&self, tx: &mut AnyTransaction<'_>) -> laravel::Result<&P::Target> {
-        if !P::PERMISSION.lock_in(tx, self.actor_id()?).await? {
-            return Err(laravel::abort(403));
-        }
+        let actor = self.actor_id()?;
+
+        P::Requires::RULE
+            .require_locked(postgres_transaction(tx)?, actor)
+            .await?;
 
         self.target()
     }
@@ -347,7 +380,7 @@ impl UserPermissions {
     ///
     /// Propagates permission denials and target errors.
     pub(crate) async fn authorize_target<P: Policy>(&self, input: P::Input) -> laravel::Result<P::Target> {
-        self.authorize(RolePolicy::has_permission, P::PERMISSION).await?;
+        self.authorize(RolePolicy::meets_requirement, P::Requires::RULE).await?;
 
         P::authorize_target(self, input).await
     }
@@ -425,44 +458,5 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Actor<U, R> {
         self.scope.require_current()?;
 
         Ok(UserPermissions { id, permissions })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use laravel::{db, http::StatusCode, testing::prelude::*};
-
-    use crate::{
-        InvitationRoles, ManageRoles,
-        testing::{allow_role_grants, management_account, roles_app},
-    };
-
-    use super::{ActingUser, RequestScope};
-
-    /// Sharing a request does not let one actor contribute a second actor's grant authority.
-    #[laravel::test(app = roles_app)]
-    async fn combined_permits_require_one_actor(_app: Application) -> laravel::Result<()> {
-        RequestScope::run(async {
-            let first = ActingUser::new(management_account().await?)?;
-            let second = ActingUser::new(crate::testing::TestAccount::persist().await?)?;
-
-            allow_role_grants("coordinators").await?;
-
-            db::table("user_roles")
-                .insert(db::values! {
-                    user_id: second.user().id, role: "coordinators"
-                })
-                .await?;
-
-            let manage = first.permit::<ManageRoles>(()).await?;
-            let grants = second.permit::<InvitationRoles>(Vec::new()).await?;
-
-            let denied = manage.require_same_actor(&grants);
-
-            assert_eq!(denied.err().map(|error| error.status()), Some(StatusCode::FORBIDDEN));
-
-            Ok(())
-        })
-        .await
     }
 }

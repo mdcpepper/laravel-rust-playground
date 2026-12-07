@@ -76,6 +76,7 @@ pub use data::{
 };
 pub use http::authorized::Authorized;
 pub use permit::{
+    requirement::{And, Or, PermissionKey, PermissionRequirement, PermissionRule},
     transaction::{ReadPermit, TransactionPermit, WritePermit},
     {ActingUser, Permit, Policy, UserPermissions},
 };

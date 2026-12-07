@@ -9,7 +9,7 @@ use laravel::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{GrantRoles, Permission, Policy, UserPermissions};
+use crate::{GrantRoles, Permission, PermissionKey, Policy, UserPermissions};
 
 /// Stable identifier used by role routes and assignments. Renaming a role
 /// changes only its display name.
@@ -102,11 +102,15 @@ pub struct ManageRoles {
 
 impl ManageRoles {
     /// Full authority over role definitions, including those assigned to the actor.
-    pub const PERMISSION: Permission = <Self as Policy>::PERMISSION;
+    pub const PERMISSION: Permission = <Self as PermissionKey>::PERMISSION;
+}
+
+impl PermissionKey for ManageRoles {
+    const PERMISSION: Permission = Permission::new("roles.manage");
 }
 
 impl Policy for ManageRoles {
-    const PERMISSION: Permission = Permission::new("roles.manage");
+    type Requires = Self;
 
     type Input = ();
     type Target = Self;
@@ -142,7 +146,7 @@ pub struct EditRole {
 }
 
 impl Policy for EditRole {
-    const PERMISSION: Permission = ManageRoles::PERMISSION;
+    type Requires = ManageRoles;
 
     type Input = laravel::Result<Params<RoleKey>>;
     type Target = Self;
@@ -208,6 +212,11 @@ pub struct RolePolicy;
 
 #[laravel::auth::policy]
 impl RolePolicy {
+    /// Checks the policy's permission expression before authorizing its target.
+    pub(crate) fn meets_requirement(actor: &UserPermissions, rule: crate::PermissionRule) -> bool {
+        rule.supporting_keys(Some(&actor.permissions)).is_some()
+    }
+
     /// Checks a typed permission against the actor's resolved permissions.
     pub fn has_permission(actor: &UserPermissions, permission: Permission) -> bool {
         actor.has(permission)

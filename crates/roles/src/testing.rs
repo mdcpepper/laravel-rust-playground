@@ -94,7 +94,7 @@ async fn seed_grantor() -> laravel::Result<()> {
 }
 
 /// Configures an isolated test database and the role assignment routes.
-fn configure() -> ApplicationBuilder {
+pub(crate) fn configure() -> ApplicationBuilder {
     support::package_app(RolesServiceProvider::for_user::<TestAccount>())
         .with_config(|config, _| VIEW_REPORTS.register(config))
         .with_routing(|routes, _| {

@@ -3,7 +3,7 @@
 use std::future;
 
 use laravel::db::AnyTransaction;
-use roles::{Permission, Permit, Policy, ReadPermit, UserPermissions};
+use roles::{Permission, PermissionKey, Permit, Policy, ReadPermit, UserPermissions};
 
 #[cfg(test)]
 use crate::repository::MockUsersRepository;
@@ -193,11 +193,15 @@ pub struct ListUsers {
 
 impl ListUsers {
     /// Permission checked at approval and again when opening the page.
-    pub const PERMISSION: Permission = <Self as Policy>::PERMISSION;
+    pub const PERMISSION: Permission = <Self as PermissionKey>::PERMISSION;
+}
+
+impl PermissionKey for ListUsers {
+    const PERMISSION: Permission = Permission::new("users.list");
 }
 
 impl Policy for ListUsers {
-    const PERMISSION: Permission = Permission::new("users.list");
+    type Requires = Self;
 
     type Input = Self;
     type Target = Self;
@@ -345,12 +349,7 @@ mod tests {
                 .await?;
 
             let (pending, _) = issue
-                .execute(
-                    &invite,
-                    &mut tx,
-                    None,
-                    Ok(("Invitee".into(), "invitee@example.test".into())),
-                )
+                .execute(&invite, &mut tx, Ok(("Invitee".into(), "invitee@example.test".into())))
                 .await?;
 
             let page = list_users.execute(&list, &mut tx).await?;

@@ -5,7 +5,7 @@ use laravel::{
         self,
         sqlx::{self, Postgres},
     },
-    testing::prelude::*,
+    testing::{TestResponse, prelude::*},
 };
 
 use roles::GrantRoles;
@@ -159,6 +159,31 @@ async fn an_alternate_grant_path_allows_reduced_powers(app: Application) -> lara
     Ok(())
 }
 
+/// PostgreSQL receives both requested assignments in a single insert at acceptance.
+#[laravel::test(app = invitation_app)]
+async fn acceptance_inserts_all_requested_roles_in_one_statement(app: Application) -> laravel::Result<()> {
+    let code = invite_with_roles(&app, &sponsor().await?, &["alpha", "extra"]).await?;
+
+    db::query!(
+        "CREATE TEMP TABLE assignment_inserts (row_count bigint);
+         CREATE FUNCTION record_assignment_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+             INSERT INTO assignment_inserts SELECT count(*) FROM assigned;
+             RETURN NULL;
+         END $$;
+         CREATE TRIGGER record_assignment_insert AFTER INSERT ON user_roles
+             REFERENCING NEW TABLE AS assigned FOR EACH STATEMENT EXECUTE FUNCTION record_assignment_insert()"
+    )
+    .unprepared()
+    .await?;
+
+    accept(&app, &code, UserFactory::PASSWORD).await.assert_no_content();
+
+    assert_eq!(db::table("assignment_inserts").pluck::<i64>("row_count").await?, [2]);
+
+    Ok(())
+}
+
 /// A database error on the second assignment undoes activation and the first assignment.
 #[laravel::test(app = invitation_app)]
 async fn failure_on_later_assignment_leaves_the_code_retryable(app: Application) -> laravel::Result<()> {
@@ -188,28 +213,34 @@ async fn failure_on_later_assignment_leaves_the_code_retryable(app: Application)
     Ok(())
 }
 
-/// Waits until an acceptance actually blocks on a concurrent edit, then commits the edit.
+/// Commits a policy or assignment edit once acceptance is waiting for its lock.
+async fn accept_during_edit(app: &Application, code: &str, edit: &'static str) -> laravel::Result<TestResponse> {
+    let pool = db::default_connection()?.typed::<Postgres>()?.native_pool().await?;
+    let mut tx = pool.begin().await?;
+
+    sqlx::query(edit).execute(&mut *tx).await?;
+
+    let (accepted, edited) = tokio::join!(accept(app, code, UserFactory::PASSWORD), async {
+        wait_for_blocked_sessions(&pool, 1).await?;
+
+        Ok::<_, laravel::Error>(tx.commit().await?)
+    });
+
+    edited?;
+
+    Ok(accepted)
+}
+
+/// A concurrent edit that invalidates the invitation leaves the account pending.
 async fn race_edit(fixture: &Application, edit: &'static str) -> laravel::Result<()> {
     let code = invite_with_roles(fixture, &sponsor().await?, &["alpha"]).await?;
-
     let app = app_with_committed_invitation().await?;
 
     app.scope(async || {
-        let pool = db::default_connection()?.typed::<Postgres>()?.native_pool().await?;
-
-        let mut tx = pool.begin().await?;
-
-        sqlx::query(edit).execute(&mut *tx).await?;
-
-        let (accepted, edited) = tokio::join!(accept(&app, &code, UserFactory::PASSWORD), async {
-            wait_for_blocked_sessions(&pool, 1).await?;
-
-            Ok::<_, laravel::Error>(tx.commit().await?)
-        });
-
-        edited?;
-
-        accepted.assert_unprocessable().assert_invalid(&["token"]);
+        accept_during_edit(&app, &code, edit)
+            .await?
+            .assert_unprocessable()
+            .assert_invalid(&["token"]);
 
         assert_pending(&app).await
     })
@@ -226,6 +257,45 @@ async fn a_concurrent_edge_insertion_blocks_activation(fixture: Application) -> 
 #[laravel::test(app = invitation_app)]
 async fn a_concurrent_grant_revocation_blocks_activation(fixture: Application) -> laravel::Result<()> {
     race_edit(&fixture, "DELETE FROM user_roles WHERE role='sponsors'").await
+}
+
+/// A two-role invitation can still be accepted when the second target's grant path moves during locking.
+#[laravel::test(app = invitation_app)]
+async fn acceptance_retries_a_replaced_path_for_one_of_two_roles(fixture: Application) -> laravel::Result<()> {
+    let inviter = sponsor().await?;
+
+    invite_fixtures::assign_role(&inviter, "delegates", &[GrantRoles::PERMISSION]).await?;
+
+    db::query!(
+        "UPDATE role_grant_rules SET source='delegates' WHERE source='sponsors' AND target='extra';
+         INSERT INTO role_grant_rules VALUES ('beta', 'extra')"
+    )
+    .unprepared()
+    .await?;
+
+    let code = invite_with_roles(&fixture, &inviter, &["alpha", "extra"]).await?;
+
+    let app = app_with_committed_invitation().await?;
+
+    app.scope(async || {
+        accept_during_edit(&app, &code, "UPDATE user_roles SET role='beta' WHERE role='delegates'")
+            .await?
+            .assert_no_content();
+
+        let recipient = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?;
+
+        assert_eq!(
+            db::table("user_roles")
+                .filter(db::col("user_id").eq(recipient.id))
+                .order_by("role")
+                .pluck::<String>("role")
+                .await?,
+            ["alpha", "extra"]
+        );
+
+        Ok(())
+    })
+    .await
 }
 
 /// Canceling only needs invitation authority. A fresh reservation starts with its own selected roles.
@@ -322,6 +392,59 @@ async fn acceptance_only_uses_stored_authority(app: Application) -> laravel::Res
     assert_pending(&app).await
 }
 
+/// Issuance rechecks both grants when the inviting assignment moves during the batch lock.
+#[laravel::test(app = invitation_app)]
+async fn issuing_with_roles_rechecks_a_concurrent_assignment_change(_fixture: Application) -> laravel::Result<()> {
+    let inviter = sponsor().await?;
+
+    db::table("role_permissions")
+        .insert(db::values! { role: "extra", permission: "users.invite" })
+        .await?;
+
+    let app = app_with_committed_invitation().await?;
+
+    app.scope(async || {
+        let pool = db::default_connection()?.typed::<Postgres>()?.native_pool().await?;
+
+        for (from, to, email, status) in [
+            ("recruiters", "extra", "allowed@example.test", 201),
+            ("extra", "beta", "denied@example.test", 403),
+        ] {
+            let mut edit = pool.begin().await?;
+
+            sqlx::query("UPDATE user_roles SET role=$1 WHERE user_id=$2 AND role=$3")
+                .bind(to)
+                .bind(inviter.id.to_string())
+                .bind(from)
+                .execute(&mut *edit)
+                .await?;
+
+            let issue = app
+                .post("/api/invitations")
+                .acting_as(&inviter)
+                .json(json!({ "name": "Invitee", "email": email, "roles": ["alpha"] }));
+
+            let (response, committed) = tokio::join!(async { issue.await }, async {
+                wait_for_blocked_sessions(&pool, 1).await?;
+                Ok::<_, laravel::Error>(edit.commit().await?)
+            });
+
+            committed?;
+
+            response.assert_status(status);
+        }
+
+        app.assert_database_has("invitations", json!({ "email": "allowed@example.test" }))
+            .await;
+
+        app.assert_database_missing("users", json!({ "email": "denied@example.test" }))
+            .await;
+
+        Ok(())
+    })
+    .await
+}
+
 /// When an invite permission moves atomically, the waiting acceptance can lock its new source.
 #[laravel::test(app = invitation_app)]
 async fn acceptance_finds_an_invite_grant_replaced_during_its_lock_wait(fixture: Application) -> laravel::Result<()> {
@@ -340,24 +463,13 @@ async fn acceptance_finds_an_invite_grant_replaced_during_its_lock_wait(fixture:
     let app = app_with_committed_invitation().await?;
 
     app.scope(async || {
-        let pool = db::default_connection()?.typed::<Postgres>()?.native_pool().await?;
-
-        let mut replacement = pool.begin().await?;
-
-        sqlx::query("UPDATE user_roles SET role='new-inviters' WHERE user_id=$1 AND role='recruiters'")
-            .bind(inviter.id.to_string())
-            .execute(&mut *replacement)
-            .await?;
-
-        let (accepted, replaced) = tokio::join!(accept(&app, &code, UserFactory::PASSWORD), async {
-            wait_for_blocked_sessions(&pool, 1).await?;
-
-            Ok::<_, laravel::Error>(replacement.commit().await?)
-        });
-
-        replaced?;
-
-        accepted.assert_no_content();
+        accept_during_edit(
+            &app,
+            &code,
+            "UPDATE user_roles SET role='new-inviters' WHERE role='recruiters'",
+        )
+        .await?
+        .assert_no_content();
 
         let user = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?;
 

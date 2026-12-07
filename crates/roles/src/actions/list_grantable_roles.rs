@@ -3,7 +3,7 @@
 use std::future;
 
 use crate::{
-    GrantRoles, Permission, Permit, Policy, ReadPermit, UserPermissions,
+    GrantRoles, Permit, Policy, ReadPermit, UserPermissions,
     data::RoleDefinition,
     repository::{DatabaseRolesRepository, RolesRepository},
 };
@@ -14,7 +14,7 @@ use laravel::{db::AnyTransaction, str::Ulid};
 pub struct ListGrantableRoles;
 
 impl Policy for ListGrantableRoles {
-    const PERMISSION: Permission = GrantRoles::PERMISSION;
+    type Requires = GrantRoles;
     type Input = ();
     type Target = Ulid;
 

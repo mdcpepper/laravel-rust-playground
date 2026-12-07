@@ -3,7 +3,7 @@
 use kernel::parse_ulid;
 use laravel::{routing::Params, str::Ulid};
 
-use crate::{ManageRoles, Permission, Policy, RoleKey, UserPermissions};
+use crate::{ManageRoles, Policy, RoleKey, UserPermissions};
 
 /// Authority to revoke one live assignment with `roles.manage`, including the actor's own.
 /// The action takes the actor, recipient and role from the issued permit.
@@ -40,7 +40,7 @@ pub struct RevokeRole {
 }
 
 impl Policy for RevokeRole {
-    const PERMISSION: Permission = ManageRoles::PERMISSION;
+    type Requires = ManageRoles;
 
     type Input = laravel::Result<Params<(String, RoleKey)>>;
     type Target = Self;

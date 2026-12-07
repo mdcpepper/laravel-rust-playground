@@ -15,7 +15,8 @@ pub(crate) use acknowledge_invitation_delivery::AcknowledgeInvitationDeliveryAct
 pub use cancel_invitation::CancelInvitationAction;
 pub(crate) use claim_invitation_delivery::ClaimInvitationDeliveryAction;
 pub use create_account::CreateAccountAction;
-pub use issue_invitation::{InviteUsers, IssueInvitationAction};
+pub(crate) use issue_invitation::InvitationPolicy;
+pub use issue_invitation::{InviteUsers, InviteWithRoles, IssueInvitationAction};
 pub use list_users::{ListUsers, ListUsersAction};
 pub use register_user::RegisterUserAction;
 pub use resend_invitation::ResendInvitationAction;

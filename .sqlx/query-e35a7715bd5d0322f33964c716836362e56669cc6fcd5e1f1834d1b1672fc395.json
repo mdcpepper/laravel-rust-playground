@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH grants AS MATERIALIZED (\n    SELECT DISTINCT ON (rp.permission) rp.permission, ur.role\n    FROM user_roles ur\n    JOIN role_permissions rp ON rp.role = ur.role\n    WHERE ur.user_id = $1::text\n    ORDER BY rp.permission, ur.role\n), requested AS (\n    SELECT permission, role FROM grants WHERE permission = ANY($2::text[])\n), locked AS (\n    SELECT FROM requested g\n    JOIN user_roles ur ON ur.user_id = $1::text AND ur.role = g.role\n    JOIN role_permissions rp ON rp.role = g.role AND rp.permission = g.permission\n    WHERE (SELECT count(*) FROM requested) = cardinality($2)\n    ORDER BY g.permission\n    FOR SHARE OF ur, rp\n)\nSELECT ARRAY(SELECT permission::text FROM grants) AS \"permissions!\",\n       (SELECT count(*) FROM locked) = cardinality($2) AS \"locked!\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "permissions!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "locked!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "e35a7715bd5d0322f33964c716836362e56669cc6fcd5e1f1834d1b1672fc395"
+}

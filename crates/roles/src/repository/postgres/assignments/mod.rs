@@ -1,4 +1,4 @@
-//! Account eligibility and assignment insertion shared by direct grants and operator bootstrap.
+//! Account eligibility and role assignments for direct grants, invitations and operator bootstrap.
 
 use kernel::database::postgres_transaction;
 use laravel::{
@@ -44,7 +44,7 @@ pub(super) async fn bootstrap_management(
     )
     .await?;
 
-    let created = insert_assignment(&mut *tx.native().await?, account, &role.key).await?;
+    let created = insert_assignments(&mut *tx.native().await?, account, &[&role.key]).await?;
 
     if !created {
         return Err(laravel::Error::msg("The new role could not be assigned."));
@@ -66,15 +66,19 @@ async fn lock_recipient(tx: &mut Transaction<'_, Postgres>, id: Ulid) -> laravel
     Ok(recipient.is_some())
 }
 
-/// Inserts an assignment on the caller's transaction connection, returning true for a new row.
+/// Inserts the roles in one statement, returning true if it created any assignments.
 ///
 /// # Errors
 ///
 /// Returns the database error if the insert fails.
-async fn insert_assignment(connection: &mut PgConnection, recipient: Ulid, role: &RoleKey) -> sqlx::Result<bool> {
-    let result = sqlx::query_file!("database/queries/grant_role.sql", recipient.to_string(), role.as_str())
-        .execute(connection)
-        .await?;
+async fn insert_assignments(connection: &mut PgConnection, recipient: Ulid, roles: &[&RoleKey]) -> sqlx::Result<bool> {
+    let result = sqlx::query_file!(
+        "database/queries/grant_roles.sql",
+        recipient.to_string(),
+        roles as &[&RoleKey]
+    )
+    .execute(connection)
+    .await?;
 
-    Ok(result.rows_affected() == 1)
+    Ok(result.rows_affected() > 0)
 }

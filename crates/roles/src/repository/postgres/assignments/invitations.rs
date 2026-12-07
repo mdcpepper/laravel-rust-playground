@@ -13,9 +13,9 @@ use laravel::{
 
 use kernel::{database::postgres_transaction, parse_ulid};
 
-use crate::{GrantRoles, Permission, Permit, Policy, RoleKey, UserPermissions, repository::postgres::permissions};
+use crate::{And, GrantRoles, Permission, PermissionKey, Permit, Policy, RoleKey, repository::postgres::permissions};
 
-use super::{grants::lock_grant_path, insert_assignment};
+use super::{grants::lock_grant_paths, insert_assignments};
 
 /// Requested assignments and the effective policy reachable from them at issue time.
 #[derive(Debug, Serialize, Deserialize)]
@@ -25,19 +25,6 @@ pub struct InvitationRoles {
 
     /// Each reachable role's own permissions and effective outgoing rules.
     powers: BTreeMap<RoleKey, Powers>,
-}
-
-impl Policy for InvitationRoles {
-    const PERMISSION: Permission = GrantRoles::PERMISSION;
-    type Input = Vec<RoleKey>;
-    type Target = BTreeSet<RoleKey>;
-
-    fn authorize_target(
-        _: &UserPermissions,
-        keys: Vec<RoleKey>,
-    ) -> impl Future<Output = laravel::Result<Self::Target>> + Send {
-        std::future::ready(Ok(keys.into_iter().collect()))
-    }
 }
 
 /// Powers held by one role in the reachable delegation graph.
@@ -64,14 +51,20 @@ pub enum InvitationApproval {
 }
 
 impl InvitationRoles {
-    /// Locks current policy and approves each direct grant for the authenticated inviter.
-    /// Call only for invitations that request roles.
+    /// Locks both permissions and each requested grant path. Returns the authenticated inviter
+    /// and the role powers the invitation may offer.
     ///
-    /// ```compile_fail,E0308
+    /// A policy requiring only the invitation key cannot stage roles, even if it approves role keys.
+    ///
+    /// ```compile_fail,E0271
     /// # use laravel::db::AnyTransaction;
-    /// # use roles::{InvitationRoles, ManageRoles, Permit};
-    /// async fn stage(tx: &mut AnyTransaction<'_>, permit: &Permit<ManageRoles>) -> laravel::Result<()> {
+    /// # use roles::{InvitationRoles, PermissionKey, Permit, Policy, RoleKey};
+    /// # use std::collections::BTreeSet;
+    /// async fn stage<I: PermissionKey, P: Policy<Requires = I, Target = BTreeSet<RoleKey>>>(
+    ///     tx: &mut AnyTransaction<'_>, permit: &Permit<P>,
+    /// ) -> laravel::Result<()> {
     ///     InvitationRoles::approve(tx, permit).await?;
+    ///
     ///     Ok(())
     /// }
     /// ```
@@ -79,7 +72,11 @@ impl InvitationRoles {
     /// # Errors
     ///
     /// Returns 403 for insufficient authority, field errors for invalid keys, or a storage error.
-    pub async fn approve(tx: &mut AnyTransaction<'_>, permit: &Permit<Self>) -> laravel::Result<Self> {
+    pub async fn approve<I, P>(tx: &mut AnyTransaction<'_>, permit: &Permit<P>) -> laravel::Result<(Ulid, Self)>
+    where
+        I: PermissionKey,
+        P: Policy<Requires = And<I, GrantRoles>, Target = BTreeSet<RoleKey>>,
+    {
         let actor = permit.actor_id()?;
 
         lock_policy(postgres_transaction(tx)?).await?;
@@ -90,24 +87,26 @@ impl InvitationRoles {
 
         let powers = reachable_powers(tx, requested).await?;
 
-        let mut invalid = false;
+        let known: Vec<_> = requested
+            .iter()
+            .filter(|key| key.is_valid() && powers.contains_key(*key))
+            .collect();
 
-        for key in requested {
-            if !key.is_valid() || !powers.contains_key(key) {
-                invalid = true;
-            } else if !lock_grant_path(tx, actor, key).await? {
-                return Err(laravel::abort(403));
-            }
+        if !lock_grant_paths(tx, actor, &known).await? {
+            return Err(laravel::abort(403));
         }
 
-        if invalid {
+        if known.len() != requested.len() {
             validation::invalid!(roles => "The selected roles are invalid.");
         }
 
-        Ok(Self {
-            requested: requested.clone(),
-            powers,
-        })
+        Ok((
+            actor,
+            Self {
+                requested: requested.clone(),
+                powers,
+            },
+        ))
     }
 
     /// Returns the exact approved keys in response order.
@@ -129,14 +128,14 @@ impl InvitationRoles {
 
         let current = reachable_powers(tx, &self.requested).await?;
 
-        if self.requested.iter().any(|key| !current.contains_key(key)) {
+        let known: Vec<_> = self.requested.iter().filter(|key| current.contains_key(*key)).collect();
+
+        if known.len() != self.requested.len() {
             return Ok(InvitationApproval::ChangedPowers);
         }
 
-        for key in &self.requested {
-            if !lock_grant_path(tx, inviter, key).await? {
-                return Ok(InvitationApproval::MissingGrant);
-            }
+        if !lock_grant_paths(tx, inviter, &known).await? {
+            return Ok(InvitationApproval::MissingGrant);
         }
 
         for (key, powers) in current {
@@ -217,16 +216,16 @@ impl<'tx, 'conn> InvitationGrantPermit<'tx, 'conn> {
         }))
     }
 
-    /// Assigns exactly the stored requested roles to this invitee in the checked transaction.
+    /// Inserts the invitee's approved roles in one statement. A roleless invitation skips this write.
     ///
     /// # Errors
     ///
     /// Propagates a failed assignment so the activation transaction can roll back.
     pub async fn assign(self) -> laravel::Result<()> {
-        let mut connection = self.tx.native().await?;
+        let roles: Vec<_> = self.roles.iter().flat_map(InvitationRoles::requested).collect();
 
-        for key in self.roles.iter().flat_map(InvitationRoles::requested) {
-            insert_assignment(&mut connection, self.recipient, key).await?;
+        if !roles.is_empty() {
+            insert_assignments(&mut *self.tx.native().await?, self.recipient, &roles).await?;
         }
 
         Ok(())
