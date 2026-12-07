@@ -25,7 +25,7 @@ pub(crate) async fn scope_authority(request: Request, next: Next) -> Response {
 ///
 /// In a handler parameter, `Authorized<User, P>` asks the framework to
 /// identify the signed-in user and run policy `P` before calling the
-/// handler. Pass `actor.permit()` to the service to borrow that decision.
+/// handler. Pass `actor.permit()` to the action to borrow that decision.
 ///
 /// Extractors in the same request can reuse the account's permission snapshot.
 /// Each policy still checks its own input. A new request resolves permissions
@@ -34,7 +34,7 @@ pub(crate) async fn scope_authority(request: Request, next: Next) -> Response {
 /// Keep that decision with the request that obtained it. Calling
 /// `permit::<P>(input)` on an [`ActingUser`](crate::ActingUser) yields an
 /// owned permit, which can outlive the request.
-/// The service rejects Alice's permit in Ben's request, even while Alice
+/// The action rejects Alice's permit in Ben's request, even while Alice
 /// retains permission. Obtain Ben's permit from his authenticated request.
 pub type Authorized<U, P> = AuthorizedUser<U, P, DatabaseRolesRepository>;
 
@@ -49,7 +49,7 @@ pub struct AuthorizedUser<U, P: Policy, R> {
 }
 
 impl<U, P: Policy, R> AuthorizedUser<U, P, R> {
-    /// Borrows the policy proof for the service call.
+    /// Borrows the policy proof for the action call.
     pub fn permit(&self) -> &Permit<P> {
         &self.permit
     }
@@ -109,9 +109,8 @@ mod tests {
     use laravel::testing::prelude::*;
 
     use crate::{
-        GrantRoles,
+        GrantRoles, ResolvePermissionsAction,
         repository::MockRolesRepository,
-        service::Service,
         testing::{TestAccount, mock_roles_app},
     };
 
@@ -129,7 +128,7 @@ mod tests {
             .once()
             .return_once(|_, _| Ok(vec![GrantRoles::PERMISSION]));
 
-        app.swap(Service { repository });
+        app.swap(ResolvePermissionsAction { repository });
 
         app.get(format!("/api/grant-checks/{}", recipient.id))
             .acting_as(&actor)
@@ -149,7 +148,7 @@ mod tests {
             .once()
             .return_once(|_, _| Ok(vec![GrantRoles::PERMISSION]));
 
-        app.swap(Service { repository });
+        app.swap(ResolvePermissionsAction { repository });
 
         app.get("/api/grant-checks/80000000000000000000000000")
             .acting_as(&actor)

@@ -49,7 +49,7 @@ pub struct RoleGrantData {
 /// The actor and recipient approved for a role grant.
 ///
 /// The actor must have `roles.grant` and the recipient must be someone
-/// else. In the write transaction, the service checks the recipient and
+/// else. In the write transaction, the action checks the recipient and
 /// locks an assigned role with both the permission and a direct rule for the requested key.
 ///
 /// # Start with the authenticated actor
@@ -154,9 +154,9 @@ mod tests {
     use laravel::{http::StatusCode, routing::Params, testing::prelude::*};
 
     use crate::{
+        ResolvePermissionsAction,
         permit::{Actor, RequestScope},
         repository::MockRolesRepository,
-        service::Service,
         testing::{TestAccount, VIEW_REPORTS, mock_roles_app},
     };
 
@@ -187,7 +187,7 @@ mod tests {
                 .once()
                 .returning(|_, _| Ok(vec![VIEW_REPORTS]));
 
-            app.swap(Service { repository });
+            app.swap(ResolvePermissionsAction { repository });
 
             let permit = actor.permit::<GrantRoles>(Ok(Params(recipient))).await?;
 

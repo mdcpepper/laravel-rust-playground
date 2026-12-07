@@ -3,7 +3,6 @@
 use sqlx::Postgres;
 
 use laravel::{
-    auth::{Authenticatable, Authenticated},
     db::{AnyTransaction, Transaction},
     str::Ulid,
     validation,
@@ -11,57 +10,7 @@ use laravel::{
 
 use kernel::database::postgres_transaction;
 
-use crate::{
-    GrantRecipient, GrantRoles, Permit, RoleGrantData, RoleKey, UserPermissions,
-    data::{RequestedRole, RoleDefinition},
-};
-
-use super::super::permissions;
-
-/// The authenticated grantor and transaction that checked access to their role choices.
-#[derive(Debug)]
-pub struct GrantableRolesRead<'tx, 'conn> {
-    /// Transaction that resolved grant authority.
-    tx: &'tx mut Transaction<'conn, Postgres>,
-
-    /// Account whose direct rules determine the choices.
-    actor_id: Ulid,
-}
-
-impl<'tx, 'conn> GrantableRolesRead<'tx, 'conn> {
-    /// Checks the signed-in account's grant permission on the transaction used to list choices.
-    ///
-    /// # Errors
-    ///
-    /// Returns 403 without grant permission, or a storage or decoding error.
-    pub(crate) async fn check<U: Authenticatable<Id = Ulid>>(
-        tx: &'tx mut AnyTransaction<'conn>,
-        actor: &Authenticated<U>,
-    ) -> laravel::Result<Self> {
-        let actor_id = actor.0.auth_id();
-
-        GrantRoles::PERMISSION.require_in(tx, actor_id).await?;
-
-        let tx = postgres_transaction(tx)?;
-
-        Ok(Self { tx, actor_id })
-    }
-
-    /// Reads the actor's direct choices and each target's effective powers.
-    ///
-    /// # Errors
-    ///
-    /// Propagates storage errors.
-    pub(in crate::repository::postgres) async fn list(self) -> laravel::Result<Vec<RoleDefinition>> {
-        Ok(sqlx::query_file_as!(
-            RoleDefinition,
-            "database/queries/grantable_roles.sql",
-            self.actor_id.to_string()
-        )
-        .fetch_all(&mut *self.tx.native().await?)
-        .await?)
-    }
-}
+use crate::{GrantRoles, Permit, RequestedRole, RoleGrantData, RoleKey};
 
 /// A specific role assignment approved under the recipient and grant-path locks.
 #[derive(Debug)]
@@ -77,20 +26,6 @@ pub struct LockedGrant<'tx, 'conn> {
 }
 
 impl<'tx, 'conn> LockedGrant<'tx, 'conn> {
-    /// Authorizes a grant requested by the signed-in account.
-    ///
-    /// # Errors
-    ///
-    /// Propagates policy denials, recipient and field errors, and database failures.
-    pub(crate) async fn for_actor<U: Authenticatable<Id = Ulid>>(
-        tx: &'tx mut AnyTransaction<'conn>,
-        actor: &Authenticated<U>,
-        recipient: laravel::Result<Ulid>,
-        role: laravel::Result<RequestedRole>,
-    ) -> laravel::Result<Self> {
-        Self::lock(tx, actor.0.auth_id(), recipient, role).await
-    }
-
     /// Reauthorizes the actor and recipient bound by the request permit.
     ///
     /// # Errors
@@ -99,32 +34,10 @@ impl<'tx, 'conn> LockedGrant<'tx, 'conn> {
     pub(crate) async fn for_permit(
         tx: &'tx mut AnyTransaction<'conn>,
         permit: &Permit<GrantRoles>,
-        role: RoleKey,
-    ) -> laravel::Result<Self> {
-        let target = permit.target()?;
-
-        Self::lock(tx, target.actor_id, Ok(target.recipient_id), Ok(role.into())).await
-    }
-
-    /// Checks the actor, locks the eligible recipient and authorizes the requested role.
-    ///
-    /// # Errors
-    ///
-    /// Propagates policy denials, recipient and field errors, and database failures.
-    async fn lock(
-        tx: &'tx mut AnyTransaction<'conn>,
-        actor_id: Ulid,
-        recipient: laravel::Result<Ulid>,
         role: laravel::Result<RequestedRole>,
     ) -> laravel::Result<Self> {
+        let target = permit.require_in(tx).await?;
         let tx = postgres_transaction(tx)?;
-
-        let actor = UserPermissions {
-            id: actor_id,
-            permissions: permissions::for_account(tx, actor_id).await?,
-        };
-
-        let target = actor.authorize_target::<GrantRoles>(GrantRecipient(recipient)).await?;
 
         if !super::lock_recipient(tx, target.recipient_id).await? {
             return Err(laravel::abort(404));
@@ -144,7 +57,7 @@ impl<'tx, 'conn> LockedGrant<'tx, 'conn> {
             validation::invalid!(role => "The selected role is invalid.");
         };
 
-        if !lock_grant_path(tx, actor_id, &role).await? {
+        if !lock_grant_path(tx, target.actor_id, &role).await? {
             return Err(laravel::abort(403));
         }
 

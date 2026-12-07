@@ -17,14 +17,12 @@ pub(crate) mod assignments;
 mod definitions;
 mod permissions;
 
-pub(crate) use assignments::{
-    grants::{GrantableRolesRead, LockedGrant},
-    revocation::LockedRevocation,
-};
+pub(crate) use assignments::{grants::LockedGrant, revocation::LockedRevocation};
 pub(crate) use definitions::LockedRoleEdit;
 
 use crate::{
-    ManageRoles, Permission, ReadPermit, RoleGrantData, WritePermit,
+    ManageRoles, Permission, ReadPermit, RoleGrantData, RoleKey, WritePermit,
+    actions::{BootstrapRoleRequest, ListGrantableRoles},
     data::{RoleChanges, RoleDefinition},
 };
 
@@ -40,6 +38,14 @@ pub struct DatabaseRolesRepository;
 )]
 #[cfg_attr(test, mockall::automock)]
 impl RolesRepository for DatabaseRolesRepository {
+    async fn bootstrap_management<'conn>(
+        &self,
+        tx: &mut AnyTransaction<'conn>,
+        request: BootstrapRoleRequest,
+    ) -> laravel::Result<RoleKey> {
+        assignments::bootstrap_management(tx, request).await
+    }
+
     async fn definitions<'tx, 'conn, 'request>(
         &self,
         read: ReadPermit<'tx, 'conn, 'request, ManageRoles>,
@@ -49,11 +55,18 @@ impl RolesRepository for DatabaseRolesRepository {
         definitions::list(postgres_transaction(tx)?).await
     }
 
-    async fn grantable_roles<'tx, 'conn>(
+    async fn grantable_roles<'tx, 'conn, 'request>(
         &self,
-        read: GrantableRolesRead<'tx, 'conn>,
+        read: ReadPermit<'tx, 'conn, 'request, ListGrantableRoles>,
     ) -> laravel::Result<Vec<RoleDefinition>> {
-        read.list().await
+        let (tx, actor) = read.into_parts()?;
+        Ok(sqlx::query_file_as!(
+            RoleDefinition,
+            "database/queries/grantable_roles.sql",
+            actor.to_string()
+        )
+        .fetch_all(&mut *postgres_transaction(tx)?.native().await?)
+        .await?)
     }
 
     async fn create<'tx, 'conn, 'request>(

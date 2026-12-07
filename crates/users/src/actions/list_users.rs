@@ -172,16 +172,16 @@ impl<R: UsersRepository> ListUsersAction<R> {
 ///
 /// The listing permit approves reading one page. A role grant also needs
 /// the `roles.grant` permission and an approved recipient. This call fails
-/// because `grant_role` expects `&Permit<GrantRoles>` and receives
+/// because `GrantRoleAction::execute` expects `&Permit<GrantRoles>` and receives
 /// `&Permit<ListUsers>`. Request a [grant permit](../roles/struct.GrantRoles.html) for the
-/// recipient before calling the roles service.
+/// recipient before calling the roles action.
 ///
 /// ```compile_fail,E0308
 /// # use laravel::db::AnyTransaction;
-/// # use roles::{Permit, RoleKey, RolesService};
+/// # use roles::{Permit, RoleKey, GrantRoleAction};
 /// # use users::ListUsers;
-/// # async fn grant(service: &RolesService, reader: &Permit<ListUsers>, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-/// service.grant_role(reader, tx, RoleKey::new("auditor")).await?;
+/// # async fn grant(action: &GrantRoleAction, reader: &Permit<ListUsers>, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+/// action.execute(reader, tx, Ok(RoleKey::new("auditor").into())).await?;
 /// # Ok(())
 /// # }
 /// ```

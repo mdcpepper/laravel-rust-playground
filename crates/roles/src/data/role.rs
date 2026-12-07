@@ -83,15 +83,15 @@ impl RoleDefinition {
 ///
 /// An account with `roles.manage` can change which permissions a role supplies.
 /// Assigning that role to another account requires `roles.grant` and a rule for the target role.
-/// The call below fails because `grant_role` expects `&Permit<GrantRoles>`
+/// The call below fails because `GrantRoleAction::execute` expects `&Permit<GrantRoles>`
 /// and receives `&Permit<ManageRoles>`. Even an actor who holds both
 /// permissions must request a [grant permit](crate::Permit) for the recipient.
 ///
 /// ```compile_fail,E0308
 /// # use laravel::db::AnyTransaction;
-/// # use roles::{ManageRoles, Permit, RoleKey, RolesService};
-/// # async fn grant(service: &RolesService, permit: &Permit<ManageRoles>, tx: &mut AnyTransaction<'_>) {
-/// service.grant_role(permit, tx, RoleKey::new("reviewers")).await;
+/// # use roles::{ManageRoles, Permit, RoleKey, GrantRoleAction};
+/// # async fn grant(action: &GrantRoleAction, permit: &Permit<ManageRoles>, tx: &mut AnyTransaction<'_>) {
+/// action.execute(permit, tx, Ok(RoleKey::new("reviewers").into())).await;
 /// # }
 /// ```
 #[derive(Debug)]
@@ -119,7 +119,7 @@ impl Policy for ManageRoles {
 /// Management authority bound to the role named in the route.
 ///
 /// The policy checks `roles.manage` and validates the route key before
-/// retaining it. The service uses that key to lock and edit one definition.
+/// retaining it. The action uses that key to lock and edit one definition.
 /// The assignment below would substitute a different role after approval.
 /// Rust rejects it because the permit exposes the approved target through
 /// a shared reference. To edit a second role, authorize its key separately.

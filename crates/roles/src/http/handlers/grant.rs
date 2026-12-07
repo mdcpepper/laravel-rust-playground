@@ -2,17 +2,11 @@
 
 use std::marker::PhantomData;
 
-use laravel::{
-    auth::{Authenticatable, Authenticated},
-    container::Inject,
-    http::Request,
-    str::Ulid,
-    validation::ValidationError,
-};
+use laravel::{auth::Authenticatable, container::Inject, db, http::Request, str::Ulid, validation::ValidationError};
 
 use crate::{
-    GrantRecipient, RoleKey, data::RequestedRole, http::responses::RoleGrantResponse, repository::RolesRepository,
-    service::Service,
+    GrantRoles, RoleKey, actions::GrantRoleAction, data::RequestedRole, http::authorized::AuthorizedUser,
+    http::responses::RoleGrantResponse, repository::RolesRepository,
 };
 
 /// A single role to assign to the account identified by the route.
@@ -33,10 +27,10 @@ struct SubmittedRole {
     role: RoleKey,
 }
 
-/// Role grants for the host's account model and injected roles service.
-pub(crate) struct RoleGrants<U, S>(PhantomData<(U, S)>);
+/// Role grants for the host's account model and injected grant action.
+pub(crate) struct RoleGrants<U, R>(PhantomData<(U, R)>);
 
-impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> RoleGrants<U, Service<R>> {
+impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> RoleGrants<U, R> {
     /// `POST /api/users/{user}/roles` assigns a defined role to another account.
     ///
     /// Supply the recipient's ULID in the URL. The JSON body accepts only
@@ -90,14 +84,13 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> RoleGrants<U, Service<R>
     /// Authorization and recipient checks take precedence over field errors.
     /// Database failures propagate without creating an assignment.
     pub(crate) async fn store(
-        actor: Authenticated<U>,
-        GrantRecipient(recipient): GrantRecipient,
-        service: Inject<Service<R>>,
+        actor: AuthorizedUser<U, GrantRoles, R>,
+        action: Inject<GrantRoleAction<R>>,
         request: laravel::Result<Request>,
     ) -> laravel::Result<RoleGrantResponse> {
         let role = requested_role(request).await;
 
-        let grant = service.grant_role_as(&actor, recipient, role).await?;
+        let grant = db::transaction(async |tx| action.execute(actor.permit(), tx, role).await).await?;
 
         Ok(RoleGrantResponse::from(grant))
     }
@@ -132,15 +125,15 @@ mod tests {
     use laravel::{db, prelude::route, testing::prelude::*};
 
     use crate::{
+        actions::GrantRoleAction,
         repository::MockRolesRepository,
-        service::Service,
         testing::{TestAccount, allow_role_grants, mock_roles_app},
     };
 
     /// A failed repository write returns an error without an assignment in the response.
     #[laravel::test(app = mock_roles_app)]
     async fn a_grant_error_fails_the_response(app: Application) -> laravel::Result<()> {
-        type RoleGrants = super::RoleGrants<TestAccount, Service<MockRolesRepository>>;
+        type RoleGrants = super::RoleGrants<TestAccount, MockRolesRepository>;
 
         let actor = TestAccount::persist().await?;
         let recipient = TestAccount::persist().await?;
@@ -162,7 +155,15 @@ mod tests {
             .once()
             .return_once(|_| Err(laravel::Error::msg("role grant failed")));
 
-        app.swap(Service { repository });
+        app.swap(GrantRoleAction { repository });
+        let mut permissions = MockRolesRepository::new();
+        permissions
+            .expect_permissions()
+            .once()
+            .return_once(|_, _| Ok(vec![crate::GrantRoles::PERMISSION]));
+        app.swap(crate::ResolvePermissionsAction {
+            repository: permissions,
+        });
 
         app.post(route!(RoleGrants::store, recipient.id)?)
             .acting_as(&actor)

@@ -2,15 +2,15 @@
 
 use std::marker::PhantomData;
 
-use laravel::{auth::Authenticatable, prelude::*, str::Ulid};
+use laravel::{auth::Authenticatable, db, prelude::*, str::Ulid};
 
 use crate::{
     EditRole, ManageRoles, RoleKey,
+    actions::{CreateRoleAction, EditRoleAction, ListRolesAction},
     data::{RoleChanges, RoleDefinition},
     http::{authorized::AuthorizedUser, resources::RoleResource},
     permit::Actor,
     repository::RolesRepository,
-    service::Service,
 };
 
 /// JSON endpoints for managing runtime roles.
@@ -20,9 +20,9 @@ use crate::{
 ///
 /// Use [`Permissions::index`](super::Permissions::index) to discover the keys
 /// available for the `permissions` array. Any declared key can be included, even `roles.manage` itself.
-pub(crate) struct Roles<U, S>(PhantomData<(U, S)>);
+pub(crate) struct Roles<U, R>(PhantomData<(U, R)>);
 
-impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, Service<R>> {
+impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, R> {
     /// `GET /api/roles` returns `200` with an array of role definitions sorted by key.
     ///
     /// Requires a signed-in account with `roles.manage`. Each definition
@@ -35,9 +35,9 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, Service<R>> {
     /// Storage and permission decoding errors propagate.
     pub(crate) async fn index(
         actor: AuthorizedUser<U, ManageRoles, R>,
-        service: Inject<Service<R>>,
+        action: Inject<ListRolesAction<R>>,
     ) -> laravel::Result<Json<Vec<RoleResource>>> {
-        let roles = service.definitions(actor.permit()).await?;
+        let roles = db::transaction(async |tx| action.execute(actor.permit(), tx).await).await?;
 
         Ok(Json(roles.into_iter().map(RoleResource::from).collect()))
     }
@@ -73,12 +73,11 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, Service<R>> {
     /// A storage failure rolls back the definition, permission mappings and grant rules.
     pub(crate) async fn store(
         actor: AuthorizedUser<U, ManageRoles, R>,
-        service: Inject<Service<R>>,
+        action: Inject<CreateRoleAction<R>>,
         input: laravel::Result<Valid<RoleDefinition>>,
     ) -> laravel::Result<(StatusCode, Json<RoleResource>)> {
-        let role = service
-            .create_role(actor.permit(), input.map(|Valid(role)| role))
-            .await?;
+        let role =
+            db::transaction(async |tx| action.execute(actor.permit(), tx, input.map(|Valid(role)| role)).await).await?;
 
         Ok((StatusCode::CREATED, Json(role.into())))
     }
@@ -106,7 +105,7 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, Service<R>> {
     pub(crate) async fn update(
         actor: Actor<U, R>,
         role: laravel::Result<Params<RoleKey>>,
-        service: Inject<Service<R>>,
+        action: Inject<EditRoleAction<R>>,
         request: laravel::Result<Request>,
     ) -> laravel::Result<Json<RoleResource>> {
         let permit = actor.permit::<EditRole>(role).await?;
@@ -116,7 +115,7 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, Service<R>> {
             Err(error) => Err(error),
         };
 
-        let role = service.edit_role(&permit, changes).await?;
+        let role = db::transaction(async |tx| action.execute(&permit, tx, changes).await).await?;
 
         Ok(Json(role.into()))
     }
@@ -128,9 +127,9 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, Service<R>> {
     /// Returns the same authorization, field and storage errors as [`Self::update`].
     pub(crate) async fn update_grantable(
         actor: Actor<U, R>,
-        service: Inject<Service<R>>,
+        action: Inject<EditRoleAction<R>>,
         request: laravel::Result<Request>,
     ) -> laravel::Result<Json<RoleResource>> {
-        Self::update(actor, Ok(Params(RoleKey::new("grantable"))), service, request).await
+        Self::update(actor, Ok(Params(RoleKey::new("grantable"))), action, request).await
     }
 }

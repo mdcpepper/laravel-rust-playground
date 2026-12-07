@@ -20,7 +20,7 @@
 //! 3. A **[policy](Policy)** checks a proposed action. For a directory request
 //!    it checks Alice's permission and records her account ID and the requested
 //!    page. A **[permit](Permit)** carries that successful decision to the
-//!    service. The service reads the page named in the permit and checks that
+//!    action. The action reads the page named in the permit and checks that
 //!    Alice still has access when it opens the page. [User listing example](../users/struct.ListUsers.html).
 //!
 //! ## Who may give a role to someone else?
@@ -29,12 +29,19 @@
 //! `roles.grant` and explicitly allows assigning the requested role. If her
 //! role allows giving out *Directory reader*, that rule alone gives her no
 //! authority to assign *Night auditor*. A role may explicitly allow its holders
-//! to assign that same role to other people. The service rejects every
+//! to assign that same role to other people. The action rejects every
 //! direct self-grant. Alice can see her choices at `GET /api/roles/grantable`.
 //!
 //! [Managing role definitions](ManageRoles) requires `roles.manage`. Holders
 //! can inspect the definitions at `GET /api/roles` and [revoke an assignment](RevokeRole)
 //! at `DELETE /api/users/{user}/roles/{role}`.
+//!
+//! The host can opt into the trusted `roles:bootstrap` console command for recovery.
+//! The action behind that command is private to this crate.
+//!
+//! ```compile_fail,E0603
+//! use roles::actions::BootstrapRoleAction;
+//! ```
 //!
 //! ## Where to put a new check
 //!
@@ -42,10 +49,10 @@
 //! that can change before the operation finishes. This crate supplies the
 //! shared permit type and looks up permissions. For example, the users crate
 //! decides [who can cancel an invitation](../users/invitations/struct.CancelInvitation.html).
-//! A handler can call that service with the permit for this request.
+//! A handler can call that action with the permit for this request.
 //!
 //! When adding another way to perform an operation, reuse the protected
-//! service. A directory export that reads the accounts table directly would
+//! action. A directory export that reads the accounts table directly would
 //! skip the check that protects the listing. In review, follow the new entry
 //! point to the read or write and ask where it checks the actor and target.
 //! The [permit guide](Permit) explains which mistakes Rust catches at the
@@ -53,18 +60,19 @@
 
 #![cfg_attr(not(test), deny(clippy::missing_errors_doc, clippy::missing_panics_doc))]
 
+mod actions;
 mod data;
 mod http;
 mod permit;
 mod provider;
 mod repository;
-mod service;
 #[cfg(test)]
 mod testing;
 
+pub use actions::{GrantRoleAction, ResolvePermissionsAction, RevokeRoleAction};
 pub use data::{
-    EditRole, GrantRecipient, GrantRoles, KeyArray, ManageRoles, Permission, PermissionCatalog, RevokeRole,
-    RoleGrantData, RoleKey, RolePolicy,
+    EditRole, GrantRecipient, GrantRoles, KeyArray, ManageRoles, Permission, PermissionCatalog, RequestedRole,
+    RevokeRole, RoleGrantData, RoleKey, RolePolicy,
 };
 pub use http::authorized::Authorized;
 pub use permit::{
@@ -73,4 +81,3 @@ pub use permit::{
 };
 pub use provider::RolesServiceProvider;
 pub use repository::postgres::assignments::invitations::{InvitationApproval, InvitationGrantPermit, InvitationRoles};
-pub use service::RolesService;

@@ -6,7 +6,7 @@ mod support;
 
 use laravel::db;
 use laravel::testing::prelude::*;
-use roles::{GrantRoles, PermissionCatalog, RolesService, RolesServiceProvider};
+use roles::{GrantRoles, PermissionCatalog, ResolvePermissionsAction, RolesServiceProvider};
 use support::{TestAccount, allow_role_grants};
 
 /// Runs endpoint tests with roles chosen by the test host.
@@ -676,7 +676,8 @@ async fn a_custom_role_with_grant_permission_can_assign_roles(app: Application) 
         app.assert_database_has("user_roles", assignment).await;
     }
 
-    let permissions = app.resolve::<RolesService>().await.permissions(target.id).await?;
+    let lookup = app.resolve::<ResolvePermissionsAction>().await;
+    let permissions = db::transaction(async |tx| lookup.execute(tx, target.id).await).await?;
 
     assert!(permissions.is_empty(), "none of the assigned roles can grant roles");
 

@@ -6,7 +6,7 @@ use laravel::{db, testing::prelude::*, validation::InvalidInput};
 use sqlx::{Connection, PgConnection, Postgres};
 
 use roles::RolesServiceProvider;
-use users::{NewAccount, User, UsersService, UsersServiceProvider};
+use users::{CreateAccountAction, NewAccount, User, UsersServiceProvider};
 
 #[path = "../database/migrations/2026_12_03_000003_enforce_normalized_email_uniqueness.rs"]
 mod email_index;
@@ -32,7 +32,7 @@ fn account(email: &str) -> NewAccount {
     }
 }
 
-/// The index covers legacy spellings even when both writers bypass the service.
+/// The index covers legacy spellings even when both writers bypass the action.
 #[laravel::test(app = accounts_app)]
 async fn the_database_rejects_equivalent_account_emails(_app: Application) -> laravel::Result<()> {
     let mut tx = db::begin().await?;
@@ -66,7 +66,7 @@ async fn the_database_rejects_equivalent_account_emails(_app: Application) -> la
 /// The losing insert waits for the winning transaction and returns a field error on commit.
 #[laravel::test(app = accounts_app)]
 async fn competing_account_creations_report_a_duplicate_email(app: Application) -> laravel::Result<()> {
-    let service = app.resolve::<UsersService>().await;
+    let create = app.resolve::<CreateAccountAction>().await;
 
     // A native session can commit while Laravel's refresh_database transactions stay open.
     let pool = db::default_connection()?.typed::<Postgres>()?.native_pool().await?;
@@ -102,7 +102,7 @@ async fn competing_account_creations_report_a_duplicate_email(app: Application) 
 
     let (loser, committed) = tokio::time::timeout(Duration::from_secs(5), async {
         tokio::join!(
-            service.create_account(&mut contender, account("race@example.TEST")),
+            create.execute(&mut contender, account("race@example.TEST")),
             commit_when_blocked
         )
     })
@@ -125,18 +125,18 @@ async fn competing_account_creations_report_a_duplicate_email(app: Application) 
 /// Exact duplicates are field errors too, while a distinct address can be stored.
 #[laravel::test(app = accounts_app)]
 async fn distinct_emails_create_separate_accounts(app: Application) -> laravel::Result<()> {
-    let service = app.resolve::<UsersService>().await;
+    let create = app.resolve::<CreateAccountAction>().await;
 
     let mut tx = db::begin().await?;
 
-    let first = service.create_account(&mut tx, account(" one@example.test ")).await?;
-    let second = service.create_account(&mut tx, account("two@example.test")).await?;
+    let first = create.execute(&mut tx, account(" one@example.test ")).await?;
+    let second = create.execute(&mut tx, account("two@example.test")).await?;
 
     assert_ne!(first.id, second.id);
     assert_eq!(first.email.as_str(), "one@example.test");
     assert_eq!(second.email.as_str(), "two@example.test");
 
-    let duplicate = service.create_account(&mut tx, account("one@example.test")).await;
+    let duplicate = create.execute(&mut tx, account("one@example.test")).await;
 
     assert_email_conflict(&duplicate);
 

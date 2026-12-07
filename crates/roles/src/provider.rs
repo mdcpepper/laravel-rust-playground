@@ -14,31 +14,34 @@ use laravel::{
 };
 
 use crate::{
-    GrantRoles, ManageRoles, RolesService,
+    GrantRoles, ManageRoles,
+    actions::{
+        BootstrapRoleAction, CreateRoleAction, EditRoleAction, GrantRoleAction, ListGrantableRolesAction,
+        ListRolesAction, ResolvePermissionsAction, RevokeRoleAction,
+    },
     http::handlers::{GrantableRoles, Permissions, RoleAssignments, RoleGrants, Roles},
-    repository::RolesRepository,
-    service::Service,
+    repository::{DatabaseRolesRepository, RolesRepository},
 };
 
 /// Installs PostgreSQL role management and assignment routes for the host's account model.
-pub type RolesServiceProvider<U = ()> = Provider<RolesService, U>;
+pub type RolesServiceProvider<U = ()> = Provider<DatabaseRolesRepository, U>;
 
-/// Pairs the authenticated account model with the service injected into the handlers.
+/// Pairs the authenticated account model with the repository used by its actions.
 #[derive(Debug)]
-pub struct Provider<S, U = ()>(PhantomData<(S, U)>);
+pub struct Provider<R, U = ()>(PhantomData<(R, U)>);
 
-impl<S> Provider<S> {
+impl<R> Provider<R> {
     /// Uses the application's authenticated account model for role checks.
     ///
     /// The host supplies a `users` table with a ULID key and a lockable `role_grant_recipients` view
     /// exposing the IDs of accounts eligible for direct grants.
     #[must_use]
-    pub fn for_user<U: Authenticatable<Id = Ulid>>() -> Provider<S, U> {
+    pub fn for_user<U: Authenticatable<Id = Ulid>>() -> Provider<R, U> {
         Provider(PhantomData)
     }
 }
 
-impl<U: Authenticatable<Id = Ulid>, R: RolesRepository + Default> ServiceProvider for Provider<Service<R>, U> {
+impl<U: Authenticatable<Id = Ulid>, R: RolesRepository + Default> ServiceProvider for Provider<R, U> {
     fn config(&self, config: &mut Config, _: &Env) {
         GrantRoles::PERMISSION.register(config);
         ManageRoles::PERMISSION.register(config);
@@ -46,7 +49,14 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository + Default> ServiceProvide
 
     fn register(&self, app: &mut Registrar) {
         app.middleware().append(crate::http::authorized::scope_authority);
-        app.instance(Service::<R>::default());
+        app.instance(ListRolesAction::<R>::default());
+        app.instance(CreateRoleAction::<R>::default());
+        app.instance(EditRoleAction::<R>::default());
+        app.instance(ListGrantableRolesAction::<R>::default());
+        app.instance(GrantRoleAction::<R>::default());
+        app.instance(RevokeRoleAction::<R>::default());
+        app.instance(ResolvePermissionsAction::<R>::default());
+        app.instance(BootstrapRoleAction::<R>::default());
         app.migrations().add(laravel::db::migrations!("database/migrations"));
         app.routing().api(|route| {
             route
@@ -54,14 +64,14 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository + Default> ServiceProvide
                 .middleware(StartSession)
                 .middleware(PreventRequestForgery::new())
                 .group(|route| {
-                    route.get("/permissions", Permissions::<U, Service<R>>::index);
-                    route.get("/roles", Roles::<U, Service<R>>::index);
-                    route.get("/roles/grantable", GrantableRoles::<U, Service<R>>::index);
-                    route.post("/roles", Roles::<U, Service<R>>::store);
-                    route.patch("/roles/{role}", Roles::<U, Service<R>>::update);
-                    route.patch("/roles/grantable", Roles::<U, Service<R>>::update_grantable);
-                    route.post("/users/{user}/roles", RoleGrants::<U, Service<R>>::store);
-                    route.delete("/users/{user}/roles/{role}", RoleAssignments::<U, Service<R>>::destroy);
+                    route.get("/permissions", Permissions::<U, R>::index);
+                    route.get("/roles", Roles::<U, R>::index);
+                    route.get("/roles/grantable", GrantableRoles::<U, R>::index);
+                    route.post("/roles", Roles::<U, R>::store);
+                    route.patch("/roles/{role}", Roles::<U, R>::update);
+                    route.patch("/roles/grantable", Roles::<U, R>::update_grantable);
+                    route.post("/users/{user}/roles", RoleGrants::<U, R>::store);
+                    route.delete("/users/{user}/roles/{role}", RoleAssignments::<U, R>::destroy);
                 });
         });
     }

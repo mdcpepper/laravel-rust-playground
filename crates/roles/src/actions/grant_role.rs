@@ -1,55 +1,20 @@
-//! Discovering grantable roles and assigning one to an authorized recipient.
+//! Direct role assignment under the recipient and grant-path locks.
 
-use laravel::{
-    auth::{Authenticatable, Authenticated},
-    db::{self, AnyTransaction},
-    str::Ulid,
-};
-
-use super::Service;
 use crate::{
-    GrantRoles, Permit, RoleGrantData, RoleKey,
-    data::{RequestedRole, RoleDefinition},
-    repository::{GrantableRolesRead, LockedGrant, RolesRepository},
+    GrantRoles, Permit, RoleGrantData,
+    data::RequestedRole,
+    repository::{DatabaseRolesRepository, LockedGrant, RolesRepository},
 };
+use laravel::db::AnyTransaction;
 
-impl<R: RolesRepository> Service<R> {
-    /// Returns the authenticated actor's direct choices and their effective powers.
-    ///
-    /// # Errors
-    ///
-    /// Returns 403 without grant permission, or a permission decoding or storage error.
-    pub(crate) async fn grantable_roles<U: Authenticatable<Id = Ulid>>(
-        &self,
-        actor: &Authenticated<U>,
-    ) -> laravel::Result<Vec<RoleDefinition>> {
-        db::transaction(async |tx| {
-            let read = GrantableRolesRead::check(tx, actor).await?;
+/// Assigns an authorized role to its approved recipient.
+#[derive(Debug, Default)]
+pub struct GrantRoleAction<R = DatabaseRolesRepository> {
+    /// Storage for this operation.
+    pub(crate) repository: R,
+}
 
-            self.repository.grantable_roles(read).await
-        })
-        .await
-    }
-
-    /// Issues the signed-in account's permit and grants the requested role in one transaction.
-    ///
-    /// # Errors
-    ///
-    /// Propagates authorization, invalid input, missing recipient, and database errors.
-    pub(crate) async fn grant_role_as<U: Authenticatable<Id = Ulid>>(
-        &self,
-        actor: &Authenticated<U>,
-        recipient: laravel::Result<Ulid>,
-        role: laravel::Result<RequestedRole>,
-    ) -> laravel::Result<RoleGrantData> {
-        db::transaction(async |tx| {
-            let grant = LockedGrant::for_actor(tx, actor, recipient, role).await?;
-
-            self.repository.grant(grant).await
-        })
-        .await
-    }
-
+impl<R: RolesRepository> GrantRoleAction<R> {
     /// Assigns a role to the permit's recipient in the caller's transaction.
     ///
     /// Locks an actor assignment, its `roles.grant` mapping and its direct rule
@@ -59,20 +24,20 @@ impl<R: RolesRepository> Service<R> {
     ///
     /// ```no_run
     /// # use laravel::{db::AnyTransaction, routing::Params, str::Ulid};
-    /// # use roles::{ActingUser, GrantRoles, RoleKey, RolesService};
+    /// # use roles::{ActingUser, GrantRoles, RoleKey, GrantRoleAction};
     /// # async fn grant<U: laravel::auth::Authenticatable<Id = Ulid>>(
-    /// #     actor: &ActingUser<U>, recipient: Ulid, service: &RolesService, tx: &mut AnyTransaction<'_>,
+    /// #     actor: &ActingUser<U>, recipient: Ulid, action: &GrantRoleAction, tx: &mut AnyTransaction<'_>,
     /// # ) -> laravel::Result<()> {
     /// let permit = actor.permit::<GrantRoles>(Ok(Params(recipient))).await?;
-    /// service.grant_role(&permit, tx, RoleKey::new("auditor")).await?;
+    /// action.execute(&permit, tx, Ok(RoleKey::new("auditor").into())).await?;
     /// # Ok(())
     /// # }
     /// ```
     ///
-    /// # Call the service from another crate
+    /// # Call the action from another crate
     ///
     /// Importing the HTTP handler fails because the roles crate keeps its
-    /// routing code private. Use the service call in the [permit guide](Permit)
+    /// routing code private. Use the action call in the [permit guide](Permit)
     /// when composing an operation in Rust. To exercise the handler in a test,
     /// send an authenticated request to `POST /api/users/{user}/roles`.
     ///
@@ -83,27 +48,27 @@ impl<R: RolesRepository> Service<R> {
     /// `GrantRoles::PERMISSION` identifies the required key. Anyone can name
     /// that key. Passing `&Permission` here fails the parameter type check
     /// for `&Permit<GrantRoles>`. Request the permit with the actor and the
-    /// recipient before passing it to the service.
+    /// recipient before passing it to the action.
     ///
     /// ```compile_fail,E0308
     /// # use laravel::db::AnyTransaction;
-    /// # use roles::{GrantRoles, RoleKey, RolesService};
-    /// # async fn grant(service: &RolesService, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-    /// service.grant_role(&GrantRoles::PERMISSION, tx, RoleKey::new("reviewers")).await?;
+    /// # use roles::{GrantRoles, RoleKey, GrantRoleAction};
+    /// # async fn grant(action: &GrantRoleAction, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    /// action.execute(&GrantRoles::PERMISSION, tx, Ok(RoleKey::new("reviewers").into())).await?;
     /// # Ok(())
     /// # }
     /// ```
     ///
     /// A `UserPermissions` snapshot includes the actor and their keys. Even
     /// if it contains `roles.grant`, the self-grant rule still needs a
-    /// recipient. Rust rejects the snapshot here because the service requires
+    /// recipient. Rust rejects the snapshot here because the action requires
     /// a permit carrying the recipient the policy approved.
     ///
     /// ```compile_fail,E0308
     /// # use laravel::db::AnyTransaction;
-    /// # use roles::{UserPermissions, RoleKey, RolesService};
-    /// # async fn grant(service: &RolesService, permissions: &UserPermissions, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-    /// service.grant_role(permissions, tx, RoleKey::new("auditor")).await?;
+    /// # use roles::{UserPermissions, RoleKey, GrantRoleAction};
+    /// # async fn grant(action: &GrantRoleAction, permissions: &UserPermissions, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    /// action.execute(permissions, tx, Ok(RoleKey::new("auditor").into())).await?;
     /// # Ok(())
     /// # }
     /// ```
@@ -112,15 +77,11 @@ impl<R: RolesRepository> Service<R> {
     ///
     /// Returns `403` for a policy denial, `404` for a missing or ineligible
     /// recipient or `422` for an unknown role key. Storage and catalog errors propagate.
-    #[expect(
-        rustdoc::private_doc_tests,
-        reason = "The doctests use the public RolesService alias."
-    )]
-    pub async fn grant_role(
+    pub async fn execute(
         &self,
         permit: &Permit<GrantRoles>,
         tx: &mut AnyTransaction<'_>,
-        role: RoleKey,
+        role: laravel::Result<RequestedRole>,
     ) -> laravel::Result<RoleGrantData> {
         let grant = LockedGrant::for_permit(tx, permit, role).await?;
 
@@ -136,7 +97,7 @@ mod tests {
     use laravel::{db, http::StatusCode, routing::Params, testing::prelude::*};
 
     use crate::{
-        ActingUser, GrantRoles, RoleKey, RolesService,
+        ActingUser, GrantRoleAction, GrantRoles, RoleKey,
         permit::RequestScope,
         testing::{TestAccount, allow_role_grants, roles_app, roles_app_with_grantor},
     };
@@ -154,7 +115,7 @@ mod tests {
                 .insert(db::values! {source: "coordinators", target: "coordinators"})
                 .await?;
 
-            let service = app.resolve::<RolesService>().await;
+            let action = app.resolve::<GrantRoleAction>().await;
 
             for role in ["coordinators", "reviewers"] {
                 db::table("user_roles")
@@ -172,8 +133,12 @@ mod tests {
                 .delete()
                 .await?;
 
-            let result =
-                db::transaction(async |tx| service.grant_role(&permit, tx, RoleKey::new("coordinators")).await).await;
+            let result = db::transaction(async |tx| {
+                action
+                    .execute(&permit, tx, Ok(RoleKey::new("coordinators").into()))
+                    .await
+            })
+            .await;
 
             assert_eq!(result.err().map(|error| error.status()), Some(StatusCode::FORBIDDEN));
 
@@ -220,7 +185,7 @@ mod tests {
                 .permit::<GrantRoles>(Ok(Params(target.id)))
                 .await?;
 
-            let service = app.resolve::<RolesService>().await;
+            let action = app.resolve::<GrantRoleAction>().await;
 
             let mut grant = db::begin().await?;
 
@@ -231,8 +196,8 @@ mod tests {
 
             assert_eq!(removed.rows_affected(), 1);
 
-            let denied = service
-                .grant_role(&single_source_permit, &mut grant, RoleKey::new("reviewers"))
+            let denied = action
+                .execute(&single_source_permit, &mut grant, Ok(RoleKey::new("reviewers").into()))
                 .await;
 
             assert_eq!(denied.err().map(|error| error.status()), Some(StatusCode::FORBIDDEN));
@@ -245,8 +210,8 @@ mod tests {
                 })
                 .await?;
 
-            let assignment = service
-                .grant_role(&two_source_permit, &mut grant, RoleKey::new("reviewers"))
+            let assignment = action
+                .execute(&two_source_permit, &mut grant, Ok(RoleKey::new("reviewers").into()))
                 .await?;
 
             assert!(
@@ -287,9 +252,10 @@ mod tests {
                 .delete()
                 .await?;
 
-            let service = app.resolve::<RolesService>().await;
+            let action = app.resolve::<GrantRoleAction>().await;
             let result =
-                db::transaction(async |tx| service.grant_role(&permit, tx, RoleKey::new("reviewers")).await).await;
+                db::transaction(async |tx| action.execute(&permit, tx, Ok(RoleKey::new("reviewers").into())).await)
+                    .await;
 
             assert_eq!(result.err().map(|e| e.status()), Some(StatusCode::FORBIDDEN));
 
@@ -324,7 +290,7 @@ mod tests {
 
             let recipient = TestAccount::persist().await?;
 
-            let service = app.resolve::<RolesService>().await;
+            let action = app.resolve::<GrantRoleAction>().await;
 
             let permit = ActingUser::new(grantor)?
                 .permit::<GrantRoles>(Ok(Params(recipient.id)))
@@ -332,8 +298,8 @@ mod tests {
 
             let mut grant = db::begin().await?;
 
-            service
-                .grant_role(&permit, &mut grant, RoleKey::new("reviewers"))
+            action
+                .execute(&permit, &mut grant, Ok(RoleKey::new("reviewers").into()))
                 .await?;
 
             let revocable = db::default_connection()?

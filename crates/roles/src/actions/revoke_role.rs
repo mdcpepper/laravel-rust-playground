@@ -2,13 +2,19 @@
 
 use laravel::db::AnyTransaction;
 
-use super::Service;
 use crate::{
     Permit, RevokeRole,
-    repository::{LockedRevocation, RolesRepository},
+    repository::{DatabaseRolesRepository, LockedRevocation, RolesRepository},
 };
 
-impl<R: RolesRepository> Service<R> {
+/// Revokes the assignment named by a management permit.
+#[derive(Debug, Default)]
+pub struct RevokeRoleAction<R = DatabaseRolesRepository> {
+    /// Storage for this operation.
+    pub(crate) repository: R,
+}
+
+impl<R: RolesRepository> RevokeRoleAction<R> {
     /// Removes the approved assignment in the caller's transaction. An absent
     /// assignment succeeds as long as the recipient and role still exist.
     ///
@@ -16,7 +22,7 @@ impl<R: RolesRepository> Service<R> {
     ///
     /// Returns 403 for lost management authority, 404 for a missing account or role,
     /// or a database error.
-    pub async fn revoke_role(&self, permit: &Permit<RevokeRole>, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    pub async fn execute(&self, permit: &Permit<RevokeRole>, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         self.repository.revoke(LockedRevocation::lock(tx, permit).await?).await
     }
 }
@@ -26,7 +32,7 @@ mod tests {
     use laravel::{db, http::StatusCode, routing::Params, testing::prelude::*};
 
     use crate::{
-        ActingUser, RevokeRole, RoleKey, RolesService,
+        ActingUser, RevokeRole, RevokeRoleAction, RoleKey,
         permit::RequestScope,
         testing::{management_account, roles_app},
     };
@@ -49,9 +55,9 @@ mod tests {
                 .await
                 .assert_ok();
 
-            let service = app.resolve::<RolesService>().await;
+            let action = app.resolve::<RevokeRoleAction>().await;
 
-            let denied = db::transaction(async |tx| service.revoke_role(&revoke, tx).await).await;
+            let denied = db::transaction(async |tx| action.execute(&revoke, tx).await).await;
 
             assert_eq!(denied.err().map(|e| e.status()), Some(StatusCode::FORBIDDEN));
 

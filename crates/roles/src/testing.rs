@@ -13,7 +13,7 @@ pub(crate) use support::{TestAccount, allow_role_grants};
 
 use crate::{
     ActingUser, GrantRoles, ManageRoles, Permission, RolePolicy, RolesServiceProvider,
-    http::authorized::AuthorizedUser, provider::Provider, repository::MockRolesRepository, service::Service,
+    http::authorized::AuthorizedUser, provider::Provider, repository::MockRolesRepository,
 };
 
 /// Permission contributed by this test host.
@@ -43,10 +43,10 @@ pub(crate) async fn management_account() -> laravel::Result<TestAccount> {
     Ok(account)
 }
 
-/// Registers the mock service for role grant and authorization tests.
+/// Registers the mock repository for role grant and authorization tests.
 pub(crate) fn mock_roles_app() -> Application {
     type Check = AuthorizedUser<TestAccount, GrantRoles, MockRolesRepository>;
-    let provider = Provider::<Service<MockRolesRepository>>::for_user::<TestAccount>();
+    let provider = Provider::<MockRolesRepository>::for_user::<TestAccount>();
     support::package_app(provider)
         .with_config(|config, _| VIEW_REPORTS.register(config))
         .with_routing(|routes, _| {

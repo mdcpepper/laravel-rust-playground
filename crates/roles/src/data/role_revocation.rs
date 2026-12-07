@@ -6,7 +6,7 @@ use laravel::{routing::Params, str::Ulid};
 use crate::{ManageRoles, Permission, Policy, RoleKey, UserPermissions};
 
 /// Authority to revoke one live assignment with `roles.manage`, including the actor's own.
-/// The service takes the actor, recipient and role from the issued permit.
+/// The action takes the actor, recipient and role from the issued permit.
 /// To remove a different assignment, authorize that recipient and role together.
 ///
 /// ```compile_fail,E0594
@@ -22,9 +22,9 @@ use crate::{ManageRoles, Permission, Policy, RoleKey, UserPermissions};
 ///
 /// ```compile_fail,E0308
 /// # use laravel::db::AnyTransaction;
-/// # use roles::{GrantRoles, Permit, RolesService};
-/// # async fn revoke(service: &RolesService, permit: &Permit<GrantRoles>, tx: &mut AnyTransaction<'_>) {
-/// service.revoke_role(permit, tx).await;
+/// # use roles::{GrantRoles, Permit, RevokeRoleAction};
+/// # async fn revoke(action: &RevokeRoleAction, permit: &Permit<GrantRoles>, tx: &mut AnyTransaction<'_>) {
+/// action.execute(permit, tx).await;
 /// # }
 /// ```
 #[derive(Debug)]

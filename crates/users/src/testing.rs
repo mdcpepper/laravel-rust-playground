@@ -9,7 +9,6 @@ use crate::{
     repository::{
         DatabaseInvitationRepository, DatabaseUsersRepository, MockInvitationRepository, MockUsersRepository,
     },
-    service::Service,
 };
 
 #[path = "../tests/support/actor.rs"]
@@ -17,10 +16,10 @@ mod actor;
 pub(crate) use actor::with_actor;
 
 /// Uses controlled account results and real invitation storage.
-pub(crate) type MockAccounts = Service<MockUsersRepository, DatabaseInvitationRepository>;
+pub(crate) type MockAccounts = Provider<MockUsersRepository, DatabaseInvitationRepository>;
 
 /// Uses real accounts and controlled invitation storage.
-pub(crate) type MockInvitations = Service<DatabaseUsersRepository, MockInvitationRepository>;
+pub(crate) type MockInvitations = Provider<DatabaseUsersRepository, MockInvitationRepository>;
 
 /// Lists accounts through the mock directory repository.
 pub(crate) type MockListUsers = ListUsersAction<MockUsersRepository>;
@@ -35,12 +34,12 @@ pub(crate) fn users_app() -> Application {
 
 /// Uses a mock for account creation and listing.
 pub(crate) fn mock_accounts_app() -> Application {
-    users_app_with(Provider::<MockAccounts>::default())
+    users_app_with(MockAccounts::default())
 }
 
 /// Uses real account writes so an invitation failure must roll them back.
 pub(crate) fn mock_invitations_app() -> Application {
-    users_app_with(Provider::<MockInvitations>::default())
+    users_app_with(MockInvitations::default())
 }
 
 /// Installs the users provider with real authentication and grants.

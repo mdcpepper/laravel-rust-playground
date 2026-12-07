@@ -1,4 +1,4 @@
-//! Authenticated requests for tests that compose services directly.
+//! Authenticated requests for tests that compose actions directly.
 
 use std::{
     pin::Pin,
@@ -10,7 +10,7 @@ use roles::ActingUser;
 
 use super::User;
 
-/// One service exercise, invoked by the authenticated test handler.
+/// One action invocation, invoked by the authenticated test handler.
 type Exercise = Box<dyn FnOnce(ActingUser<User>) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send>;
 
 /// Runs the installed exercise inside the HTTP request that authenticated its actor.
@@ -31,7 +31,7 @@ pub(crate) fn routes(route: &mut Router) {
     );
 }
 
-/// Sends a request as the user and returns the result of its service calls.
+/// Sends a request as the user and returns the result of its action calls.
 pub(crate) async fn with_actor<T: Send + 'static, F: Future<Output = laravel::Result<T>> + Send + 'static>(
     app: &Application,
     user: &User,

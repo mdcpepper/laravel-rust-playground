@@ -3,7 +3,8 @@
 use laravel::{db::AnyTransaction, str::Ulid};
 
 use crate::{
-    ManageRoles, Permission, ReadPermit, RoleGrantData, WritePermit,
+    ManageRoles, Permission, ReadPermit, RoleGrantData, RoleKey, WritePermit,
+    actions::{BootstrapRoleRequest, ListGrantableRoles},
     data::{RoleChanges, RoleDefinition},
 };
 
@@ -11,10 +12,21 @@ pub(crate) mod postgres;
 
 #[cfg(test)]
 pub(super) use postgres::MockDatabaseRolesRepository as MockRolesRepository;
-pub(super) use postgres::{DatabaseRolesRepository, GrantableRolesRead, LockedGrant, LockedRevocation, LockedRoleEdit};
+pub(super) use postgres::{DatabaseRolesRepository, LockedGrant, LockedRevocation, LockedRoleEdit};
 
 /// Reads and writes role policy and assignments in the caller's transaction.
 pub trait RolesRepository: Send + Sync + 'static {
+    /// Creates a management role and assigns it to the operator-selected account.
+    ///
+    /// # Errors
+    ///
+    /// Returns a definition, eligibility, or storage error.
+    fn bootstrap_management(
+        &self,
+        tx: &mut AnyTransaction<'_>,
+        request: BootstrapRoleRequest,
+    ) -> impl Future<Output = laravel::Result<RoleKey>> + Send;
+
     /// Lists the host's roles in key order, including those with no permissions.
     ///
     /// # Errors
@@ -32,7 +44,7 @@ pub trait RolesRepository: Send + Sync + 'static {
     /// Returns a storage error if the choices cannot be read.
     fn grantable_roles(
         &self,
-        read: GrantableRolesRead<'_, '_>,
+        read: ReadPermit<'_, '_, '_, ListGrantableRoles>,
     ) -> impl Future<Output = laravel::Result<Vec<RoleDefinition>>> + Send;
 
     /// Creates a definition under the actor's locked management grant.

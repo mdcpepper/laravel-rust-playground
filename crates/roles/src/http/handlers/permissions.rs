@@ -7,14 +7,12 @@ use std::{
 
 use laravel::{auth::Authenticatable, http::Json, str::Ulid};
 
-use crate::{
-    ManageRoles, PermissionCatalog, http::authorized::AuthorizedUser, repository::RolesRepository, service::Service,
-};
+use crate::{ManageRoles, PermissionCatalog, http::authorized::AuthorizedUser, repository::RolesRepository};
 
 /// The host's permission catalog, visible to accounts with `roles.manage`.
-pub(crate) struct Permissions<U, S>(PhantomData<(U, S)>);
+pub(crate) struct Permissions<U, R>(PhantomData<(U, R)>);
 
-impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Permissions<U, Service<R>> {
+impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Permissions<U, R> {
     /// `GET /api/permissions` returns `200` with a sorted JSON array of permission keys.
     ///
     /// Requires a signed-in account with `roles.manage`. The installed packages

@@ -91,7 +91,7 @@ impl<R: UsersRepository, I: InvitationRepository> IssueInvitationAction<R, I> {
 /// ```
 ///
 /// A handler taking `Authorized<User, InviteUsers>` can pass its borrowed
-/// `permit()` directly. On acceptance the service uses the stored inviter
+/// `permit()` directly. On acceptance the action uses the stored inviter
 /// ID to check and lock the inviter's current grant again.
 #[derive(Debug)]
 pub struct InviteUsers;

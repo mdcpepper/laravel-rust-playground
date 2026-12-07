@@ -13,7 +13,11 @@ use laravel::{routing::Params, str::Ulid, validation::InvalidInput};
 use roles::{Permission, Policy, UserPermissions};
 use sha2::{Digest, Sha256};
 
-use crate::UsersService;
+use crate::{
+    actions::{AcknowledgeInvitationDeliveryAction, ClaimInvitationDeliveryAction},
+    repository::{ClaimedDelivery, DatabaseInvitationRepository, DeliveryClaim, InvitationRepository},
+};
+use laravel::db;
 
 /// Authorizes a request to withdraw a particular pending invitation.
 ///
@@ -157,13 +161,57 @@ pub(crate) fn token_hash(code: &str) -> Vec<u8> {
 ///
 /// # Errors
 ///
-/// Returns an error immediately if service resolution or a claim fails.
+/// Returns an error immediately if action resolution or a claim fails.
 /// Otherwise reports the first send or acknowledgement error after the batch.
 pub async fn deliver_pending() -> laravel::Result<()> {
-    laravel::resolve::<UsersService>()
-        .await?
-        .deliver_pending_invitations()
-        .await
+    deliver_batch::<DatabaseInvitationRepository>().await
+}
+
+/// Commits each lease before sending and acknowledges only successful sends.
+///
+/// # Errors
+///
+/// Stops immediately on a claim failure. Other failures are reported after the batch.
+async fn deliver_batch<I: InvitationRepository>() -> laravel::Result<()> {
+    let claim = laravel::resolve::<ClaimInvitationDeliveryAction<I>>().await?;
+    let acknowledge = laravel::resolve::<AcknowledgeInvitationDeliveryAction<I>>().await?;
+    let mut first_error = None;
+
+    for _ in 0..100 {
+        let Some(message) = claim_due(&claim).await? else { break };
+        let result = match message.send().await {
+            Ok(()) => db::transaction(async |tx| acknowledge.execute(tx, message).await).await,
+            Err(error) => Err(error),
+        };
+        if let Err(error) = result {
+            first_error.get_or_insert(error);
+        }
+    }
+    first_error.map_or(Ok(()), Err)
+}
+
+/// Commits a live claim or rolls back a lease that expired while waiting for a lock.
+///
+/// # Errors
+///
+/// Propagates claim and transaction errors.
+pub(crate) async fn claim_due<I: InvitationRepository>(
+    claim: &ClaimInvitationDeliveryAction<I>,
+) -> laravel::Result<Option<ClaimedDelivery>> {
+    loop {
+        let mut tx = db::begin().await?;
+        match claim.execute(&mut tx).await? {
+            DeliveryClaim::Claimed(message) => {
+                tx.commit().await?;
+                return Ok(Some(message));
+            }
+            DeliveryClaim::Empty => {
+                tx.commit().await?;
+                return Ok(None);
+            }
+            DeliveryClaim::Retry => tx.rollback().await?,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -264,5 +312,31 @@ mod tests {
             Ok(())
         })
         .await
+    }
+
+    /// A delivery batch reports a failed lease without acknowledging a delivery.
+    #[laravel::test(app = crate::testing::mock_invitations_app)]
+    async fn invitation_delivery_propagates_a_lease_error(app: Application) {
+        use crate::{
+            actions::{AcknowledgeInvitationDeliveryAction, ClaimInvitationDeliveryAction},
+            repository::MockInvitationRepository,
+        };
+        let failure = "Invitation lease unavailable";
+
+        let mut invitations = MockInvitationRepository::new();
+
+        invitations
+            .expect_claim()
+            .once()
+            .return_once(move |_| Err(laravel::Error::msg(failure)));
+
+        app.swap(ClaimInvitationDeliveryAction { invitations });
+        let mut invitations = MockInvitationRepository::new();
+        invitations.expect_mark_delivered().never();
+        app.swap(AcknowledgeInvitationDeliveryAction { invitations });
+
+        let result = super::deliver_batch::<MockInvitationRepository>().await;
+
+        assert_eq!(result.err().map(|e| e.to_string()).as_deref(), Some(failure));
     }
 }

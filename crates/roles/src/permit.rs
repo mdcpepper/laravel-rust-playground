@@ -11,24 +11,23 @@ use laravel::{
 };
 
 use crate::{
-    Permission, RolePolicy,
+    Permission, ResolvePermissionsAction, RolePolicy,
     repository::{DatabaseRolesRepository, RolesRepository},
-    service::Service,
 };
 
-/// Defines what an actor must be allowed to do and what the service may use.
+/// Defines what an actor must be allowed to do and what the action may use.
 ///
 /// Each action declares its required [`PERMISSION`](Self::PERMISSION). The
 /// issuer checks that key against the actor's [effective permissions](UserPermissions)
 /// before asking [`authorize_target`](Self::authorize_target) to check the
 /// proposed input. On success, the [permit](Permit) retains the target for
-/// the service. Include the actor ID and the approved resource or query so
+/// the action. Include the actor ID and the approved resource or query so
 /// the caller supplies them only once.
 ///
 /// # Implement an action in a domain package
 ///
 /// The users package defines its invitation policy this way. Any holder of
-/// `users.invite` may propose a new account. The service needs the approved
+/// `users.invite` may propose a new account. The action needs the approved
 /// inviter's ID to lock the grant and record who issued the invitation.
 ///
 /// ```rust
@@ -49,14 +48,14 @@ use crate::{
 /// ```
 ///
 /// For a new permission, [register the key](Permission::register) in the
-/// owning provider and install it with a package migration. Give the service
+/// owning provider and install it with a package migration. Give the action
 /// a `&Permit<YourAction>` parameter. Recheck the approved actor's grant
-/// where the service reads or writes the protected data.
+/// where the action reads or writes the protected data.
 ///
 /// Use the same permission constant at issuance and at the transaction
-/// check. Rust checks the type of permit each service asks for. Choosing
+/// check. Rust checks the type of permit each action asks for. Choosing
 /// the right permission key is a domain rule. Test it by asking a directory
-/// reader with only `users.list` to issue an invitation. The service should
+/// reader with only `users.list` to issue an invitation. The action should
 /// deny the request and leave the pending account count unchanged.
 pub trait Policy: Sized + Send + Sync + 'static {
     /// Permission checked before preparing the target and rechecked by protected operations.
@@ -84,7 +83,7 @@ pub trait Policy: Sized + Send + Sync + 'static {
 /// Read `&Permit<GrantRoles>` as “borrow the decision for granting a role.”
 /// The name inside `<...>` is part of the Rust type. A caller that presents
 /// a permit for listing users gets a compiler error, even when the same
-/// person holds both permissions. The `&` lets the service use the decision
+/// person holds both permissions. The `&` lets the action use the decision
 /// without taking ownership of it.
 ///
 /// A successful build means callers supplied the required type. Whether a
@@ -107,16 +106,16 @@ pub trait Policy: Sized + Send + Sync + 'static {
 ///
 /// ```no_run
 /// use laravel::{auth::Authenticatable, db, routing::Params, str::Ulid};
-/// use roles::{ActingUser, GrantRoles, RoleGrantData, RoleKey, RolesService};
+/// use roles::{ActingUser, GrantRoles, RoleGrantData, RoleKey, GrantRoleAction};
 ///
 /// async fn assign<U: Authenticatable<Id = Ulid>>(
 ///     actor: &ActingUser<U>,
 ///     recipient: Ulid,
 ///     role: RoleKey,
-///     roles: &RolesService,
+///     roles: &GrantRoleAction,
 /// ) -> laravel::Result<RoleGrantData> {
 ///     let permit = actor.permit::<GrantRoles>(Ok(Params(recipient))).await?;
-///     db::transaction(async |tx| roles.grant_role(&permit, tx, role).await).await
+///     db::transaction(async |tx| roles.execute(&permit, tx, Ok(role.into())).await).await
 /// }
 /// ```
 ///
@@ -125,20 +124,20 @@ pub trait Policy: Sized + Send + Sync + 'static {
 /// text for overflow and defers any error until the policy checks permission.
 /// In the example, `.await?` waits for authorization and returns the error
 /// to the caller if the policy denies the request. Only a successful check
-/// reaches `grant_role`.
+/// reaches `GrantRoleAction::execute`.
 ///
-/// A service can use an owned permit only in its issuing request. The
-/// service checks the request context before using the approved target.
+/// An action can use an owned permit only in its issuing request. The
+/// action checks the request context before using the approved target.
 /// For deferred work, carry actor and target identifiers and reauthorize
 /// the operation when it executes.
 ///
 /// # Recheck permission in the transaction
 ///
-/// The compiler checks that `grant_role` receives the right kind of permit.
+/// The compiler checks that `GrantRoleAction::execute` receives the right kind of permit.
 /// Whether the actor **still** holds `roles.grant` depends on database
 /// state. A role edit could remove that permission after `permit` succeeds.
 /// If the actor loses their last supporting grant before the write checks it,
-/// the service returns `403` and creates no assignment.
+/// the action returns `403` and creates no assignment.
 ///
 /// In a protected write, [lock the permit’s supporting grant](Self::lock_in)
 /// before using its approved target. PostgreSQL holds locks on the account's
@@ -371,7 +370,7 @@ pub struct Actor<U, R> {
     /// Context in which the guard authenticated this account.
     pub(crate) scope: RequestScope,
 
-    /// Selects the service that supplies this actor's permissions.
+    /// Selects the action that supplies this actor's permissions.
     repository: PhantomData<R>,
 
     /// The model returned by the authentication guard.
@@ -406,18 +405,18 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Actor<U, R> {
         Permit::<P>::issue(&self.scope, &self.permissions().await?, input.into()).await
     }
 
-    /// Loads the account's current permissions from the registered roles service.
+    /// Loads the account's current permissions from the registered roles action.
     ///
     /// # Errors
     ///
-    /// Returns 403 outside the actor’s request or a service resolution, storage or catalog decoding error.
+    /// Returns 403 outside the actor’s request or an action resolution, storage or catalog decoding error.
     pub async fn permissions(&self) -> laravel::Result<UserPermissions> {
         self.scope.require_current()?;
 
         let id = self.user.auth_id();
-        let service = laravel::resolve::<Service<R>>().await?;
+        let action = laravel::resolve::<ResolvePermissionsAction<R>>().await?;
 
-        let permissions = service.permissions(id).await?;
+        let permissions = laravel::db::transaction(async |tx| action.execute(tx, id).await).await?;
         self.scope.require_current()?;
         Ok(UserPermissions { id, permissions })
     }

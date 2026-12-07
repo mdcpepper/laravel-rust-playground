@@ -7,53 +7,50 @@ use laravel::{
 };
 use sqlx::{PgConnection, Postgres};
 
-use super::{DatabaseRolesRepository, definitions};
-use crate::{ManageRoles, RoleKey, data::RoleDefinition};
+use super::definitions;
+use crate::{ManageRoles, RoleKey, actions::BootstrapRoleRequest, data::RoleDefinition};
 
 pub(super) mod grants;
 pub(crate) mod invitations;
 pub(super) mod revocation;
 
-impl DatabaseRolesRepository {
-    /// Creates and assigns a new operator-defined role to an eligible account in the caller's transaction.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error for an ineligible account, an invalid or existing definition, or a failed assignment.
-    pub(crate) async fn bootstrap_management(
-        &self,
-        tx: &mut AnyTransaction<'_>,
-        account: Ulid,
-        key: RoleKey,
-        name: String,
-    ) -> laravel::Result<RoleKey> {
-        let tx = postgres_transaction(tx)?;
+/// Creates and assigns a new operator-defined role to an eligible account in the caller's transaction.
+///
+/// # Errors
+///
+/// Returns an error for an ineligible account, an invalid or existing definition, or a failed assignment.
+pub(super) async fn bootstrap_management(
+    tx: &mut AnyTransaction<'_>,
+    request: BootstrapRoleRequest,
+) -> laravel::Result<RoleKey> {
+    let tx = postgres_transaction(tx)?;
 
-        if !lock_recipient(tx, account).await? {
-            return Err(laravel::Error::msg(format!(
-                "Account {account} does not exist or has a pending invitation."
-            )));
-        }
+    let (account, key, name) = request.into_parts();
 
-        let role = definitions::create(
-            tx,
-            RoleDefinition {
-                key,
-                name,
-                permissions: vec![ManageRoles::PERMISSION.key().to_owned()],
-                grantable_roles: vec![],
-            },
-        )
-        .await?;
-
-        let created = insert_assignment(&mut *tx.native().await?, account, &role.key).await?;
-
-        if !created {
-            return Err(laravel::Error::msg("The new role could not be assigned."));
-        }
-
-        Ok(role.key)
+    if !lock_recipient(tx, account).await? {
+        return Err(laravel::Error::msg(format!(
+            "Account {account} does not exist or has a pending invitation."
+        )));
     }
+
+    let role = definitions::create(
+        tx,
+        RoleDefinition {
+            key,
+            name,
+            permissions: vec![ManageRoles::PERMISSION.key().to_owned()],
+            grantable_roles: vec![],
+        },
+    )
+    .await?;
+
+    let created = insert_assignment(&mut *tx.native().await?, account, &role.key).await?;
+
+    if !created {
+        return Err(laravel::Error::msg("The new role could not be assigned."));
+    }
+
+    Ok(role.key)
 }
 
 /// Locks an account eligible for a direct grant or bootstrap assignment.

@@ -24,7 +24,6 @@ mod provider;
 mod repository;
 #[path = "../database/seeders/mod.rs"]
 pub mod seeders;
-mod service;
 mod session_auth;
 
 #[cfg(test)]
@@ -32,13 +31,12 @@ mod testing;
 mod user;
 
 pub use actions::{
-    AcceptInvitationAction, ApprovedUsersPage, CancelInvitationAction, IssueInvitationAction, ListUsers,
-    ListUsersAction, RegisterUserAction, ResendInvitationAction,
+    AcceptInvitationAction, ApprovedUsersPage, CancelInvitationAction, CreateAccountAction, IssueInvitationAction,
+    ListUsers, ListUsersAction, RegisterUserAction, ResendInvitationAction,
 };
 pub use data::{NewAccount, UserData, UserEmail, UserName, UsersPage};
 pub use invitations::{CancelInvitation, InviteUsers, ResendInvitation};
 pub use password::{AccountPassword, HashedAccountPassword};
 pub use provider::UsersServiceProvider;
-pub use service::UsersService;
 pub use session_auth::configure_session_auth;
 pub use user::{User, UserFactory, UserPolicy};

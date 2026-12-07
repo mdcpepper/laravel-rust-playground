@@ -1,18 +1,27 @@
 //! Resolving account permissions through the registered role repository.
 
-use laravel::{db, str::Ulid};
+use laravel::{db::AnyTransaction, str::Ulid};
 
-use super::Service;
-use crate::{Permission, repository::RolesRepository};
+use crate::{
+    Permission,
+    repository::{DatabaseRolesRepository, RolesRepository},
+};
 
-impl<R: RolesRepository> Service<R> {
+/// Reads the permission keys supplied by an account’s assigned roles.
+#[derive(Debug, Default)]
+pub struct ResolvePermissionsAction<R = DatabaseRolesRepository> {
+    /// Storage for this operation.
+    pub(crate) repository: R,
+}
+
+impl<R: RolesRepository> ResolvePermissionsAction<R> {
     /// Resolves the distinct permissions supplied by the account's current roles.
     ///
     /// # Errors
     ///
     /// Returns an error if a permission key is unknown or the database read fails.
-    pub async fn permissions(&self, actor_id: Ulid) -> laravel::Result<Vec<Permission>> {
-        db::transaction(async |tx| self.repository.permissions(tx, actor_id).await).await
+    pub async fn execute(&self, tx: &mut AnyTransaction<'_>, actor_id: Ulid) -> laravel::Result<Vec<Permission>> {
+        self.repository.permissions(tx, actor_id).await
     }
 }
 
@@ -21,9 +30,8 @@ impl<R: RolesRepository> Service<R> {
 mod tests {
     use laravel::{db, http::StatusCode, testing::prelude::*};
 
-    use super::Service;
     use crate::{
-        GrantRoles, RolesService,
+        GrantRoles, ResolvePermissionsAction,
         repository::MockRolesRepository,
         testing::{TestAccount, VIEW_REPORTS, allow_role_grants, mock_roles_app, roles_app},
     };
@@ -41,10 +49,13 @@ mod tests {
             .once()
             .return_once(|_, _| Ok(vec![VIEW_REPORTS]));
 
-        app.swap(Service { repository });
+        app.swap(ResolvePermissionsAction { repository });
 
-        let service = app.resolve::<Service<MockRolesRepository>>().await;
-        assert_eq!(service.permissions(actor_id).await?, [VIEW_REPORTS]);
+        let action = app.resolve::<ResolvePermissionsAction<MockRolesRepository>>().await;
+        assert_eq!(
+            db::transaction(async |tx| action.execute(tx, actor_id).await).await?,
+            [VIEW_REPORTS]
+        );
 
         let mut tx = db::begin().await?;
 
@@ -99,9 +110,12 @@ mod tests {
     async fn resolves_permissions_across_assigned_roles(app: Application) -> laravel::Result<()> {
         let account = TestAccount::persist().await?;
 
-        let service = app.resolve::<RolesService>().await;
+        let action = app.resolve::<ResolvePermissionsAction>().await;
 
-        assert_eq!(service.permissions(account.id).await?, []);
+        assert_eq!(
+            db::transaction(async |tx| action.execute(tx, account.id).await).await?,
+            []
+        );
 
         app.get("/api/permission-check")
             .acting_as(&account)
@@ -127,7 +141,7 @@ mod tests {
         }
 
         assert_eq!(
-            service.permissions(account.id).await?,
+            db::transaction(async |tx| action.execute(tx, account.id).await).await?,
             [VIEW_REPORTS, GrantRoles::PERMISSION]
         );
 
@@ -136,7 +150,7 @@ mod tests {
             .await?;
 
         assert_eq!(
-            service.permissions(account.id).await?,
+            db::transaction(async |tx| action.execute(tx, account.id).await).await?,
             [VIEW_REPORTS, GrantRoles::PERMISSION]
         );
 

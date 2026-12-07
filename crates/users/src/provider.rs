@@ -1,4 +1,4 @@
-//! Registers the account service, session provider and account routes.
+//! Registers account actions, session provider and account routes.
 
 use std::marker::PhantomData;
 
@@ -12,8 +12,9 @@ use laravel::{
 };
 
 use crate::{
-    AcceptInvitationAction, CancelInvitationAction, InviteUsers, IssueInvitationAction, ListUsers, ListUsersAction,
-    RegisterUserAction, ResendInvitationAction, UsersService,
+    AcceptInvitationAction, CancelInvitationAction, CreateAccountAction, InviteUsers, IssueInvitationAction, ListUsers,
+    ListUsersAction, RegisterUserAction, ResendInvitationAction,
+    actions::{AcknowledgeInvitationDeliveryAction, ClaimInvitationDeliveryAction},
     http::{
         handlers::{
             invitation_acceptances::InvitationAcceptances, invitation_resends::InvitationResends,
@@ -21,19 +22,18 @@ use crate::{
         },
         middleware::GuestAttemptLimit,
     },
-    repository::{InvitationRepository, UsersRepository},
-    service::Service,
+    repository::{DatabaseInvitationRepository, DatabaseUsersRepository, InvitationRepository, UsersRepository},
     session_auth::SessionUserProvider,
 };
 
 /// Registers account routes and storage, including the user and session tables.
-pub type UsersServiceProvider = Provider<UsersService>;
+pub type UsersServiceProvider = Provider<DatabaseUsersRepository, DatabaseInvitationRepository>;
 
-/// Registers the account service selected by the host.
+/// Registers account actions with the repositories selected by the host.
 #[derive(Debug, Default)]
-pub struct Provider<S>(PhantomData<S>);
+pub struct Provider<R, I>(PhantomData<(R, I)>);
 
-impl<R: UsersRepository + Default, I: InvitationRepository + Default> ServiceProvider for Provider<Service<R, I>> {
+impl<R: UsersRepository + Default, I: InvitationRepository + Default> ServiceProvider for Provider<R, I> {
     fn config(&self, config: &mut Config, _: &Env) {
         ListUsers::PERMISSION.register(config);
         InviteUsers::PERMISSION.register(config);
@@ -46,7 +46,9 @@ impl<R: UsersRepository + Default, I: InvitationRepository + Default> ServicePro
         app.instance(IssueInvitationAction::<R, I>::default());
         app.instance(CancelInvitationAction::<I>::default());
         app.instance(ResendInvitationAction::<I>::default());
-        app.instance(Service::<R, I>::default());
+        app.instance(CreateAccountAction::<R>::default());
+        app.instance(ClaimInvitationDeliveryAction::<I>::default());
+        app.instance(AcknowledgeInvitationDeliveryAction::<I>::default());
         app.instance(SessionUserProvider);
 
         app.migrations().add(laravel::db::migrations!("database/migrations"));
