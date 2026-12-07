@@ -123,3 +123,19 @@ pub(crate) fn timestamp(value: Timestamp) -> laravel::Result<PrimitiveDateTime> 
 
     Ok(PrimitiveDateTime::new(utc.date(), utc.time()))
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::testing::users_app;
+    use laravel::{testing::prelude::*, time::Timestamp};
+
+    /// Account timestamps round down to PostgreSQL microseconds on either side of the epoch.
+    #[laravel::test(app = users_app)]
+    fn account_timestamp_preserves_stored_precision(_app: Application) -> laravel::Result<()> {
+        for (nanos, stored) in [(123_456_789, 123_456_000), (-123_456_789, -123_457_000)] {
+            let encoded = super::timestamp(Timestamp::from_nanosecond(nanos)?)?;
+            assert_eq!(encoded.assume_utc().unix_timestamp_nanos(), stored);
+        }
+        Ok(())
+    }
+}

@@ -18,3 +18,19 @@ pub fn parse_ulid(value: &str) -> Result<Ulid, &'static str> {
         .filter(|id| id.to_string().eq_ignore_ascii_case(value))
         .ok_or("Enter a valid 26-character ULID.")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::parse_ulid;
+
+    /// Lowercase identifiers retain their value and overflowing encodings are rejected.
+    #[test]
+    fn parses_only_representable_ulids() {
+        let id = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        assert_eq!(
+            parse_ulid(&id.to_ascii_lowercase()).map(|parsed| parsed.to_string()),
+            Ok(id.to_owned())
+        );
+        assert!(parse_ulid("80000000000000000000000000").is_err());
+    }
+}

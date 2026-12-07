@@ -75,7 +75,11 @@ mod tests {
 
         provider.update_remember_token(&user, "replacement-token").await?;
 
-        let saved = User::find_or_fail(user.id).await?;
+        let saved = provider
+            .find_for_login(&user.email)
+            .await?
+            .ok_or_else(|| laravel::Error::msg("expected the active login account"))?;
+        assert_eq!(saved.id, user.id);
 
         assert_eq!(saved.updated_at, password_changed_at);
 

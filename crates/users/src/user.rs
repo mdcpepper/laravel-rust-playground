@@ -142,6 +142,9 @@ mod tests {
                 Some(StatusCode::FORBIDDEN)
             );
 
+            let denied = actor.permissions().await?.authorize(UserPolicy::view_any, ()).await;
+            assert_eq!(denied.err().map(|error| error.status()), Some(StatusCode::FORBIDDEN));
+
             assign_reader(actor.user()).await?;
 
             actor.permissions().await?.authorize(UserPolicy::view_any, ()).await?;

@@ -137,6 +137,32 @@ async fn assign_custom_reader(user: &User, role: &str) -> laravel::Result<()> {
     Ok(())
 }
 
+/// A page opened at the end of the directory stays empty if an account arrives before polling.
+#[laravel::test(app = domain_app)]
+async fn an_empty_page_stays_empty_after_an_insert(app: Application) -> laravel::Result<()> {
+    let reader = User::factory().create().await?;
+    assign_custom_reader(&reader, "auditor").await?;
+    User::factory().count(14).create().await?;
+    with_actor(&app, &reader, async move |app, actor| {
+        let list = app.resolve::<ListUsersAction>().await;
+        let permit = actor.permit::<ListUsers>(ListUsers { page: 2 }).await?;
+        db::transaction(async |tx| {
+            let page = list.execute(&permit, tx).await?;
+            assert_eq!(page.total(), 15);
+            assert_eq!(
+                format!("{page:?}"),
+                "UsersPage { current_page: 2, per_page: 15, total: 15, .. }"
+            );
+            User::factory().create().await?;
+            let rows: Vec<_> = page.try_collect().await?;
+            assert!(rows.is_empty());
+            Ok(())
+        })
+        .await
+    })
+    .await
+}
+
 /// A directory permit can be used in its issuing request while the reader retains access.
 #[laravel::test(app = domain_app)]
 async fn directory_authority_belongs_to_the_authenticated_request(app: Application) -> laravel::Result<()> {

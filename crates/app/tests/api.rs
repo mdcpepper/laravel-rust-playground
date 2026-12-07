@@ -376,3 +376,29 @@ async fn concurrent_rule_transfer_rechecks_each_grantors_paths(_fixture: Applica
     })
     .await
 }
+
+/// The API explicitly sets a zero cache lifetime for cross-origin preflight responses.
+#[laravel::test]
+async fn api_preflights_have_zero_max_age(app: Application) {
+    app.request(laravel::http::Method::OPTIONS, "/api/invitations")
+        .header("Origin", "https://client.example")
+        .header("Access-Control-Request-Method", "POST")
+        .await
+        .assert_header("access-control-max-age", "0");
+}
+
+/// Holding a directory grant must allow listing and promptly deny an invitation lock.
+#[laravel::test]
+async fn a_user_listing_grant_cannot_lock_invitation_authority(_app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    assign_role(&user, "readers", &[ListUsers::PERMISSION]).await?;
+    let mut tx = db::begin().await?;
+    assert!(ListUsers::PERMISSION.lock_in(&mut tx, user.id).await?);
+    let can_invite = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        InviteUsers::PERMISSION.lock_in(&mut tx, user.id),
+    )
+    .await??;
+    assert!(!can_invite);
+    tx.rollback().await
+}

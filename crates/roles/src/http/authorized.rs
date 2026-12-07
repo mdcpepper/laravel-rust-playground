@@ -136,6 +136,23 @@ mod tests {
             .assert_ok();
     }
 
+    /// A cached grant belonging to another account cannot authorize the current actor.
+    #[laravel::test(app = mock_roles_app)]
+    async fn permit_extractors_discard_another_accounts_permissions(app: Application) {
+        let actor = TestAccount::new();
+        let mut repository = MockRolesRepository::new();
+        repository
+            .expect_permissions()
+            .withf(move |_, id| *id == actor.id)
+            .once()
+            .return_once(|_, _| Ok(vec![]));
+        app.swap(ResolvePermissionsAction { repository });
+        app.get(format!("/api/cached-grant-checks/{}", TestAccount::new().id))
+            .acting_as(&actor)
+            .await
+            .assert_forbidden();
+    }
+
     /// A grant permit requires a recipient inside the 128-bit ULID range.
     #[laravel::test(app = mock_roles_app)]
     async fn grant_permit_rejects_an_overflowing_recipient(app: Application) {

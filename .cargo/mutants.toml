@@ -1,0 +1,2 @@
+# Cross-package behavior is exercised by the application integration tests.
+test_workspace = true

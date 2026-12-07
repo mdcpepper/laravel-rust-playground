@@ -54,10 +54,28 @@ pub(crate) fn mock_roles_app() -> Application {
         .with_routing(|routes, _| {
             routes.api(|route| {
                 route.get("/grant-checks/{user}", async |_: Check, _: Check| {});
+                route
+                    .get("/cached-grant-checks/{user}", async |_: Check| {})
+                    .middleware(other_accounts_snapshot);
             });
         })
         .seed_once(support::test_roles)
         .create()
+}
+
+/// Simulates an earlier extractor having resolved permissions for a different identity.
+#[laravel::http::middleware]
+async fn other_accounts_snapshot(
+    mut request: laravel::http::Request,
+    next: laravel::http::Next,
+) -> laravel::http::Response {
+    request
+        .extensions_mut()
+        .insert(std::sync::Arc::new(crate::UserPermissions {
+            id: TestAccount::new().id,
+            permissions: vec![GrantRoles::PERMISSION],
+        }));
+    next.run(request).await
 }
 
 /// Seeds committed assignments so two database sessions can access the same roles.

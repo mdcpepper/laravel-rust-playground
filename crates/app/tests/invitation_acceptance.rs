@@ -73,7 +73,8 @@ async fn invite_with_roles(app: &Application, inviter: &User, roles: &[&str]) ->
         .await
         .assert_status(201);
 
-    deliver_pending().await?;
+    // A due, unlocked invitation must make progress on the first delivery batch.
+    tokio::time::timeout(std::time::Duration::from_secs(10), deliver_pending()).await??;
 
     let messages = mail.sent::<mail::Message>();
     let message = messages.iter().find(|message| message.has_to(EMAIL)).unwrap();

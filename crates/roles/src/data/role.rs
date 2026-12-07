@@ -227,3 +227,13 @@ impl RolePolicy {
         actor.has(GrantRoles::PERMISSION) && actor.id != recipient
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// The display-name limit counts Unicode characters and includes the 255th.
+    #[test]
+    fn display_name_character_limit_is_inclusive() {
+        assert!(super::RoleDefinition::validate_name(&"é".repeat(255)).is_ok());
+        assert!(super::RoleDefinition::validate_name(&"é".repeat(256)).is_err());
+    }
+}

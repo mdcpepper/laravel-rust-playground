@@ -499,6 +499,22 @@ async fn failed_permission_writes_roll_back_the_whole_definition(app: Applicatio
     Ok(())
 }
 
+/// Unexpected grant-rule storage failures roll back all parts of a role definition.
+#[laravel::test(app = management_app)]
+async fn grant_rule_storage_errors_roll_back_the_role(app: Application) -> laravel::Result<()> {
+    let actor = account_with_role_management().await?;
+    db::query!("ALTER TABLE role_grant_rules ADD CHECK (target <> 'curators')")
+        .unprepared()
+        .await?;
+    app.post("/api/roles")
+        .acting_as(&actor)
+        .json(json!({"key":"delegates", "name":"Delegates", "permissions":[], "grantable_roles":["curators"]}))
+        .await
+        .assert_internal_server_error();
+    app.assert_database_missing("roles", json!({"key":"delegates"})).await;
+    Ok(())
+}
+
 /// All management actions require `roles.manage` before disclosing field or target errors.
 #[laravel::test(app = roles_app)]
 async fn management_requires_its_own_permission(app: Application) -> laravel::Result<()> {
@@ -689,6 +705,39 @@ async fn a_custom_role_with_grant_permission_can_assign_roles(app: Application) 
 
     app.assert_database_count("user_roles", 4).await;
 
+    Ok(())
+}
+
+/// A missing recipient yields 404, while an unrelated write failure yields 500.
+#[laravel::test(app = roles_app)]
+async fn grant_insert_errors_distinguish_missing_recipients(app: Application) -> laravel::Result<()> {
+    let actor = TestAccount::persist().await?;
+    let target = TestAccount::persist().await?;
+    allow_role_grants("coordinators").await?;
+    assign_role(&actor, "coordinators").await?;
+    db::table("role_grant_rules")
+        .insert(db::values! {source:"coordinators",target:"reviewers"})
+        .await?;
+
+    let path = format!("/api/users/{}/roles", target.id);
+    let grant = || app.post(&path).acting_as(&actor).json(json!({"role":"reviewers"}));
+
+    // Snapshot eligibility so a deleted account can reach the assignment's foreign-key check.
+    db::query!("CREATE TEMP TABLE role_grant_recipients AS SELECT id FROM users")
+        .unprepared()
+        .await?;
+    db::query!("ALTER TABLE user_roles ADD CONSTRAINT allowed_role CHECK (role <> 'reviewers')")
+        .unprepared()
+        .await?;
+    grant().await.assert_internal_server_error();
+    db::query!("ALTER TABLE user_roles DROP CONSTRAINT allowed_role")
+        .unprepared()
+        .await?;
+
+    db::table("users").filter(db::col("id").eq(target.id)).delete().await?;
+    grant().await.assert_not_found();
+    app.assert_database_missing("user_roles", json!({"user_id":target.id}))
+        .await;
     Ok(())
 }
 
