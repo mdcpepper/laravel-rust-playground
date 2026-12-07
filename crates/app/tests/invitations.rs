@@ -3,11 +3,14 @@
 use laravel::{db, model::update, prelude::route, testing::prelude::*};
 
 use roles::GrantRoles;
-use users::{AccountPassword, ListUsers, User, UserFactory, http::handlers::Users};
+use users::{
+    AccountPassword, ListUsers, User, UserFactory,
+    http::handlers::{Users, sessions},
+};
 
-#[path = "support/login.rs"]
-mod login;
-use login::app_with_login;
+#[path = "support/sessions.rs"]
+mod session_fixtures;
+use session_fixtures::session_app;
 #[path = "support/inviters.rs"]
 mod invite_fixtures;
 use invite_fixtures::{assign_role, inviter};
@@ -113,16 +116,16 @@ async fn issuing_an_invitation_stages_only_the_requested_roles(app: Application)
 }
 
 /// Creation preserves the inviter’s session and requires request-forgery protection.
-#[laravel::test(app = app_with_login)]
+#[laravel::test(app = session_app)]
 async fn creation_preserves_the_inviters_session(app: Application) -> laravel::Result<()> {
     let inviter = inviter().await?;
 
     let login = app
-        .post("/test/login")
+        .post(route!(sessions::store)?)
         .json(json!({"email": inviter.email, "password": UserFactory::PASSWORD}))
         .await;
 
-    login.assert_ok();
+    login.assert_no_content();
 
     let body = json!({"name": "Recipient", "email": "recipient@example.test"});
 
@@ -197,7 +200,7 @@ async fn inviting_users_reports_invalid_fields_without_creating_accounts(app: Ap
 }
 
 /// A normalized collision with a public registration preserves its credentials and zero roles.
-#[laravel::test(app = app_with_login)]
+#[laravel::test(app = session_app)]
 async fn inviting_users_cannot_replace_a_public_registrant(app: Application) -> laravel::Result<()> {
     let inviter = inviter().await?;
 
@@ -217,16 +220,16 @@ async fn inviting_users_cannot_replace_a_public_registrant(app: Application) -> 
     app.assert_database_count("user_roles", 1).await;
     app.assert_database_count("invitations", 0).await;
 
-    app.post("/test/login")
+    app.post(route!(sessions::store)?)
         .json(json!({"email": "Reader@example.test", "password": UserFactory::PASSWORD}))
         .await
-        .assert_ok();
+        .assert_no_content();
 
     Ok(())
 }
 
 /// Pending accounts cannot use valid credentials, appear in pagination or receive direct role grants.
-#[laravel::test(app = app_with_login)]
+#[laravel::test(app = session_app)]
 async fn pending_accounts_are_excluded_from_sign_in_listing_and_role_grants(app: Application) -> laravel::Result<()> {
     let inviter = inviter().await?;
 
@@ -264,8 +267,8 @@ async fn pending_accounts_are_excluded_from_sign_in_listing_and_role_grants(app:
     })
     .await?;
 
-    let login = app.post("/test/login").json(&credentials).await;
-    login.assert_ok().assert_authenticated_as(&pending);
+    let login = app.post(route!(sessions::store)?).json(&credentials).await;
+    login.assert_no_content().assert_authenticated_as(&pending);
 
     update!(pending {
         invitation_accepted_at: None::<laravel::time::Timestamp>
@@ -277,11 +280,21 @@ async fn pending_accounts_are_excluded_from_sign_in_listing_and_role_grants(app:
         .await
         .assert_unauthorized();
 
-    app.post("/test/login")
-        .json(&credentials)
-        .await
-        .assert_unprocessable()
-        .assert_guest();
+    let denied = app.post(route!(sessions::store)?).json(&credentials).await;
+    denied.assert_unprocessable().assert_guest().assert_invalid(&["email"]);
+
+    for (email, password) in [
+        ("unknown@example.test", UserFactory::PASSWORD),
+        ("unknown\0@example.test", UserFactory::PASSWORD),
+        (inviter.email.as_str(), "incorrect password"),
+    ] {
+        app.post(route!(sessions::store)?)
+            .json(json!({ "email": email, "password": password }))
+            .await
+            .assert_unprocessable()
+            .assert_guest()
+            .assert_exact_json(denied.json());
+    }
 
     let registrant = User::factory().unverified().create().await?;
 

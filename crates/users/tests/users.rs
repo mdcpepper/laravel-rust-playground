@@ -7,7 +7,10 @@ use sqlx::{Connection, PgConnection, Postgres};
 
 use support::{assign_new_role, domain_app, revocation_app, with_actor};
 
-use users::{ListUsers, User, UsersService, http::handlers::Users};
+use users::{
+    ListUsers, User, UserFactory, UsersService,
+    http::handlers::{Users, sessions},
+};
 
 /// A guest who tries to list users receives a 401 response without user data.
 #[laravel::test(app = domain_app)]
@@ -98,9 +101,12 @@ async fn a_custom_role_with_users_list_can_read_consecutive_pages(app: Applicati
 
     let (first_page, second_page) = expected_users.split_at(15);
 
-    let login = app.post("/test/login").await;
+    let login = app
+        .post(route!(sessions::store)?)
+        .json(json!({ "email": "reader@example.com", "password": UserFactory::PASSWORD }))
+        .await;
 
-    login.assert_ok();
+    login.assert_no_content();
 
     app.get(route!(Users::index)?)
         .with_cookies_from(&login)

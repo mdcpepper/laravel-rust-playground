@@ -10,4 +10,4 @@ SELECT
     users.updated_at AS "updated_at!"
 FROM users
 JOIN active_users USING (id)
-WHERE users.email = $1
+WHERE normalized_user_email(users.email) COLLATE pg_unicode_fast = normalized_user_email($1)

@@ -32,6 +32,11 @@ pub(crate) async fn find_session_user(id: Ulid) -> laravel::Result<Option<User>>
 ///
 /// Returns a storage or account decoding error.
 pub(crate) async fn find_login_user(email: &str) -> laravel::Result<Option<User>> {
+    // PostgreSQL text cannot contain NUL, so no stored address can match.
+    if email.contains('\0') {
+        return Ok(None);
+    }
+
     db::transaction(async |tx| {
         let tx = postgres_transaction(tx)?;
 

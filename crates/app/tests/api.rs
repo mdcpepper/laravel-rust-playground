@@ -2,18 +2,21 @@
 
 use laravel::{db, prelude::route, testing::prelude::*};
 use roles::{GrantRoles, ManageRoles, PermissionCatalog};
-use users::{InviteUsers, ListUsers, User, UserFactory, http::handlers::Users};
+use users::{
+    InviteUsers, ListUsers, User, UserFactory,
+    http::handlers::{Users, sessions},
+};
 
 #[path = "support/locks.rs"]
 mod locks;
-#[path = "support/login.rs"]
-mod login;
 #[path = "support/postgres.rs"]
 mod postgres;
 #[path = "support/roles.rs"]
 mod role_fixtures;
-use login::app_with_login;
+#[path = "support/sessions.rs"]
+mod session_fixtures;
 use role_fixtures::assign_role;
+use session_fixtures::session_app;
 
 /// A fresh install has the declared permissions and no role definitions, permissions granted to roles, or assignments.
 #[laravel::test]
@@ -58,7 +61,7 @@ async fn the_api_host_exposes_its_health_check(app: Application) {
 }
 
 /// A grantor with `users.list` can look up the recipient before assigning a role.
-#[laravel::test(app = app_with_login)]
+#[laravel::test(app = session_app)]
 async fn a_grantor_can_assign_a_role_using_the_listed_account_id(app: Application) -> laravel::Result<()> {
     let grantor = User::factory().create().await?;
 
@@ -88,11 +91,11 @@ async fn a_grantor_can_assign_a_role_using_the_listed_account_id(app: Applicatio
         .await?;
 
     let login = app
-        .post("/test/login")
+        .post(route!(sessions::store)?)
         .json(json!({"email": grantor.email, "password": UserFactory::PASSWORD}))
         .await;
 
-    login.assert_ok();
+    login.assert_no_content();
 
     let response = app.get(route!(Users::index)?).with_cookies_from(&login).await;
 
@@ -138,7 +141,7 @@ async fn a_grantor_can_assign_a_role_using_the_listed_account_id(app: Applicatio
 }
 
 /// A session is required for discovery and same-origin protection applies to both writes.
-#[laravel::test(app = app_with_login)]
+#[laravel::test(app = session_app)]
 async fn management_requires_a_session_and_rejects_forged_writes(app: Application) -> laravel::Result<()> {
     app.get("/api/permissions").await.assert_unauthorized();
 
@@ -156,11 +159,11 @@ async fn management_requires_a_session_and_rejects_forged_writes(app: Applicatio
     assign_role(&editor, "editors", &[ManageRoles::PERMISSION]).await?;
 
     let login = app
-        .post("/test/login")
+        .post(route!(sessions::store)?)
         .json(json!({"email": editor.email, "password": UserFactory::PASSWORD}))
         .await;
 
-    login.assert_ok();
+    login.assert_no_content();
 
     app.get("/api/permissions")
         .with_cookies_from(&login)
@@ -194,7 +197,7 @@ async fn management_requires_a_session_and_rejects_forged_writes(app: Applicatio
 }
 
 /// The same session sees newly granted powers, display name changes and individual revocations.
-#[laravel::test(app = app_with_login)]
+#[laravel::test(app = session_app)]
 async fn granted_permissions_follow_a_role_through_rename_and_revocation(app: Application) -> laravel::Result<()> {
     let delegator = User::factory().create().await?;
     let delegate = User::factory().create().await?;
@@ -220,11 +223,11 @@ async fn granted_permissions_follow_a_role_through_rename_and_revocation(app: Ap
         .assert_status(201);
 
     let login = app
-        .post("/test/login")
+        .post(route!(sessions::store)?)
         .json(json!({"email": delegate.email, "password": UserFactory::PASSWORD}))
         .await;
 
-    login.assert_ok();
+    login.assert_no_content();
 
     app.patch("/api/roles/delegates")
         .acting_as(&delegator)

@@ -11,10 +11,10 @@ use users::{User, UsersServiceProvider, configure_session_auth};
 /// their routes under `/api`. They share one session guard and account model.
 /// The host adds infrastructure migrations and a health check at `GET /up`.
 ///
-/// The host has no login route. Registration and invitation acceptance
-/// leave the caller signed out. For protected writes, Laravel requires
-/// a signed-in session and checks for `Sec-Fetch-Site: same-origin`
-/// or a CSRF token matching the session.
+/// Registration and invitation acceptance leave the caller signed out.
+/// Send the email and password to [`POST /api/sessions`](users::http::handlers::sessions::store), then reuse the
+/// returned cookie on protected routes. Session creation and protected
+/// writes require `Sec-Fetch-Site: same-origin` or a matching CSRF token.
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .with_providers(|providers| {

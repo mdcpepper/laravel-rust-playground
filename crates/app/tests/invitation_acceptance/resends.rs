@@ -1,7 +1,7 @@
 //! Resending a private code for an existing reservation.
 
-use laravel::{db, mail, testing::prelude::*};
-use users::{User, UserFactory, invitations::deliver_pending};
+use laravel::{db, mail, prelude::route, testing::prelude::*};
+use users::{User, UserFactory, http::handlers::sessions, invitations::deliver_pending};
 
 use super::{EMAIL, accept, invitation_app, invite_as, invite_fixtures};
 
@@ -19,7 +19,7 @@ async fn resend_rotates_the_code_and_preserves_the_inviters_session(app: Applica
     let mailbox = mail::fake();
 
     let login = app
-        .post("/test/login")
+        .post(route!(sessions::store)?)
         .json(json!({"email":inviter.email,"password":UserFactory::PASSWORD}))
         .await;
 

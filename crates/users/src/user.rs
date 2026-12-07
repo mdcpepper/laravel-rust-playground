@@ -57,8 +57,9 @@ pub struct User {
 impl User {
     /// Verifies an active account's password and signs it in through the session guard.
     ///
-    /// The email must match its stored spelling. A pending account, a missing
-    /// account and an incorrect password yield the same `email` field error.
+    /// The lookup uses the [account uniqueness comparison](crate::UserEmail).
+    /// A pending account, a missing account and an incorrect password yield
+    /// the same `email` field error.
     ///
     /// # Errors
     ///

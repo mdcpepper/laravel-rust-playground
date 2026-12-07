@@ -1,19 +1,19 @@
 //! Role revocation with application sessions and pending invitations.
 
-use laravel::testing::prelude::*;
+use laravel::{prelude::route, testing::prelude::*};
 use roles::ManageRoles;
-use users::{User, UserFactory};
+use users::{User, UserFactory, http::handlers::sessions};
 
 #[path = "support/inviters.rs"]
 mod invite_fixtures;
-#[path = "support/login.rs"]
-mod login;
+#[path = "support/sessions.rs"]
+mod session_fixtures;
 
 use invite_fixtures::{assign_role, inviter};
-use login::app_with_login;
+use session_fixtures::session_app;
 
 /// The session retains `roles.manage` until the account revokes its last supporting assignment.
-#[laravel::test(app = app_with_login)]
+#[laravel::test(app = session_app)]
 async fn self_revocation_updates_the_existing_session(app: Application) -> laravel::Result<()> {
     let actor = User::factory().create().await?;
 
@@ -21,11 +21,11 @@ async fn self_revocation_updates_the_existing_session(app: Application) -> larav
     assign_role(&actor, "second", &[ManageRoles::PERMISSION]).await?;
 
     let login = app
-        .post("/test/login")
+        .post(route!(sessions::store)?)
         .json(json!({"email":actor.email, "password":UserFactory::PASSWORD}))
         .await;
 
-    login.assert_ok();
+    login.assert_no_content();
 
     let first = format!("/api/users/{}/roles/first", actor.id);
     let second = format!("/api/users/{}/roles/second", actor.id);

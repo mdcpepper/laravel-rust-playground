@@ -50,9 +50,9 @@
 //! SELECT role FROM user_roles WHERE user_id = :'account';
 //! ```
 //!
-//! A recipient with a signed-in session can check `GET /api/roles`.
-//! The [default host](crate::configure) has no login route. Neither
-//! registration nor this command signs the recipient in.
+//! The recipient can sign in through `POST /api/sessions` on the
+//! [default host](crate::configure) and use the returned cookie to check
+//! `GET /api/roles`. An existing session sees the new assignment immediately.
 //!
 //! The new role has only `roles.manage` and no grant rules. Other assignments
 //! and policy remain intact. Listing users, inviting users and granting roles

@@ -24,6 +24,13 @@ pub(crate) struct GuestAttemptLimit {
 }
 
 impl GuestAttemptLimit {
+    /// Ten sign-in attempts per IP per minute.
+    pub(crate) const SIGN_IN: Self = Self {
+        bucket: "sign-in",
+        attempts: 10,
+        slot: Limit::per_minute(1),
+    };
+
     /// Five registration attempts per IP per hour.
     pub(crate) const REGISTRATION: Self = Self {
         bucket: "registration",

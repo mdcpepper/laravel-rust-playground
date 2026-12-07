@@ -16,14 +16,18 @@ use laravel::{
     prelude::route,
     testing::{TestResponse, prelude::*},
 };
-use users::{User, UserFactory, http::handlers::Users, invitations::deliver_pending};
+use users::{
+    User, UserFactory,
+    http::handlers::{Users, sessions},
+    invitations::deliver_pending,
+};
 
 #[path = "support/locks.rs"]
 mod locks;
-#[path = "support/login.rs"]
-mod login;
 #[path = "support/postgres.rs"]
 mod postgres;
+#[path = "support/sessions.rs"]
+mod session_fixtures;
 use locks::wait_for_blocked_sessions;
 
 #[path = "support/inviters.rs"]
@@ -41,9 +45,10 @@ const LOCK_ACCOUNT: &str = "SELECT id FROM users WHERE email = $1 FOR UPDATE";
 /// Locks only the code that acceptance must consume.
 const LOCK_INVITATION: &str = "SELECT user_id FROM invitations WHERE email = $1 FOR UPDATE";
 
-/// Enables the mail fake to capture delivery and the test session guard to check sign-in.
+/// Enables the mail fake to capture delivery and database sessions for sign-in.
 fn invitation_app() -> Application {
-    login::with_login(app::testing::configure())
+    app::testing::configure()
+        .with_env("SESSION_DRIVER", "database")
         .with_env("MAIL_MAILER", "resend")
         .create()
 }
@@ -114,11 +119,11 @@ async fn a_guest_accepts_the_emailed_code_and_then_signs_in(app: Application) ->
         .await;
 
     let login = app
-        .post("/test/login")
+        .post(route!(sessions::store)?)
         .json(json!({ "email": EMAIL, "password": password }))
         .await;
 
-    login.assert_ok().assert_authenticated_as(&user);
+    login.assert_no_content().assert_authenticated_as(&user);
 
     app.get(route!(Users::index)?)
         .with_cookies_from(&login)
@@ -142,11 +147,11 @@ async fn a_signed_in_caller_cannot_accept_for_someone_else(app: Application) -> 
     let caller = User::factory().create().await?;
 
     let login = app
-        .post("/test/login")
+        .post(route!(sessions::store)?)
         .json(json!({ "email": caller.email, "password": UserFactory::PASSWORD }))
         .await;
 
-    login.assert_ok();
+    login.assert_no_content();
 
     for password in ["short", UserFactory::PASSWORD] {
         app.post(ACCEPT)
@@ -197,7 +202,7 @@ async fn throttling_preserves_the_invitation_for_a_retry(app: Application) -> la
 }
 
 /// Guests supply the code and password, and cannot override the target account or email.
-#[laravel::test(app = login::app_with_login)]
+#[laravel::test(app = session_fixtures::session_app)]
 async fn acceptance_reports_missing_and_unexpected_fields(app: Application) {
     app.post(ACCEPT)
         .json(json!({}))
@@ -252,7 +257,7 @@ async fn expired_and_unknown_codes_leave_the_account_inactive(app: Application) 
     assert!(user.email_verified_at.is_none());
     assert!(user.invitation_accepted_at.is_none());
 
-    app.post("/test/login")
+    app.post(route!(sessions::store)?)
         .json(json!({ "email": EMAIL, "password": UserFactory::PASSWORD }))
         .await
         .assert_unprocessable()
@@ -355,7 +360,7 @@ async fn the_code_requires_both_the_original_account_and_its_email(app: Applicat
 
         assert!(user.email_verified_at.is_none());
 
-        app.post("/test/login")
+        app.post(route!(sessions::store)?)
             .json(json!({ "email": user.email, "password": "replacement password" }))
             .await
             .assert_unprocessable()
@@ -400,7 +405,7 @@ async fn concurrent_acceptances_allow_only_the_winning_password(fixture: Applica
             .assert_unprocessable()
             .assert_exact_json(rejected.json());
 
-        app.post("/test/login")
+        app.post(route!(sessions::store)?)
             .json(json!({ "email": EMAIL, "password": loser }))
             .await
             .assert_unprocessable()
@@ -408,10 +413,10 @@ async fn concurrent_acceptances_allow_only_the_winning_password(fixture: Applica
 
         let recipient = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?;
 
-        app.post("/test/login")
+        app.post(route!(sessions::store)?)
             .json(json!({ "email": EMAIL, "password": winner }))
             .await
-            .assert_ok()
+            .assert_no_content()
             .assert_authenticated_as(&recipient);
 
         assert_eq!(
@@ -594,12 +599,12 @@ async fn assert_expiry_after_lock_wait(fixture: &Application, lock_query: &'stat
 
 /// Makes the fixture visible to independent HTTP transactions on Laravel's leased test database.
 async fn app_with_committed_invitation() -> laravel::Result<Application> {
-    let builder = app::configure()
+    let app = app::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_env("DATABASE_URL", postgres::commit_fixtures().await?)
-        .with_env("CACHE_STORE", "memory");
-
-    let app = login::with_login(builder).create();
+        .with_env("CACHE_STORE", "memory")
+        .with_env("SESSION_DRIVER", "database")
+        .create();
 
     app.boot().await?;
 

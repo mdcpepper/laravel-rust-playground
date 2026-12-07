@@ -1,15 +1,18 @@
 //! Public account registration through the application's API and session guard.
 
 use laravel::{db, mail, prelude::*, testing::prelude::*};
-use users::{User, UserFactory, http::handlers::Users};
+use users::{
+    User, UserFactory,
+    http::handlers::{Users, sessions},
+};
 
-#[path = "support/login.rs"]
-mod login;
+#[path = "support/sessions.rs"]
+mod session_fixtures;
 
-use login::app_with_login;
+use session_fixtures::session_app;
 
 /// A guest chooses a password and must sign in separately to use the account.
-#[laravel::test(app = app_with_login)]
+#[laravel::test(app = session_app)]
 async fn a_guest_registers_one_unverified_roleless_account(app: Application) -> laravel::Result<()> {
     let mail = mail::fake();
 
@@ -42,26 +45,40 @@ async fn a_guest_registers_one_unverified_roleless_account(app: Application) -> 
         .await
         .assert_unauthorized();
 
-    app.post("/test/login")
+    let session = app
+        .post(route!(sessions::store)?)
+        .with_cookies_from(&response)
         .json(json!({ "email": "Reader@example.test", "password": password }))
+        .await;
+
+    session.assert_no_content().assert_authenticated_as(&user);
+
+    app.get(route!(Users::index)?)
+        .with_cookies_from(&session)
         .await
-        .assert_ok()
-        .assert_authenticated_as(&user);
+        .assert_forbidden();
+
+    app.get(route!(Users::index)?)
+        .with_cookies_from(&response)
+        .await
+        .assert_unauthorized();
+
+    app.assert_database_empty("user_roles").await;
 
     Ok(())
 }
 
 /// A session cookie identifies the caller before the registration body is validated.
-#[laravel::test(app = app_with_login)]
+#[laravel::test(app = session_app)]
 async fn a_signed_in_caller_keeps_their_session_and_cannot_register(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
 
     let login = app
-        .post("/test/login")
+        .post(route!(sessions::store)?)
         .json(json!({ "email": user.email, "password": UserFactory::PASSWORD }))
         .await;
 
-    login.assert_ok();
+    login.assert_no_content();
 
     let denied = app
         .post("/api/register")
@@ -156,7 +173,7 @@ async fn registration_accepts_the_name_and_email_length_limits(app: Application)
 }
 
 /// A conflicting registration cannot change the existing account's credentials or assignments.
-#[laravel::test(app = app_with_login)]
+#[laravel::test(app = session_app)]
 async fn an_equivalent_email_preserves_the_existing_account(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().email("Reader@example.test").await?;
 
@@ -179,10 +196,10 @@ async fn an_equivalent_email_preserves_the_existing_account(app: Application) ->
     app.assert_database_has("user_roles", json!({ "user_id": user.id, "role": "auditors" }))
         .await;
 
-    app.post("/test/login")
+    app.post(route!(sessions::store)?)
         .json(json!({ "email": user.email, "password": UserFactory::PASSWORD }))
         .await
-        .assert_ok()
+        .assert_no_content()
         .assert_authenticated_as(&user);
 
     Ok(())

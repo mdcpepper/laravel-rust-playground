@@ -16,7 +16,7 @@ use crate::{
     http::{
         handlers::{
             invitation_acceptances::InvitationAcceptances, invitation_resends::InvitationResends,
-            invitations::Invitations, list::Users, registrations::Registrations,
+            invitations::Invitations, list::Users, registrations::Registrations, sessions,
         },
         middleware::GuestAttemptLimit,
     },
@@ -45,6 +45,13 @@ impl<R: UsersRepository + Default, I: InvitationRepository + Default> ServicePro
         app.migrations().add(laravel::db::migrations!("database/migrations"));
 
         app.routing().api(|route| {
+            route
+                .post("/sessions", sessions::store)
+                .middleware(EncryptCookies::default())
+                .middleware(StartSession)
+                .middleware(PreventRequestForgery::new())
+                .middleware(GuestAttemptLimit::SIGN_IN);
+
             route
                 .post("/invitations/accept", InvitationAcceptances::<Service<R, I>>::store)
                 .middleware(EncryptCookies::default())

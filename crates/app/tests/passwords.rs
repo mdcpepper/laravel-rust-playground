@@ -1,13 +1,13 @@
 //! Account password storage and session authentication through the application guard.
 
 use laravel::{
-    auth::{Auth, Authenticated},
+    auth::Authenticated,
     model::{create, update},
     prelude::*,
     testing::prelude::*,
 };
 
-use users::{AccountPassword, User};
+use users::{AccountPassword, User, http::handlers::sessions};
 
 /// Exercises password writes and sign-in without exposing test endpoints in the application.
 fn password_app() -> Application {
@@ -16,7 +16,6 @@ fn password_app() -> Application {
         .with_routing(|routing, _| {
             routing.web(|route| {
                 route.post("/test/account", store);
-                route.post("/test/login", login);
                 route.get("/test/me", async |Authenticated(user): Authenticated<User>| user.email);
             });
         })
@@ -43,14 +42,9 @@ async fn store(Valid(input): Valid<Credentials>) -> laravel::Result<()> {
     Ok(())
 }
 
-/// Attempts a real session login for the stored account.
-async fn login(auth: Auth<User>, Valid(input): Valid<Credentials>) -> laravel::Result<()> {
-    User::sign_in(&auth, "reader@example.test", input.password).await
-}
-
 /// Every character, including surrounding spaces and the suffix beyond byte 72, matters.
 #[laravel::test(app = password_app)]
-async fn the_entire_unicode_password_authenticates_a_session(app: Application) {
+async fn the_entire_unicode_password_authenticates_a_session(app: Application) -> laravel::Result<()> {
     let password = format!(" {} ", "界".repeat(126));
 
     app.post("/test/account")
@@ -63,27 +57,32 @@ async fn the_entire_unicode_password_authenticates_a_session(app: Application) {
         password.trim_end(),
         &format!("{}!", password.trim_end()),
     ] {
-        app.post("/test/login")
-            .json(json!({ "password": wrong }))
+        app.post(route!(sessions::store)?)
+            .json(json!({ "email": "reader@example.test", "password": wrong }))
             .await
             .assert_unprocessable()
             .assert_invalid(&["email"]);
     }
 
-    let login = app.post("/test/login").json(json!({ "password": password })).await;
+    let login = app
+        .post(route!(sessions::store)?)
+        .json(json!({ "email": "reader@example.test", "password": password }))
+        .await;
 
-    login.assert_ok();
+    login.assert_no_content();
 
     app.get("/test/me")
         .with_cookies_from(&login)
         .await
         .assert_ok()
         .assert_see("reader@example.test");
+
+    Ok(())
 }
 
 /// Character counts are inclusive and a password can consist entirely of spaces.
 #[laravel::test(app = password_app)]
-async fn account_creation_enforces_the_character_boundaries(app: Application) {
+async fn account_creation_enforces_the_character_boundaries(app: Application) -> laravel::Result<()> {
     for password in ["界".repeat(14), "x".repeat(129)] {
         app.post("/test/account")
             .json(json!({ "password": password }))
@@ -99,10 +98,12 @@ async fn account_creation_enforces_the_character_boundaries(app: Application) {
         .await
         .assert_ok();
 
-    app.post("/test/login")
-        .json(json!({ "password": password }))
+    app.post(route!(sessions::store)?)
+        .json(json!({ "email": "reader@example.test", "password": password }))
         .await
-        .assert_ok();
+        .assert_no_content();
+
+    Ok(())
 }
 
 /// Setting the password on an already-created account uses the same policy and hash format.
@@ -116,10 +117,10 @@ async fn setting_an_accounts_password_makes_it_usable_for_sign_in(app: Applicati
     })
     .await?;
 
-    app.post("/test/login")
-        .json(json!({ "password": password }))
+    app.post(route!(sessions::store)?)
+        .json(json!({ "email": "reader@example.test", "password": password }))
         .await
-        .assert_ok();
+        .assert_no_content();
 
     Ok(())
 }

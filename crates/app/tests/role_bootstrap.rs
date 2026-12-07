@@ -9,20 +9,23 @@ use laravel::{
     str::ulid,
     testing::prelude::*,
 };
-use users::{User, UserFactory, http::handlers::Users};
+use users::{
+    User, UserFactory,
+    http::handlers::{Users, sessions},
+};
 
 #[path = "support/inviters.rs"]
 mod invite_fixtures;
 #[path = "support/locks.rs"]
 mod locks;
-#[path = "support/login.rs"]
-mod login;
 #[path = "support/postgres.rs"]
 mod postgres;
-use login::app_with_login;
+#[path = "support/sessions.rs"]
+mod session_fixtures;
+use session_fixtures::session_app;
 
 /// On a fresh install the first registrant gains only the authority the operator assigns.
-#[laravel::test(app = app_with_login)]
+#[laravel::test(app = session_app)]
 async fn bootstrap_gives_a_roleless_registrant_only_management(app: Application) -> laravel::Result<()> {
     app.assert_database_empty("roles").await;
     app.assert_database_empty("users").await;
@@ -39,7 +42,7 @@ async fn bootstrap_gives_a_roleless_registrant_only_management(app: Application)
 
     app.assert_database_empty("user_roles").await;
 
-    let session = app.post("/test/login").json(credentials).await;
+    let session = app.post(route!(sessions::store)?).json(credentials).await;
     session.assert_authenticated_as(&reader);
 
     app.get("/api/roles")

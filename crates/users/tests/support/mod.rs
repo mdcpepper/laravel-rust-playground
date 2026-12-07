@@ -2,17 +2,16 @@
 
 use laravel::{
     Application,
-    auth::Auth,
     db::{self, values},
     foundation::ApplicationBuilder,
 };
 use roles::RolesServiceProvider;
-use users::{AccountPassword, ListUsers, User, UserFactory, UsersServiceProvider, configure_session_auth};
+use users::{ListUsers, User, UsersServiceProvider, configure_session_auth};
 
 mod actor;
 pub(super) use actor::with_actor;
 
-/// Boots the domain providers with database sessions and a test login route.
+/// Boots the domain providers with database sessions.
 pub(super) fn domain_app() -> Application {
     configure().create()
 }
@@ -42,7 +41,7 @@ async fn revocation_roles() -> laravel::Result<()> {
     Ok(())
 }
 
-/// Configures the providers, session guard, and test login route.
+/// Configures the domain providers, session guard and actor fixture.
 fn configure() -> ApplicationBuilder {
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
@@ -53,18 +52,9 @@ fn configure() -> ApplicationBuilder {
         .with_auth(configure_session_auth)
         .refresh_database()
         .with_env("SESSION_DRIVER", "database")
+        .with_env("CACHE_STORE", "memory")
         .with_routing(|routing, _| {
             routing.web(actor::routes);
-            routing.web(|route| {
-                route.post("/test/login", async |auth: Auth<User>| -> laravel::Result<()> {
-                    User::sign_in(
-                        &auth,
-                        "reader@example.com",
-                        AccountPassword::from(UserFactory::PASSWORD),
-                    )
-                    .await
-                });
-            });
         })
 }
 
