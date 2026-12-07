@@ -32,7 +32,7 @@ mod testing;
 mod user;
 
 pub use actions::list_users::{ApprovedUsersPage, ListUsers};
-pub use actions::{IssueInvitation, ListUsersAction};
+pub use actions::{CancelInvitationAction, IssueInvitation, ListUsersAction, ResendInvitationAction};
 pub use data::{NewAccount, UserData, UserEmail, UserName, UsersPage};
 pub use invitations::{CancelInvitation, InviteUsers, ResendInvitation};
 pub use password::AccountPassword;

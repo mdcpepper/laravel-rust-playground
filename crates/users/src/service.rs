@@ -6,14 +6,10 @@ use laravel::{
     model::FillValue,
 };
 
-use roles::{Permit, WritePermit};
-
 use crate::{
-    AccountPassword, CancelInvitation, NewAccount, ResendInvitation, UserData, UserEmail, UserName,
+    AccountPassword, NewAccount, UserData, UserEmail, UserName,
     invitations::{InvitationAcceptance, token_hash},
-    repository::{
-        DatabaseInvitationRepository, DatabaseUsersRepository, InvitationRepository, PendingInvitation, UsersRepository,
-    },
+    repository::{DatabaseInvitationRepository, DatabaseUsersRepository, InvitationRepository, UsersRepository},
 };
 
 /// Manages user accounts and invitations.
@@ -78,38 +74,6 @@ impl<R: UsersRepository, I: InvitationRepository> Service<R, I> {
     /// Returns an `email` validation error for an equivalent address, or a storage error.
     pub async fn create_account(&self, tx: &mut AnyTransaction<'_>, account: NewAccount) -> laravel::Result<UserData> {
         self.repository.create(tx, account).await
-    }
-
-    /// Withdraws the approved invitation and releases the original address in one transaction.
-    ///
-    /// # Errors
-    ///
-    /// Returns 403 if the actor has lost invitation authority or another inviter owns the
-    /// reservation, 404 if it is no longer pending and live, or a storage error.
-    pub async fn cancel_invitation(&self, permit: &Permit<CancelInvitation>) -> laravel::Result<()> {
-        db::transaction(async |tx| self.invitations.cancel(WritePermit::lock(permit, tx).await?).await).await
-    }
-
-    /// Rechecks ownership, grant authority and the original powers before rotating the code.
-    /// Pass the result of checking that the caller supplied no fields. Authorization takes precedence.
-    ///
-    /// # Errors
-    ///
-    /// Returns 403 for lost authority, 404 for a retired invitation, 409 for changed powers,
-    /// 422 for submitted fields or 429 with `Retry-After` in seconds for a second resend
-    /// to the same normalized address within a rolling minute.
-    /// Storage and encryption errors roll back the replacement and its allowance.
-    pub async fn resend_invitation(
-        &self,
-        permit: &Permit<ResendInvitation>,
-        input: laravel::Result<()>,
-    ) -> laravel::Result<()> {
-        db::transaction(async |tx| {
-            let invitation = PendingInvitation::authorize_resend(tx, permit).await?;
-            input?;
-            self.invitations.resend(invitation).await
-        })
-        .await
     }
 
     /// Activates the pending account using the code sent to its original email.

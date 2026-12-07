@@ -8,10 +8,9 @@ use serde_json::Value;
 
 use crate::{
     CancelInvitation, InviteUsers, User, UserEmail, UserName,
-    actions::issue_invitation::Action as IssueInvitation,
+    actions::{cancel_invitation::Action as CancelInvitationAction, issue_invitation::Action as IssueInvitation},
     http::resources::CreatedInvitation,
     repository::{InvitationRepository, UsersRepository},
-    service::Service,
 };
 
 /// Fields an inviter can supply for a pending account.
@@ -125,7 +124,7 @@ impl<R: UsersRepository, I: InvitationRepository> Invitations<IssueInvitation<R,
     }
 }
 
-impl<R: UsersRepository, I: InvitationRepository> Invitations<Service<R, I>> {
+impl<I: InvitationRepository> Invitations<CancelInvitationAction<I>> {
     /// `DELETE /api/invitations/{invitation}` withdraws the pending account identified
     /// by the `id` returned at creation. Returns an empty 204 and releases the address.
     ///
@@ -136,9 +135,9 @@ impl<R: UsersRepository, I: InvitationRepository> Invitations<Service<R, I>> {
     /// and 419 if the request fails CSRF protection. Storage failures roll back the release.
     pub(crate) async fn destroy(
         inviter: Authorized<User, CancelInvitation>,
-        service: Inject<Service<R, I>>,
+        cancel: Inject<CancelInvitationAction<I>>,
     ) -> laravel::Result<NoContent> {
-        service.cancel_invitation(inviter.permit()).await?;
+        db::transaction(async |tx| cancel.execute(inviter.permit(), tx).await).await?;
 
         Ok(NoContent)
     }

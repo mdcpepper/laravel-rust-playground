@@ -13,7 +13,7 @@ use laravel::{
 
 use crate::{
     InviteUsers, ListUsers, UsersService,
-    actions::{issue_invitation, list_users},
+    actions::{cancel_invitation, issue_invitation, list_users, resend_invitation},
     http::{
         handlers::{
             invitation_acceptances::InvitationAcceptances, invitation_resends::InvitationResends,
@@ -42,6 +42,8 @@ impl<R: UsersRepository + Default, I: InvitationRepository + Default> ServicePro
     fn register(&self, app: &mut Registrar) {
         app.instance(list_users::Action::<R>::default());
         app.instance(issue_invitation::Action::<R, I>::default());
+        app.instance(cancel_invitation::Action::<I>::default());
+        app.instance(resend_invitation::Action::<I>::default());
         app.instance(Service::<R, I>::default());
         app.instance(SessionUserProvider);
 
@@ -76,14 +78,17 @@ impl<R: UsersRepository + Default, I: InvitationRepository + Default> ServicePro
             route
                 .post(
                     "/invitations/{invitation}/resend",
-                    InvitationResends::<Service<R, I>>::store,
+                    InvitationResends::<resend_invitation::Action<I>>::store,
                 )
                 .middleware(EncryptCookies::default())
                 .middleware(StartSession)
                 .middleware(PreventRequestForgery::new());
 
             route
-                .delete("/invitations/{invitation}", Invitations::<Service<R, I>>::destroy)
+                .delete(
+                    "/invitations/{invitation}",
+                    Invitations::<cancel_invitation::Action<I>>::destroy,
+                )
                 .middleware(EncryptCookies::default())
                 .middleware(StartSession)
                 .middleware(PreventRequestForgery::new());

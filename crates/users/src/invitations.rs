@@ -20,25 +20,26 @@ use crate::UsersService;
 /// Suppose Alice and Ben can both invite users. Alice sends an invitation.
 /// When Ben asks to cancel it, the request policy checks his `users.invite`
 /// permission and pairs **Ben's account ID** from the session with the
-/// **invitation ID** from the URL. Ben can pass this check. The service
-/// still has to decide whether that invitation belongs to him.
+/// **invitation ID** from the URL. Ben can pass this check. The cancellation
+/// action still checks whether that invitation belongs to him.
 ///
-/// A handler can pass those two facts to the service in one argument.
+/// A handler passes those two facts to the action in the permit.
 /// There is no second invitation ID for the caller to accidentally change.
 ///
 /// ```no_run
+/// use laravel::{container::Inject, db};
 /// use roles::Authorized;
-/// use users::{CancelInvitation, User, UsersService};
+/// use users::{CancelInvitation, CancelInvitationAction, User};
 ///
 /// async fn cancel(
 ///     inviter: Authorized<User, CancelInvitation>,
-///     users: &UsersService,
+///     cancel: Inject<CancelInvitationAction>,
 /// ) -> laravel::Result<()> {
-///     users.cancel_invitation(inviter.permit()).await
+///     db::transaction(async |tx| cancel.execute(inviter.permit(), tx).await).await
 /// }
 /// ```
 ///
-/// Inside the transaction, the service locks one of Ben's role assignments
+/// Inside the transaction, the action locks one of Ben's role assignments
 /// and the entry that gives that role `users.invite`. It then locks the
 /// pending invitation and checks its original sender. Because Alice sent
 /// this one, Ben gets `403` and the invitation stays pending. If Alice makes
@@ -48,14 +49,15 @@ use crate::UsersService;
 ///
 /// [Creating an invitation](InviteUsers) uses the same permission key, but its permit
 /// carries only the inviter's ID. Rust rejects an attempt to pass that
-/// permit to the cancellation service. Both the successful call above and
+/// permit to the cancellation action. Both the successful call above and
 /// the type error below are checked by `cargo test --doc -p users`.
 ///
 /// ```compile_fail,E0308
 /// # use roles::Permit;
-/// # use users::{InviteUsers, UsersService};
-/// async fn cancel(service: &UsersService, permit: &Permit<InviteUsers>) -> laravel::Result<()> {
-///     service.cancel_invitation(permit).await
+/// # use laravel::db::AnyTransaction;
+/// # use users::{CancelInvitationAction, InviteUsers};
+/// async fn cancel(action: &CancelInvitationAction, permit: &Permit<InviteUsers>, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+///     action.execute(permit, tx).await
 /// }
 /// ```
 #[derive(Debug)]
@@ -66,10 +68,11 @@ pub struct CancelInvitation;
 /// A cancellation permit cannot authorize a resend.
 ///
 /// ```compile_fail,E0308
-/// # use users::{CancelInvitation, UsersService};
+/// # use laravel::db::AnyTransaction;
+/// # use users::{CancelInvitation, ResendInvitationAction};
 /// # use roles::Permit;
-/// async fn resend(service: &UsersService, cancel: &Permit<CancelInvitation>) -> laravel::Result<()> {
-///     service.resend_invitation(cancel, Ok(())).await
+/// async fn resend(action: &ResendInvitationAction, cancel: &Permit<CancelInvitation>, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+///     action.execute(cancel, tx, Ok(())).await
 /// }
 /// ```
 #[derive(Debug)]

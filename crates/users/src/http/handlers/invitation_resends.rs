@@ -4,32 +4,32 @@ use std::marker::PhantomData;
 
 use laravel::{
     axum::{body::Bytes, http::Uri},
+    db,
     prelude::*,
     validation::InvalidInput,
 };
 use roles::Authorized;
 
 use crate::{
-    ResendInvitation, User,
-    repository::{InvitationRepository, UsersRepository},
-    service::Service,
+    ResendInvitation, User, actions::resend_invitation::Action as ResendInvitationAction,
+    repository::InvitationRepository,
 };
 
-/// Resend requests for the injected account service.
+/// Resend requests for the injected invitation action.
 pub(crate) struct InvitationResends<S>(PhantomData<S>);
 
-impl<R: UsersRepository, I: InvitationRepository> InvitationResends<Service<R, I>> {
+impl<I: InvitationRepository> InvitationResends<ResendInvitationAction<I>> {
     /// `POST /api/invitations/{invitation}/resend` queues a new code until the original deadline.
     /// Use the pending account ID from creation and send an empty body. Returns an empty 202.
     ///
     /// # Errors
     ///
-    /// Guests receive 401. A failed CSRF check returns 419. The service checks the original inviter,
+    /// Guests receive 401. A failed CSRF check returns 419. The action checks the original inviter,
     /// current authority and original policy before rejecting submitted fields with 422.
-    /// See [the service](Service::resend_invitation) for conflict, expiry and throttle responses.
+    /// See [the action](ResendInvitationAction::execute) for conflict, expiry and throttle responses.
     pub(crate) async fn store(
         inviter: Authorized<User, ResendInvitation>,
-        service: Inject<Service<R, I>>,
+        resend: Inject<ResendInvitationAction<I>>,
         uri: Uri,
         body: Bytes,
     ) -> laravel::Result<StatusCode> {
@@ -41,7 +41,7 @@ impl<R: UsersRepository, I: InvitationRepository> InvitationResends<Service<R, I
                 .into())
         };
 
-        service.resend_invitation(inviter.permit(), input).await?;
+        db::transaction(async |tx| resend.execute(inviter.permit(), tx, input).await).await?;
 
         Ok(StatusCode::ACCEPTED)
     }
