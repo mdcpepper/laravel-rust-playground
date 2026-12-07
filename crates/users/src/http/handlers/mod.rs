@@ -1,6 +1,7 @@
 //! Registration, invitation creation and acceptance, and user listing.
 
 pub(crate) mod invitation_acceptances;
+pub(crate) mod invitation_resends;
 pub(crate) mod invitations;
 pub(crate) mod list;
 pub(crate) mod registrations;

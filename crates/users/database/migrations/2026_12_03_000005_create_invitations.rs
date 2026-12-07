@@ -23,7 +23,11 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         .await?;
 
     tx.query(
-        "ALTER TABLE invitations ADD COLUMN acceptance_transaction xid8;
+        "CREATE TABLE invitation_resend_limits (
+            email text COLLATE pg_unicode_fast PRIMARY KEY,
+            available_at timestamptz NOT NULL
+         );
+         ALTER TABLE invitations ADD COLUMN acceptance_transaction xid8;
          CREATE VIEW active_users AS
             SELECT id, name, email FROM users
             WHERE NOT EXISTS (

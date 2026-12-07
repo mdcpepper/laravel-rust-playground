@@ -4,13 +4,15 @@ use laravel::{
     db::{self, AnyTransaction},
     hash::PasswordHash,
     model::FillValue,
+    time::ToSpan,
     validation::Validate,
 };
 
 use roles::{InvitationRoles, Permit, RoleKey};
 
 use crate::{
-    AccountPassword, CancelInvitation, InviteUsers, ListUsers, NewAccount, UserData, UserEmail, UserName, UsersPage,
+    AccountPassword, CancelInvitation, InviteUsers, ListUsers, NewAccount, ResendInvitation, UserData, UserEmail,
+    UserName, UsersPage,
     invitations::{Delivery, token_hash},
     repository::{DatabaseInvitationRepository, DatabaseUsersRepository, InvitationRepository, UsersRepository},
 };
@@ -200,12 +202,13 @@ impl<R: UsersRepository, I: InvitationRepository> Service<R, I> {
 
             let user = self.create_account(tx, account).await?;
 
-            let delivery = Delivery::new(&user.email)?;
+            let now = laravel::now().timestamp();
+            let delivery = Delivery::new(&user.email, now.checked_add(48.hours())?)?;
 
             let requested_roles = roles.iter().flat_map(InvitationRoles::requested).cloned().collect();
 
             self.invitations
-                .issue(tx, user.id, inviter_id, &delivery, roles, laravel::now().timestamp())
+                .issue(tx, user.id, inviter_id, &delivery, roles, now)
                 .await?;
 
             Ok((user, requested_roles))
@@ -221,6 +224,23 @@ impl<R: UsersRepository, I: InvitationRepository> Service<R, I> {
     /// reservation, 404 if it is no longer pending and live, or a storage error.
     pub async fn cancel_invitation(&self, permit: &Permit<CancelInvitation>) -> laravel::Result<()> {
         db::transaction(async |tx| self.invitations.cancel(tx, permit).await).await
+    }
+
+    /// Rechecks ownership, grant authority and the original powers before rotating the code.
+    /// Pass the result of checking that the caller supplied no fields. Authorization takes precedence.
+    ///
+    /// # Errors
+    ///
+    /// Returns 403 for lost authority, 404 for a retired invitation, 409 for changed powers,
+    /// 422 for submitted fields or 429 with `Retry-After` in seconds for a second resend
+    /// to the same normalized address within a rolling minute.
+    /// Storage and encryption errors roll back the replacement and its allowance.
+    pub async fn resend_invitation(
+        &self,
+        permit: &Permit<ResendInvitation>,
+        input: laravel::Result<()>,
+    ) -> laravel::Result<()> {
+        db::transaction(async |tx| self.invitations.resend(tx, permit, input).await).await
     }
 
     /// Activates the pending account using the code sent to its original email.

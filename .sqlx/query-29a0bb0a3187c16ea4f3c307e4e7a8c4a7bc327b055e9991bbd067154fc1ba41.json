@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH rotated AS (\n    UPDATE invitations SET token_hash = $2, encrypted_code = $3, deliver_at = $4\n    WHERE user_id = $1::text\n    RETURNING email\n)\nUPDATE invitation_resend_limits SET available_at = clock_timestamp() + INTERVAL '1 minute'\nFROM rotated WHERE invitation_resend_limits.email = normalized_user_email(rotated.email)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Bytea",
+        "Text",
+        "Timestamp"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "29a0bb0a3187c16ea4f3c307e4e7a8c4a7bc327b055e9991bbd067154fc1ba41"
+}

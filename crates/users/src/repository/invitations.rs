@@ -18,11 +18,14 @@ use kernel::database::postgres_transaction;
 use roles::{InvitationGrantPermit, InvitationRoles, Permit};
 
 use crate::{
-    CancelInvitation, InviteUsers,
+    CancelInvitation, InviteUsers, ResendInvitation,
     invitations::{Delivery, invalid_token},
 };
 
-use super::{database::timestamp, reservations::LockedCancellation};
+use super::{
+    database::timestamp,
+    reservations::{LockedCancellation, PendingInvitation},
+};
 
 /// Storage for invitation acceptance and delivery.
 pub trait InvitationRepository: Send + Sync + 'static {
@@ -51,6 +54,18 @@ pub trait InvitationRepository: Send + Sync + 'static {
         &self,
         tx: &mut AnyTransaction<'_>,
         permit: &Permit<CancelInvitation>,
+    ) -> impl Future<Output = laravel::Result<()>> + Send;
+
+    /// Checks the owner's live authority and rotates the code and delivery atomically.
+    ///
+    /// # Errors
+    ///
+    /// Returns authorization, expiry, policy, input, throttle or storage errors.
+    fn resend(
+        &self,
+        tx: &mut AnyTransaction<'_>,
+        permit: &Permit<ResendInvitation>,
+        input: laravel::Result<()>,
     ) -> impl Future<Output = laravel::Result<()>> + Send;
 
     /// Locks the live invitation and its recipient. Rechecks invitation and grant authority,
@@ -115,7 +130,7 @@ impl InvitationRepository for DatabaseInvitationRepository {
             inviter_id.to_string(),
             &delivery.email,
             &delivery.token_hash,
-            timestamp(now.checked_add(48.hours())?)?,
+            timestamp(delivery.expires_at)?,
             &delivery.encrypted_code,
             timestamp(now)?,
             roles.map(Json) as _
@@ -132,6 +147,17 @@ impl InvitationRepository for DatabaseInvitationRepository {
         permit: &Permit<CancelInvitation>,
     ) -> laravel::Result<()> {
         LockedCancellation::authorize(tx, permit).await?.cancel().await
+    }
+
+    async fn resend<'conn>(
+        &self,
+        tx: &mut AnyTransaction<'conn>,
+        permit: &Permit<ResendInvitation>,
+        input: laravel::Result<()>,
+    ) -> laravel::Result<()> {
+        let invitation = PendingInvitation::authorize_resend(tx, permit).await?;
+        input?;
+        invitation.rotate().await
     }
 
     async fn accept<'conn>(
@@ -187,6 +213,9 @@ impl InvitationRepository for DatabaseInvitationRepository {
             .await?;
 
             let Some(row) = claimed else {
+                sqlx::query_file!("database/queries/prune_resend_limits.sql")
+                    .execute(&mut *postgres_transaction(&mut tx)?.native().await?)
+                    .await?;
                 tx.commit().await?;
                 return Ok(None);
             };
@@ -205,6 +234,7 @@ impl InvitationRepository for DatabaseInvitationRepository {
                 token_hash: row.token_hash,
                 email: row.email,
                 encrypted_code: row.encrypted_code,
+                expires_at: Timestamp::from_nanosecond(row.expires_at.assume_utc().unix_timestamp_nanos())?,
             };
 
             return Ok(Some((delivery, row.lease_until)));
@@ -272,6 +302,70 @@ mod tests {
         })
         .await?;
         app.assert_database_count("user_roles", 1).await;
+        Ok(())
+    }
+
+    /// An acknowledgement for an in-flight code cannot clear a resend, even with identical lease times.
+    #[laravel::test(app = users_app)]
+    async fn an_old_acknowledgement_cannot_clear_a_resent_code(app: Application) -> laravel::Result<()> {
+        app.freeze_second();
+
+        let owner = User::factory().create().await?;
+
+        assign_reader(&owner).await?;
+
+        db::table("role_permissions")
+            .insert(db::values! {role:"reader", permission:InviteUsers::PERMISSION.key()})
+            .await?;
+
+        let issued = app
+            .post("/api/invitations")
+            .acting_as(&owner)
+            .json(json!({"name":"Invitee","email":"invitee@example.test"}))
+            .await;
+
+        issued.assert_status(201);
+
+        let id = String::deserialize(&issued.json()["id"])?;
+
+        let queue = DatabaseInvitationRepository;
+
+        let (old, old_lease) = queue
+            .claim()
+            .await?
+            .ok_or_else(|| laravel::Error::msg("Expected the original delivery"))?;
+
+        app.post(format!("/api/invitations/{id}/resend"))
+            .acting_as(&owner)
+            .await
+            .assert_status(202);
+
+        let (new, new_lease) = queue
+            .claim()
+            .await?
+            .ok_or_else(|| laravel::Error::msg("Expected the replacement delivery"))?;
+
+        assert_eq!(old_lease, new_lease);
+
+        queue.mark_delivered(&old.token_hash, old_lease).await?;
+
+        app.assert_database_has(
+            "invitations",
+            json!({"user_id":id, "encrypted_code":new.encrypted_code}),
+        )
+        .await;
+
+        app.post("/api/invitations/accept")
+            .json(json!({"token":crypt::decrypt_string(&old.encrypted_code)?, "password":UserFactory::PASSWORD}))
+            .await
+            .assert_unprocessable()
+            .assert_invalid(&["token"]);
+
+        queue.mark_delivered(&new.token_hash, new_lease).await?;
+
+        app.assert_database_has("invitations", json!({"user_id":id, "encrypted_code":null}))
+            .await;
+
         Ok(())
     }
 

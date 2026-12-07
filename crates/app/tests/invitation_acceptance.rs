@@ -3,6 +3,9 @@
 #[path = "invitation_acceptance/roles.rs"]
 mod role_invitations;
 
+#[path = "invitation_acceptance/resends.rs"]
+mod resends;
+
 use laravel::{
     db::{
         self,
@@ -484,7 +487,7 @@ async fn cancellation_and_acceptance_have_one_winner(fixture: Application) -> la
     .await
 }
 
-/// Registration, re-invitation and acceptance all wait on the pending account as its deadline passes.
+/// Registration, re-invitation, acceptance and resend wait on a reservation as its deadline passes.
 #[laravel::test(app = invitation_app)]
 async fn competing_requests_at_expiry_leave_one_fresh_account(fixture: Application) -> laravel::Result<()> {
     fixture.freeze_second();
@@ -512,13 +515,20 @@ async fn competing_requests_at_expiry_leave_one_fresh_account(fixture: Applicati
             "name": "Replacement", "email": EMAIL.to_uppercase()
         }));
 
-        let (registered, invited, accepted, released) = tokio::join!(
+        let (registered, invited, accepted, resent, released) = tokio::join!(
             async { registration.await },
             async { invitation.await },
             accept(&app, &code, UserFactory::PASSWORD),
             async {
-                wait_for_blocked_sessions(&pool, 3).await?;
+                app.post(format!("/api/invitations/{}/resend", pending.id))
+                    .acting_as(&inviter)
+                    .await
+            },
+            async {
+                wait_for_blocked_sessions(&pool, 4).await?;
+
                 app.travel_to(expires_at);
+
                 Ok::<_, laravel::Error>(lock.commit().await?)
             }
         );
@@ -526,6 +536,8 @@ async fn competing_requests_at_expiry_leave_one_fresh_account(fixture: Applicati
         released?;
 
         accepted.assert_unprocessable().assert_invalid(&["token"]);
+
+        resent.assert_not_found();
 
         let (winner, duplicate, invitations) = if registered.status().as_u16() == 201 {
             (registered, invited, 0)

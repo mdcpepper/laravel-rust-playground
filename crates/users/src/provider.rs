@@ -15,8 +15,8 @@ use crate::{
     InviteUsers, ListUsers, UsersService,
     http::{
         handlers::{
-            invitation_acceptances::InvitationAcceptances, invitations::Invitations, list::Users,
-            registrations::Registrations,
+            invitation_acceptances::InvitationAcceptances, invitation_resends::InvitationResends,
+            invitations::Invitations, list::Users, registrations::Registrations,
         },
         middleware::GuestAttemptLimit,
     },
@@ -59,6 +59,15 @@ impl<R: UsersRepository + Default, I: InvitationRepository + Default> ServicePro
 
             route
                 .post("/invitations", Invitations::<Service<R, I>>::store)
+                .middleware(EncryptCookies::default())
+                .middleware(StartSession)
+                .middleware(PreventRequestForgery::new());
+
+            route
+                .post(
+                    "/invitations/{invitation}/resend",
+                    InvitationResends::<Service<R, I>>::store,
+                )
                 .middleware(EncryptCookies::default())
                 .middleware(StartSession)
                 .middleware(PreventRequestForgery::new());

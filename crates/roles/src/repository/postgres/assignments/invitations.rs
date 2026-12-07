@@ -49,6 +49,19 @@ struct Powers {
     targets: BTreeSet<RoleKey>,
 }
 
+/// Outcome of comparing current grant authority with the original invitation.
+#[derive(Debug, PartialEq, Eq)]
+pub enum InvitationApproval {
+    /// Every requested role remains grantable within its original powers.
+    Approved,
+
+    /// The inviter lost a direct grant path for at least one requested role.
+    MissingGrant,
+
+    /// A requested role disappeared or a reachable role gained powers.
+    ChangedPowers,
+}
+
 impl InvitationRoles {
     /// Locks current policy and approves each direct grant for the authenticated inviter.
     /// Call only for invitations that request roles.
@@ -106,22 +119,34 @@ impl InvitationRoles {
     /// # Errors
     ///
     /// Propagates a storage failure while locking or checking current policy.
-    async fn still_approved(&self, tx: &mut Transaction<'_, Postgres>, inviter: Ulid) -> laravel::Result<bool> {
+    pub async fn recheck(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        inviter: Ulid,
+    ) -> laravel::Result<InvitationApproval> {
         lock_policy(tx).await?;
-
-        for key in &self.requested {
-            if !lock_grant_path(tx, inviter, key).await? {
-                return Ok(false);
-            }
-        }
 
         let current = reachable_powers(tx, &self.requested).await?;
 
-        Ok(current.iter().all(|(key, powers)| {
-            self.powers.get(key).is_some_and(|approved| {
+        if self.requested.iter().any(|key| !current.contains_key(key)) {
+            return Ok(InvitationApproval::ChangedPowers);
+        }
+
+        for key in &self.requested {
+            if !lock_grant_path(tx, inviter, key).await? {
+                return Ok(InvitationApproval::MissingGrant);
+            }
+        }
+
+        for (key, powers) in current {
+            if !self.powers.get(&key).is_some_and(|approved| {
                 powers.permissions.is_subset(&approved.permissions) && powers.targets.is_subset(&approved.targets)
-            })
-        }))
+            }) {
+                return Ok(InvitationApproval::ChangedPowers);
+            }
+        }
+
+        Ok(InvitationApproval::Approved)
     }
 }
 
@@ -175,7 +200,7 @@ impl<'tx, 'conn> InvitationGrantPermit<'tx, 'conn> {
         let roles = row.policy.map(|json| json.0);
 
         if let Some(policy) = &roles
-            && !policy.still_approved(tx, inviter).await?
+            && policy.recheck(tx, inviter).await? != InvitationApproval::Approved
         {
             return Ok(None);
         }

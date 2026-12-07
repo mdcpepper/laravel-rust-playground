@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO invitation_resend_limits (email, available_at)\nVALUES (normalized_user_email($1), TIMESTAMPTZ 'epoch')\nON CONFLICT (email) DO UPDATE SET email = EXCLUDED.email\nRETURNING ceil(extract(epoch FROM available_at - clock_timestamp()))::bigint AS \"retry_after!\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "retry_after!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "978399aff2855cc0b80add4bdd596d95dc94f8f7cc0de05006b6ee0e1e196594"
+}

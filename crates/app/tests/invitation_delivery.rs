@@ -57,7 +57,7 @@ fn mail_worker(database_url: &str) -> Application {
     .create()
 }
 
-/// A restarted worker retries the same code privately after an earlier provider failure.
+/// A restarted worker retries the same replacement code privately after an earlier provider failure.
 #[laravel::test(app = mail_app)]
 async fn a_mail_failure_retries_the_same_code_after_restart(app: Application) -> laravel::Result<()> {
     app.freeze_second();
@@ -73,11 +73,18 @@ async fn a_mail_failure_retries_the_same_code_after_restart(app: Application) ->
         .await;
 
     created.assert_status(201);
+
+    let id = created.json()["id"].as_str().unwrap().to_owned();
+
+    app.post(format!("/api/invitations/{id}/resend"))
+        .acting_as(&inviter)
+        .await
+        .assert_status(202);
+
     http.assert_sent_count(0);
 
     drop(http);
 
-    let id = created.json()["id"].as_str().unwrap().to_owned();
     let now = laravel::now();
     let expires = now.clone().plus(48.hours()).timestamp();
 

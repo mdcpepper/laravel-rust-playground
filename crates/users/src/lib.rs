@@ -7,8 +7,8 @@
 //!
 //! For a protected read, [`ListUsers`] shows how a handler passes the approved
 //! page to the service. For a write, compare [issuing an invitation](InviteUsers)
-//! with [cancelling one](CancelInvitation). Both require `users.invite`,
-//! but cancellation also depends on who sent that particular invitation.
+//! with [cancelling](CancelInvitation) or [resending](ResendInvitation) one. All require `users.invite`,
+//! and only the original inviter can cancel or resend a live invitation.
 //! See the [authorization overview](../roles/index.html) for how an account gets a permission.
 
 #![cfg_attr(not(test), deny(clippy::missing_errors_doc, clippy::missing_panics_doc))]
@@ -29,7 +29,7 @@ mod testing;
 mod user;
 
 pub use data::{NewAccount, UserData, UserEmail, UserName, UsersPage};
-pub use invitations::{CancelInvitation, InviteUsers};
+pub use invitations::{CancelInvitation, InviteUsers, ResendInvitation};
 pub use password::AccountPassword;
 pub use provider::UsersServiceProvider;
 pub use service::UsersService;

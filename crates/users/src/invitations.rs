@@ -99,7 +99,25 @@ impl Policy for InviteUsers {
 /// }
 /// ```
 #[derive(Debug)]
-pub struct CancelInvitation {
+pub struct CancelInvitation;
+
+/// Authorizes rotating a pending invitation's code for its original inviter.
+///
+/// A cancellation permit cannot authorize a resend.
+///
+/// ```compile_fail,E0308
+/// # use users::{CancelInvitation, UsersService};
+/// # use roles::Permit;
+/// async fn resend(service: &UsersService, cancel: &Permit<CancelInvitation>) -> laravel::Result<()> {
+///     service.resend_invitation(cancel, Ok(())).await
+/// }
+/// ```
+#[derive(Debug)]
+pub struct ResendInvitation;
+
+/// Authenticated inviter and pending account identified by the URL.
+#[derive(Debug)]
+pub struct OwnedInvitation {
     /// Account whose current invitation authority must be locked.
     pub(crate) inviter_id: Ulid,
 
@@ -111,20 +129,42 @@ impl Policy for CancelInvitation {
     const PERMISSION: Permission = InviteUsers::PERMISSION;
 
     type Input = laravel::Result<Params<String>>;
-    type Target = Self;
+    type Target = OwnedInvitation;
 
     fn authorize_target(
         actor: &UserPermissions,
         input: Self::Input,
-    ) -> impl Future<Output = laravel::Result<Self>> + Send {
-        future::ready(input.and_then(|Params(id)| {
-            let invitation_id = kernel::parse_ulid(&id).map_err(|_invalid_ulid| laravel::abort(404))?;
+    ) -> impl Future<Output = laravel::Result<Self::Target>> + Send {
+        future::ready(OwnedInvitation::from_route(actor, input))
+    }
+}
 
-            Ok(Self {
-                inviter_id: actor.id(),
-                invitation_id,
-            })
-        }))
+impl Policy for ResendInvitation {
+    const PERMISSION: Permission = InviteUsers::PERMISSION;
+    type Input = laravel::Result<Params<String>>;
+    type Target = OwnedInvitation;
+
+    fn authorize_target(
+        actor: &UserPermissions,
+        input: Self::Input,
+    ) -> impl Future<Output = laravel::Result<Self::Target>> + Send {
+        future::ready(OwnedInvitation::from_route(actor, input))
+    }
+}
+
+impl OwnedInvitation {
+    /// Binds the authenticated account to the pending account named by the route.
+    ///
+    /// # Errors
+    ///
+    /// Propagates route extraction errors and returns 404 for an invalid invitation ID.
+    fn from_route(actor: &UserPermissions, input: laravel::Result<Params<String>>) -> laravel::Result<Self> {
+        let Params(id) = input?;
+
+        Ok(Self {
+            inviter_id: actor.id(),
+            invitation_id: kernel::parse_ulid(&id).map_err(|_invalid_ulid| laravel::abort(404))?,
+        })
     }
 }
 
@@ -147,6 +187,7 @@ pub(crate) fn token_hash(code: &str) -> Vec<u8> {
 /// A retry can send the same code twice if the mailer accepted the first
 /// message but the acknowledgement was lost.
 ///
+/// When the queue has no due deliveries, the worker removes expired per-address resend limits.
 /// Retries keep the original 48-hour expiry. Expired invitations are skipped.
 /// Delivery requires the application key to decrypt the code. A `log` mailer,
 /// even in a failover chain, leaves the delivery pending and returns an error.
