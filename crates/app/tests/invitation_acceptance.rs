@@ -376,21 +376,10 @@ async fn concurrent_acceptances_allow_only_the_winning_password(fixture: Applica
     let app = app_with_committed_invitation().await?;
 
     app.scope(async || {
-        let pool = db::default_connection()?.typed::<Postgres>()?.native_pool().await?;
-
-        let lock = lock_row(&pool, LOCK_ACCOUNT).await?;
-
         let first = "first invitation password";
         let second = "second invitation password";
-
-        let (first_response, second_response, released) =
-            tokio::join!(accept(&app, &code, first), accept(&app, &code, second), async {
-                wait_for_blocked_sessions(&pool, 2).await?;
-
-                Ok::<_, laravel::Error>(lock.commit().await?)
-            });
-
-        released?;
+        let (first_response, second_response) =
+            race_on_pending_account(accept(&app, &code, first), accept(&app, &code, second)).await?;
 
         let (accepted, rejected, winner, loser) = if first_response.status().as_u16() == 204 {
             (first_response, second_response, first, second)
@@ -452,20 +441,10 @@ async fn cancellation_and_acceptance_have_one_winner(fixture: Application) -> la
     let app = app_with_committed_invitation().await?;
 
     app.scope(async || {
-        let pool = db::default_connection()?.typed::<Postgres>()?.native_pool().await?;
-
-        let lock = lock_row(&pool, LOCK_ACCOUNT).await?;
-
-        let (accepted, cancelled, released) = tokio::join!(
-            accept(&app, &code, UserFactory::PASSWORD),
-            async { app.delete(&path).acting_as(&inviter).await },
-            async {
-                wait_for_blocked_sessions(&pool, 2).await?;
-                Ok::<_, laravel::Error>(lock.commit().await?)
-            }
-        );
-
-        released?;
+        let (accepted, cancelled) = race_on_pending_account(accept(&app, &code, UserFactory::PASSWORD), async {
+            app.delete(&path).acting_as(&inviter).await
+        })
+        .await?;
 
         if accepted.status().as_u16() == 204 {
             cancelled.assert_not_found();
@@ -625,6 +604,33 @@ async fn app_with_committed_invitation() -> laravel::Result<Application> {
     app.boot().await?;
 
     Ok(app)
+}
+
+/// Releases the pending account row when both requests are waiting on the database.
+///
+/// # Errors
+///
+/// Returns a database error if the lock cannot be acquired or released, or a wait error
+/// if the two requests cannot be observed blocking before the timeout.
+async fn race_on_pending_account(
+    first: impl Future<Output = TestResponse>,
+    second: impl Future<Output = TestResponse>,
+) -> laravel::Result<(TestResponse, TestResponse)> {
+    let pool = db::default_connection()?.typed::<Postgres>()?.native_pool().await?;
+
+    let lock = lock_row(&pool, LOCK_ACCOUNT).await?;
+
+    let release = async move {
+        wait_for_blocked_sessions(&pool, 2).await?;
+
+        Ok::<_, laravel::Error>(lock.commit().await?)
+    };
+
+    let (first, second, released) = tokio::join!(first, second, release);
+
+    released?;
+
+    Ok((first, second))
 }
 
 /// Holds the selected row so independently submitted acceptances have to wait.

@@ -455,24 +455,11 @@ async fn resend_races_acceptance_of_the_original_code(fixture: Application) -> l
     let app = super::app_with_committed_invitation().await?;
 
     app.scope(async || {
-        let pool = db::default_connection()?
-            .typed::<db::sqlx::Postgres>()?
-            .native_pool()
-            .await?;
-
-        let barrier = super::lock_row(&pool, super::LOCK_ACCOUNT).await?;
-
-        let (resend, accepted, released) = tokio::join!(
+        let (resend, accepted) = super::race_on_pending_account(
             async { app.post(&path).acting_as(&owner).await },
             accept(&app, &code, UserFactory::PASSWORD),
-            async {
-                super::wait_for_blocked_sessions(&pool, 2).await?;
-
-                Ok::<_, laravel::Error>(barrier.commit().await?)
-            }
-        );
-
-        released?;
+        )
+        .await?;
 
         if accepted.status().as_u16() == 204 {
             resend.assert_not_found();
@@ -504,24 +491,11 @@ async fn resend_races_cancellation(fixture: Application) -> laravel::Result<()> 
     let app = super::app_with_committed_invitation().await?;
 
     app.scope(async || {
-        let pool = db::default_connection()?
-            .typed::<db::sqlx::Postgres>()?
-            .native_pool()
+        let (rotated, cancelled) =
+            super::race_on_pending_account(async { app.post(&resend).acting_as(&owner).await }, async {
+                app.delete(&path).acting_as(&owner).await
+            })
             .await?;
-
-        let barrier = super::lock_row(&pool, super::LOCK_ACCOUNT).await?;
-
-        let (rotated, cancelled, released) = tokio::join!(
-            async { app.post(&resend).acting_as(&owner).await },
-            async { app.delete(&path).acting_as(&owner).await },
-            async {
-                super::wait_for_blocked_sessions(&pool, 2).await?;
-
-                Ok::<_, laravel::Error>(barrier.commit().await?)
-            }
-        );
-
-        released?;
 
         cancelled.assert_no_content();
 

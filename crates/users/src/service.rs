@@ -272,16 +272,11 @@ impl<R: UsersRepository, I: InvitationRepository> Service<R, I> {
         let mut first_error = None;
 
         for _ in 0..100 {
-            let Some((delivery, lease_until)) = self.invitations.claim().await? else {
+            let Some(claim) = self.invitations.claim().await? else {
                 break;
             };
 
-            let result = match delivery.send().await {
-                Ok(()) => self.invitations.mark_delivered(&delivery.token_hash, lease_until).await,
-                Err(error) => Err(error),
-            };
-
-            if let Err(error) = result {
+            if let Err(error) = claim.deliver(&self.invitations).await {
                 first_error.get_or_insert(error);
             }
         }
@@ -304,6 +299,7 @@ impl<R: UsersRepository, I: InvitationRepository> Service<R, I> {
     /// # async fn read(actor: &ActingUser<User>, service: &UsersService, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     /// let permit = actor.permit::<ListUsers>(ListUsers { page: 2 }).await?;
     /// let page = service.list_users(&permit, tx).await?;
+    ///
     /// assert_eq!(page.current_page(), 2);
     /// # Ok(())
     /// # }

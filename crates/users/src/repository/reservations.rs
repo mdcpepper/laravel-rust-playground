@@ -1,55 +1,15 @@
 //! Locking, resending and releasing pending account reservations.
 
 use kernel::database::postgres_transaction;
-use laravel::{
-    db::{AnyTransaction, Transaction},
-    str::Ulid,
-    time::Timestamp,
-};
+use laravel::{db::AnyTransaction, str::Ulid, time::Timestamp};
 use roles::{InvitationApproval, InvitationRoles, Permit};
-use sqlx::{Postgres, types::Json};
+use sqlx::types::Json;
 
 use super::database::timestamp;
 use crate::{
     CancelInvitation, ResendInvitation, UserEmail,
     invitations::{Delivery, OwnedInvitation},
 };
-
-/// A live invitation locked in the transaction that checked the original inviter's grant.
-pub(super) struct LockedCancellation<'tx, 'conn> {
-    /// Transaction holding the permission, account and invitation locks.
-    tx: &'tx mut Transaction<'conn, Postgres>,
-    /// Pending account to release.
-    id: String,
-}
-
-impl<'tx, 'conn> LockedCancellation<'tx, 'conn> {
-    /// Locks the supporting grant and the live invitation owned by the approved actor.
-    ///
-    /// # Errors
-    ///
-    /// Returns 403 for lost authority or another inviter, 404 for a retired reservation, or a storage error.
-    pub(super) async fn authorize(
-        tx: &'tx mut AnyTransaction<'conn>,
-        permit: &Permit<CancelInvitation>,
-    ) -> laravel::Result<Self> {
-        let target = permit.lock_in(tx).await?;
-        let invitation = PendingInvitation::lock(tx, target).await?;
-        Ok(Self {
-            tx: postgres_transaction(invitation.tx)?,
-            id: invitation.id.to_string(),
-        })
-    }
-
-    /// Releases the approved account and its invitation in the checked transaction.
-    ///
-    /// # Errors
-    ///
-    /// Propagates a failed release.
-    pub(super) async fn cancel(self) -> laravel::Result<()> {
-        release_pending_reservation(&mut *self.tx.native().await?, &self.id).await
-    }
-}
 
 /// Original delivery address, deadline and approved powers read under the reservation lock.
 pub(super) struct PendingInvitation<'tx, 'conn> {
@@ -68,6 +28,33 @@ pub(super) struct PendingInvitation<'tx, 'conn> {
 }
 
 impl<'tx, 'conn> PendingInvitation<'tx, 'conn> {
+    /// Withdraws the locked reservation owned by the authorized inviter.
+    ///
+    /// # Errors
+    ///
+    /// Returns 403 for lost authority or another owner, 404 for a retired reservation, or a storage error.
+    pub(super) async fn cancel_owned(
+        tx: &'tx mut AnyTransaction<'conn>,
+        permit: &Permit<CancelInvitation>,
+    ) -> laravel::Result<()> {
+        let target = permit.lock_in(tx).await?;
+
+        Self::lock(tx, target).await?.cancel().await
+    }
+
+    /// Releases this pending account using the transaction that locked it.
+    ///
+    /// # Errors
+    ///
+    /// Propagates a failed release.
+    async fn cancel(self) -> laravel::Result<()> {
+        release_pending_reservation(
+            &mut *postgres_transaction(self.tx)?.native().await?,
+            &self.id.to_string(),
+        )
+        .await
+    }
+
     /// Locks the stored recipient and all grants supporting this specific resend.
     ///
     /// # Errors
@@ -218,10 +205,10 @@ mod tests {
     #[test]
     fn cancellation_consumes_only_the_locked_invitation() {
         fn accepts_locked_invitation<F: Future<Output = laravel::Result<()>>>(
-            _: impl FnOnce(super::LockedCancellation<'static, 'static>) -> F,
+            _: impl FnOnce(super::PendingInvitation<'static, 'static>) -> F,
         ) {
         }
 
-        accepts_locked_invitation(super::LockedCancellation::cancel);
+        accepts_locked_invitation(super::PendingInvitation::cancel);
     }
 }

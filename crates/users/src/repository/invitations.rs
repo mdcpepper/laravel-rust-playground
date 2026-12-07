@@ -22,10 +22,30 @@ use crate::{
     invitations::{Delivery, invalid_token},
 };
 
-use super::{
-    database::timestamp,
-    reservations::{LockedCancellation, PendingInvitation},
-};
+use super::{database::timestamp, reservations::PendingInvitation};
+
+/// One leased message, identified for acknowledgement by its code digest and lease deadline.
+#[derive(Debug)]
+pub struct ClaimedDelivery {
+    /// The sealed invitation to send.
+    delivery: Delivery,
+
+    /// Deadline returned by the committed claim.
+    lease_until: PrimitiveDateTime,
+}
+
+impl ClaimedDelivery {
+    /// Sends the message before acknowledging this exact claim.
+    ///
+    /// # Errors
+    ///
+    /// Returns the send or acknowledgement error. A live invitation can be reclaimed after its lease expires.
+    pub(crate) async fn deliver(self, invitations: &impl InvitationRepository) -> laravel::Result<()> {
+        self.delivery.send().await?;
+
+        invitations.mark_delivered(self).await
+    }
+}
 
 /// Storage for invitation acceptance and delivery.
 pub trait InvitationRepository: Send + Sync + 'static {
@@ -87,7 +107,7 @@ pub trait InvitationRepository: Send + Sync + 'static {
     /// # Errors
     ///
     /// Returns a storage error if the lease cannot be acquired or decoded.
-    fn claim(&self) -> impl Future<Output = laravel::Result<Option<(Delivery, PrimitiveDateTime)>>> + Send;
+    fn claim(&self) -> impl Future<Output = laravel::Result<Option<ClaimedDelivery>>> + Send;
 
     /// Clears the encrypted code and delivery time only if the digest and
     /// lease still match. A stale acknowledgement leaves a newer lease alone.
@@ -96,11 +116,7 @@ pub trait InvitationRepository: Send + Sync + 'static {
     /// # Errors
     ///
     /// Returns a storage error if acknowledgement fails.
-    fn mark_delivered(
-        &self,
-        token_hash: &[u8],
-        lease_until: PrimitiveDateTime,
-    ) -> impl Future<Output = laravel::Result<()>> + Send;
+    fn mark_delivered(&self, claim: ClaimedDelivery) -> impl Future<Output = laravel::Result<()>> + Send;
 }
 
 /// Stores pending invitations and their delivery leases in PostgreSQL.
@@ -146,7 +162,7 @@ impl InvitationRepository for DatabaseInvitationRepository {
         tx: &mut AnyTransaction<'conn>,
         permit: &Permit<CancelInvitation>,
     ) -> laravel::Result<()> {
-        LockedCancellation::authorize(tx, permit).await?.cancel().await
+        PendingInvitation::cancel_owned(tx, permit).await
     }
 
     async fn resend<'conn>(
@@ -198,7 +214,7 @@ impl InvitationRepository for DatabaseInvitationRepository {
         Ok(())
     }
 
-    async fn claim(&self) -> laravel::Result<Option<(Delivery, PrimitiveDateTime)>> {
+    async fn claim(&self) -> laravel::Result<Option<ClaimedDelivery>> {
         loop {
             let mut tx = db::begin().await?;
 
@@ -237,18 +253,21 @@ impl InvitationRepository for DatabaseInvitationRepository {
                 expires_at: Timestamp::from_nanosecond(row.expires_at.assume_utc().unix_timestamp_nanos())?,
             };
 
-            return Ok(Some((delivery, row.lease_until)));
+            return Ok(Some(ClaimedDelivery {
+                delivery,
+                lease_until: row.lease_until,
+            }));
         }
     }
 
-    async fn mark_delivered(&self, token_hash: &[u8], lease_until: PrimitiveDateTime) -> laravel::Result<()> {
+    async fn mark_delivered(&self, claim: ClaimedDelivery) -> laravel::Result<()> {
         db::transaction(async |tx| {
             let tx = postgres_transaction(tx)?;
 
             sqlx::query_file!(
                 "database/queries/mark_invitation_delivered.sql",
-                token_hash,
-                lease_until
+                &claim.delivery.token_hash,
+                claim.lease_until
             )
             .execute(&mut *tx.native().await?)
             .await?;
@@ -330,7 +349,7 @@ mod tests {
 
         let queue = DatabaseInvitationRepository;
 
-        let (old, old_lease) = queue
+        let old = queue
             .claim()
             .await?
             .ok_or_else(|| laravel::Error::msg("Expected the original delivery"))?;
@@ -340,28 +359,30 @@ mod tests {
             .await
             .assert_status(202);
 
-        let (new, new_lease) = queue
+        let new = queue
             .claim()
             .await?
             .ok_or_else(|| laravel::Error::msg("Expected the replacement delivery"))?;
 
-        assert_eq!(old_lease, new_lease);
+        assert_eq!(old.lease_until, new.lease_until);
 
-        queue.mark_delivered(&old.token_hash, old_lease).await?;
+        let old_code = crypt::decrypt_string(&old.delivery.encrypted_code)?;
+
+        queue.mark_delivered(old).await?;
 
         app.assert_database_has(
             "invitations",
-            json!({"user_id":id, "encrypted_code":new.encrypted_code}),
+            json!({"user_id":id, "encrypted_code":new.delivery.encrypted_code}),
         )
         .await;
 
         app.post("/api/invitations/accept")
-            .json(json!({"token":crypt::decrypt_string(&old.encrypted_code)?, "password":UserFactory::PASSWORD}))
+            .json(json!({"token":old_code, "password":UserFactory::PASSWORD}))
             .await
             .assert_unprocessable()
             .assert_invalid(&["token"]);
 
-        queue.mark_delivered(&new.token_hash, new_lease).await?;
+        queue.mark_delivered(new).await?;
 
         app.assert_database_has("invitations", json!({"user_id":id, "encrypted_code":null}))
             .await;
@@ -404,12 +425,12 @@ mod tests {
 
         let queue = DatabaseInvitationRepository;
 
-        let (old_delivery, old_lease) = queue
+        let old_claim = queue
             .claim()
             .await?
             .ok_or_else(|| laravel::Error::msg("Expected a due invitation"))?;
 
-        let old_code = crypt::decrypt_string(&old_delivery.encrypted_code)?;
+        let old_code = crypt::decrypt_string(&old_claim.delivery.encrypted_code)?;
 
         if cancel {
             app.delete(format!("/api/invitations/{retired}"))
@@ -454,24 +475,24 @@ mod tests {
             .assert_unprocessable()
             .assert_exact_json(unknown.json());
 
-        let (new_delivery, new_lease) = queue
+        let new_claim = queue
             .claim()
             .await?
             .ok_or_else(|| laravel::Error::msg("Expected a due invitation"))?;
 
-        let new_code = crypt::decrypt_string(&new_delivery.encrypted_code)?;
+        let new_code = crypt::decrypt_string(&new_claim.delivery.encrypted_code)?;
 
         assert_ne!(old_code, new_code);
 
         if cancel {
-            assert_eq!(old_lease, new_lease);
+            assert_eq!(old_claim.lease_until, new_claim.lease_until);
         }
 
-        queue.mark_delivered(&old_delivery.token_hash, old_lease).await?;
+        queue.mark_delivered(old_claim).await?;
 
         app.assert_database_has(
             "invitations",
-            json!({"user_id": id, "encrypted_code": new_delivery.encrypted_code}),
+            json!({"user_id": id, "encrypted_code": new_claim.delivery.encrypted_code}),
         )
         .await;
 
