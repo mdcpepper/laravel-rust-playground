@@ -14,7 +14,7 @@ pub(super) use database::{DatabaseUsersRepository, timestamp};
 #[cfg(test)]
 pub(super) use invitations::MockDatabaseInvitationRepository as MockInvitationRepository;
 pub(super) use invitations::{
-    ClaimedDelivery, DatabaseInvitationRepository, DeliveryClaim, InvitationIssue, InvitationRepository,
+    ClaimedDelivery, DatabaseInvitationRepository, DeliveryClaim, InvitationIssue, InvitationRepository, SentDelivery,
 };
 
 use laravel::db::AnyTransaction;

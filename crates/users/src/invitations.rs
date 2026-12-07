@@ -154,6 +154,14 @@ pub(crate) fn token_hash(code: &str) -> Vec<u8> {
 /// A retry can send the same code twice if the mailer accepted the first
 /// message but the acknowledgement was lost.
 ///
+/// The worker consumes a claim to send it. Only a successful send yields the
+/// receipt consumed by acknowledgement. Other crates run the worker through
+/// this function. They cannot obtain the acknowledgement action directly.
+///
+/// ```compile_fail,E0603
+/// use users::actions::AcknowledgeInvitationDeliveryAction;
+/// ```
+///
 /// When the queue has no due deliveries, the worker removes expired per-address resend limits.
 /// Retries keep the original 48-hour expiry. Expired invitations are skipped.
 /// Delivery requires the application key to decrypt the code. A `log` mailer,
@@ -182,7 +190,7 @@ async fn deliver_batch<I: InvitationRepository>() -> laravel::Result<()> {
         let Some(message) = claim_due(&claim).await? else { break };
 
         let result = match message.send().await {
-            Ok(()) => db::transaction(async |tx| acknowledge.execute(tx, message).await).await,
+            Ok(sent) => db::transaction(async |tx| acknowledge.execute(tx, sent).await).await,
             Err(error) => Err(error),
         };
 

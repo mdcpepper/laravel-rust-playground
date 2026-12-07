@@ -115,14 +115,29 @@ pub struct ClaimedDelivery {
 }
 
 impl ClaimedDelivery {
-    /// Sends the message identified by this committed claim.
+    /// Consumes the claim and returns its acknowledgement details once the mailer accepts the message.
     ///
     /// # Errors
     ///
     /// Returns the mail error. A live invitation can be reclaimed after its lease expires.
-    pub(crate) async fn send(&self) -> laravel::Result<()> {
-        self.delivery.send().await
+    pub(crate) async fn send(self) -> laravel::Result<SentDelivery> {
+        self.delivery.send().await?;
+
+        Ok(SentDelivery {
+            token_hash: self.delivery.token_hash,
+            lease_until: self.lease_until,
+        })
     }
+}
+
+/// A successful send awaiting acknowledgement against its original lease.
+#[derive(Debug)]
+pub struct SentDelivery {
+    /// Digest of the code accepted by the mailer.
+    token_hash: Vec<u8>,
+
+    /// Deadline identifying the lease under which the code was sent.
+    lease_until: PrimitiveDateTime,
 }
 
 /// Result of attempting to lease one due message.
@@ -197,7 +212,7 @@ pub trait InvitationRepository: Send + Sync + 'static {
     fn mark_delivered(
         &self,
         tx: &mut AnyTransaction<'_>,
-        claim: ClaimedDelivery,
+        sent: SentDelivery,
     ) -> impl Future<Output = laravel::Result<()>> + Send;
 }
 
@@ -298,17 +313,13 @@ impl InvitationRepository for DatabaseInvitationRepository {
         }))
     }
 
-    async fn mark_delivered<'conn>(
-        &self,
-        tx: &mut AnyTransaction<'conn>,
-        claim: ClaimedDelivery,
-    ) -> laravel::Result<()> {
+    async fn mark_delivered<'conn>(&self, tx: &mut AnyTransaction<'conn>, sent: SentDelivery) -> laravel::Result<()> {
         let tx = postgres_transaction(tx)?;
 
         sqlx::query_file!(
             "database/queries/mark_invitation_delivered.sql",
-            &claim.delivery.token_hash,
-            claim.lease_until
+            &sent.token_hash,
+            sent.lease_until
         )
         .execute(&mut *tx.native().await?)
         .await?;
@@ -378,6 +389,7 @@ mod tests {
     #[laravel::test(app = users_app)]
     async fn an_old_acknowledgement_cannot_clear_a_resent_code(app: Application) -> laravel::Result<()> {
         app.freeze_second();
+        let _mail = laravel::mail::fake();
 
         let owner = User::factory().create().await?;
 
@@ -417,7 +429,9 @@ mod tests {
 
         let old_code = crypt::decrypt_string(&old.delivery.encrypted_code)?;
 
-        db::transaction(async |tx| acknowledge.execute(tx, old).await).await?;
+        let sent = old.send().await?;
+
+        db::transaction(async |tx| acknowledge.execute(tx, sent).await).await?;
 
         app.assert_database_has(
             "invitations",
@@ -431,7 +445,9 @@ mod tests {
             .assert_unprocessable()
             .assert_invalid(&["token"]);
 
-        db::transaction(async |tx| acknowledge.execute(tx, new).await).await?;
+        let sent = new.send().await?;
+
+        db::transaction(async |tx| acknowledge.execute(tx, sent).await).await?;
 
         app.assert_database_has("invitations", json!({"user_id":id, "encrypted_code":null}))
             .await;
@@ -454,6 +470,7 @@ mod tests {
     /// Retires a claimed invitation and interleaves its acknowledgement with the replacement's lease.
     async fn assert_replacement_survives_delivery(app: &Application, cancel: bool) -> laravel::Result<()> {
         app.freeze_second();
+        let _mail = laravel::mail::fake();
 
         let first_inviter = User::factory().create().await?;
         let next_inviter = User::factory().create().await?;
@@ -536,7 +553,9 @@ mod tests {
             assert_eq!(old_claim.lease_until, new_claim.lease_until);
         }
 
-        db::transaction(async |tx| acknowledge.execute(tx, old_claim).await).await?;
+        let sent = old_claim.send().await?;
+
+        db::transaction(async |tx| acknowledge.execute(tx, sent).await).await?;
 
         app.assert_database_has(
             "invitations",
