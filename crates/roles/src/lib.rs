@@ -85,4 +85,6 @@ pub use permit::{
     {ActingUser, Permit, Policy, UserPermissions},
 };
 pub use provider::RolesServiceProvider;
-pub use repository::postgres::assignments::invitations::{InvitationApproval, InvitationGrantPermit, InvitationRoles};
+pub use repository::postgres::assignments::invitations::{
+    InvitationApproval, InvitationGrantPermit, InvitationRoles, LockedRolePolicy,
+};

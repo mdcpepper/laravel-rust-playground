@@ -2,7 +2,7 @@
 
 use kernel::database::postgres_transaction;
 use laravel::{db::AnyTransaction, str::Ulid, time::Timestamp};
-use roles::{InvitationApproval, InvitationRoles, Permit, WritePermit};
+use roles::{InvitationApproval, InvitationRoles, LockedRolePolicy, Permit, WritePermit};
 use sqlx::types::Json;
 
 use super::database::timestamp;
@@ -99,7 +99,7 @@ impl<'tx, 'conn> ResendAuthorizedInvitation<'tx, 'conn> {
             Some(policy) => {
                 permit.require_scope(roles::GrantRoles::PERMISSION)?;
                 policy
-                    .recheck(postgres_transaction(invitation.tx)?, target.inviter_id)
+                    .recheck(LockedRolePolicy::lock(invitation.tx).await?, target.inviter_id)
                     .await?
             }
             None => InvitationApproval::Approved,

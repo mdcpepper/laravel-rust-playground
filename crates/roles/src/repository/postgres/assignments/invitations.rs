@@ -83,20 +83,17 @@ impl InvitationRoles {
     {
         let actor = permit.actor_id()?;
 
-        lock_policy(postgres_transaction(tx)?).await?;
+        let mut policy = LockedRolePolicy::lock(tx).await?;
 
-        let requested = permit.lock_in(tx).await?;
-
-        let tx = postgres_transaction(tx)?;
-
-        let powers = reachable_powers(tx, requested).await?;
+        let requested = permit.lock_in(policy.tx).await?;
+        let powers = policy.reachable_powers(requested).await?;
 
         let known: Vec<_> = requested
             .iter()
             .filter(|key| key.is_valid() && powers.contains_key(*key))
             .collect();
 
-        if !lock_grant_paths(tx, actor, &known).await? {
+        if !lock_grant_paths(postgres_transaction(policy.tx)?, actor, &known).await? {
             return Err(laravel::abort(403));
         }
 
@@ -120,17 +117,25 @@ impl InvitationRoles {
 
     /// Rechecks every direct grant and compares each remaining role's own powers.
     ///
+    /// An ordinary transaction cannot read the current powers for comparison.
+    ///
+    /// ```compile_fail,E0308
+    /// # use laravel::{db::{Transaction, sqlx::Postgres}, str::Ulid};
+    /// # use roles::InvitationRoles;
+    /// async fn unchecked(roles: &InvitationRoles, tx: &mut Transaction<'_, Postgres>, inviter: Ulid) {
+    ///     let _ = roles.recheck(tx, inviter).await;
+    /// }
+    /// ```
+    ///
     /// # Errors
     ///
     /// Propagates a storage failure while locking or checking current policy.
     pub async fn recheck(
         &self,
-        tx: &mut Transaction<'_, Postgres>,
+        mut policy: LockedRolePolicy<'_, '_>,
         inviter: Ulid,
     ) -> laravel::Result<InvitationApproval> {
-        lock_policy(tx).await?;
-
-        let current = reachable_powers(tx, &self.requested).await?;
+        let current = policy.reachable_powers(&self.requested).await?;
 
         let current = snapshot_rows(&current);
         let requested: Vec<_> = self.requested.iter().map(RoleKey::as_str).collect();
@@ -143,7 +148,7 @@ impl InvitationRoles {
 
         let targets: Vec<_> = self.requested.iter().collect();
 
-        if !lock_grant_paths(tx, inviter, &targets).await? {
+        if !lock_grant_paths(postgres_transaction(policy.tx)?, inviter, &targets).await? {
             return Ok(InvitationApproval::MissingGrant);
         }
 
@@ -204,10 +209,8 @@ impl<'tx, 'conn> InvitationGrantPermit<'tx, 'conn> {
         digest: &[u8],
         invite_permission: Permission,
     ) -> laravel::Result<Option<Self>> {
-        let tx = postgres_transaction(tx)?;
-
         let row = sqlx::query_file!("database/queries/activating_invitation.sql", digest)
-            .fetch_optional(&mut *tx.native().await?)
+            .fetch_optional(&mut *postgres_transaction(tx)?.native().await?)
             .await?;
 
         let Some(row) = row else { return Ok(None) };
@@ -217,10 +220,12 @@ impl<'tx, 'conn> InvitationGrantPermit<'tx, 'conn> {
         let roles = row.policy.map(|json| json.0);
 
         if let Some(policy) = &roles
-            && policy.recheck(tx, inviter).await? != InvitationApproval::Approved
+            && policy.recheck(LockedRolePolicy::lock(tx).await?, inviter).await? != InvitationApproval::Approved
         {
             return Ok(None);
         }
+
+        let tx = postgres_transaction(tx)?;
 
         if !permissions::lock(tx, inviter, invite_permission).await? {
             return Ok(None);
@@ -249,48 +254,54 @@ impl<'tx, 'conn> InvitationGrantPermit<'tx, 'conn> {
     }
 }
 
-/// Holds both policy tables stable, including keys and edges that do not exist yet.
-///
-/// # Errors
-///
-/// Propagates a PostgreSQL lock failure.
-async fn lock_policy(tx: &mut Transaction<'_, Postgres>) -> laravel::Result<()> {
-    sqlx::query("LOCK TABLE role_permissions, role_grant_rules IN SHARE MODE")
-        .execute(&mut *tx.native().await?)
-        .await?;
-
-    Ok(())
+/// Exclusive borrow of the transaction holding the invitation role-policy table locks.
+#[derive(Debug)]
+pub struct LockedRolePolicy<'tx, 'conn> {
+    /// Transaction in which both policy tables are stable.
+    tx: &'tx mut AnyTransaction<'conn>,
 }
 
-/// Reads the effective graph from the requested roots. PostgreSQL's recursive UNION visits each key once.
-///
-/// # Errors
-///
-/// Returns a storage error if the graph cannot be read.
-async fn reachable_powers(
-    tx: &mut Transaction<'_, Postgres>,
-    roots: &BTreeSet<RoleKey>,
-) -> laravel::Result<BTreeMap<RoleKey, Powers>> {
-    let roots: Vec<_> = roots
-        .iter()
-        .filter(|key| key.is_valid())
-        .map(|key| key.as_str().to_owned())
-        .collect();
+impl<'tx, 'conn> LockedRolePolicy<'tx, 'conn> {
+    /// Holds both policy tables stable, including keys and edges that do not exist yet.
+    ///
+    /// # Errors
+    ///
+    /// Propagates a PostgreSQL lock failure.
+    pub async fn lock(tx: &'tx mut AnyTransaction<'conn>) -> laravel::Result<Self> {
+        sqlx::query("LOCK TABLE role_permissions, role_grant_rules IN SHARE MODE")
+            .execute(&mut *postgres_transaction(tx)?.native().await?)
+            .await?;
 
-    let rows = sqlx::query_file!("database/queries/reachable_role_powers.sql", &roots)
-        .fetch_all(&mut *tx.native().await?)
-        .await?;
+        Ok(Self { tx })
+    }
 
-    Ok(rows
-        .into_iter()
-        .map(|row| {
-            (
-                row.key,
-                Powers {
-                    permissions: row.permissions.into_iter().collect(),
-                    targets: row.targets.into_iter().collect(),
-                },
-            )
-        })
-        .collect())
+    /// Reads the effective graph from the requested roots. PostgreSQL's recursive UNION visits each key once.
+    ///
+    /// # Errors
+    ///
+    /// Returns a storage error if the graph cannot be read.
+    async fn reachable_powers(&mut self, roots: &BTreeSet<RoleKey>) -> laravel::Result<BTreeMap<RoleKey, Powers>> {
+        let roots: Vec<_> = roots
+            .iter()
+            .filter(|key| key.is_valid())
+            .map(|key| key.as_str().to_owned())
+            .collect();
+
+        let rows = sqlx::query_file!("database/queries/reachable_role_powers.sql", &roots)
+            .fetch_all(&mut *postgres_transaction(self.tx)?.native().await?)
+            .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                (
+                    row.key,
+                    Powers {
+                        permissions: row.permissions.into_iter().collect(),
+                        targets: row.targets.into_iter().collect(),
+                    },
+                )
+            })
+            .collect())
+    }
 }

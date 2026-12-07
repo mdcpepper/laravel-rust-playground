@@ -207,6 +207,15 @@ async fn resend_rechecks_staged_roles_without_refreshing_the_approval(app: Appli
 
     app.post(&path).acting_as(&owner).await.assert_status(409);
 
+    let original_code_is_current = db::default_connection()?
+        .query(include_str!("../queries/invitation_code_matches.sql"))
+        .bind(&old)
+        .bind(id)
+        .scalar::<bool>()
+        .await?;
+
+    assert_eq!(original_code_is_current, Some(true));
+
     db::query!("DELETE FROM role_permissions WHERE role='gamma'; UPDATE roles SET name='Renamed' WHERE key='alpha'")
         .unprepared()
         .await?;
