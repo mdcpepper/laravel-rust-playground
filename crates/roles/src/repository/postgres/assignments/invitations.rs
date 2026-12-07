@@ -13,7 +13,11 @@ use laravel::{
 
 use kernel::{database::postgres_transaction, parse_ulid};
 
-use crate::{And, GrantRoles, Permission, PermissionKey, Permit, Policy, RoleKey, repository::postgres::permissions};
+use crate::{
+    And, GrantRoles, Permission, PermissionKey, Permit, Policy, RoleKey,
+    invitation_powers::{self, Comparison, RolePowers},
+    repository::postgres::permissions,
+};
 
 use super::{grants::lock_grant_paths, insert_assignments};
 
@@ -128,26 +132,39 @@ impl InvitationRoles {
 
         let current = reachable_powers(tx, &self.requested).await?;
 
-        let known: Vec<_> = self.requested.iter().filter(|key| current.contains_key(*key)).collect();
+        let current = snapshot_rows(&current);
+        let requested: Vec<_> = self.requested.iter().map(RoleKey::as_str).collect();
 
-        if known.len() != self.requested.len() {
+        let comparison = invitation_powers::compare(&requested, &current, &snapshot_rows(&self.powers));
+
+        if comparison == Comparison::MissingRole {
             return Ok(InvitationApproval::ChangedPowers);
         }
 
-        if !lock_grant_paths(tx, inviter, &known).await? {
+        let targets: Vec<_> = self.requested.iter().collect();
+
+        if !lock_grant_paths(tx, inviter, &targets).await? {
             return Ok(InvitationApproval::MissingGrant);
         }
 
-        for (key, powers) in current {
-            if !self.powers.get(&key).is_some_and(|approved| {
-                powers.permissions.is_subset(&approved.permissions) && powers.targets.is_subset(&approved.targets)
-            }) {
-                return Ok(InvitationApproval::ChangedPowers);
-            }
+        if comparison == Comparison::Expanded {
+            return Ok(InvitationApproval::ChangedPowers);
         }
 
         Ok(InvitationApproval::Approved)
     }
+}
+
+/// Borrows every entry of the stored or current graph using the same stable key representation.
+fn snapshot_rows(graph: &BTreeMap<RoleKey, Powers>) -> Vec<RolePowers<'_>> {
+    graph
+        .iter()
+        .map(|(key, powers)| RolePowers {
+            key: key.as_str(),
+            permissions: powers.permissions.iter().map(String::as_str).collect(),
+            targets: powers.targets.iter().map(RoleKey::as_str).collect(),
+        })
+        .collect()
 }
 
 /// Holds the transaction and exact assignments approved for an activating invitation.

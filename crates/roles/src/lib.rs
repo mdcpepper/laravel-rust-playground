@@ -63,6 +63,7 @@
 mod actions;
 mod data;
 mod http;
+mod invitation_powers;
 mod permission_rule;
 mod permit;
 mod provider;
