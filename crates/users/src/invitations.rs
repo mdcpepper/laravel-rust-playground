@@ -6,6 +6,7 @@ mod delivery;
 use std::future;
 
 pub use crate::actions::{InviteUsers, InviteWithRoles};
+pub use crate::repository::PendingDelivery;
 pub(crate) use acceptance::InvitationAcceptance;
 pub(crate) use delivery::Delivery;
 
@@ -182,6 +183,7 @@ pub(crate) fn token_hash(code: &str) -> Vec<u8> {
 /// # Errors
 ///
 /// Returns an error immediately if action resolution or a claim fails.
+/// Claiming inside an existing transaction fails because releasing a savepoint cannot commit a lease.
 /// Otherwise reports the first send or acknowledgement error after the batch.
 pub async fn deliver_pending() -> laravel::Result<()> {
     deliver_batch::<DatabaseInvitationRepository>().await
@@ -223,27 +225,17 @@ pub(crate) async fn claim_due<I: InvitationRepository>(
     claim: &ClaimInvitationDeliveryAction<I>,
 ) -> laravel::Result<Option<ClaimedDelivery>> {
     loop {
-        let mut tx = db::begin().await?;
-
-        match claim.execute(&mut tx).await? {
-            DeliveryClaim::Claimed(message) => {
-                tx.commit().await?;
-
-                return Ok(Some(message));
-            }
-            DeliveryClaim::Empty => {
-                tx.commit().await?;
-
-                return Ok(None);
-            }
-            DeliveryClaim::Retry => tx.rollback().await?,
+        match claim.execute(db::begin().await?).await? {
+            DeliveryClaim::Claimed(pending) => return Ok(Some(pending.commit().await?)),
+            DeliveryClaim::Empty => return Ok(None),
+            DeliveryClaim::Retry => {}
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use laravel::{db, http::StatusCode, testing::prelude::*};
+    use laravel::{db, http::StatusCode, mail, testing::prelude::*};
 
     use crate::{
         IssueInvitationAction, User,
@@ -252,7 +244,17 @@ mod tests {
         testing::{assign_reader, users_app, with_actor},
     };
 
-    use super::InviteUsers;
+    use super::{DeliveryClaim, InviteUsers};
+
+    /// A fallback used only to check method resolution with the worker's crate visibility.
+    trait NoPendingSend: Sized {
+        /// An inherent async send would shadow this function and fail the signature check below.
+        fn send(self) {}
+    }
+
+    impl NoPendingSend for super::PendingDelivery {}
+
+    const _: fn(super::PendingDelivery) = super::PendingDelivery::send;
 
     /// Directory access alone cannot authorize an invitation, even before field validation.
     #[laravel::test(app = users_app)]
@@ -338,6 +340,74 @@ mod tests {
             app.assert_database_count("users", 1).await;
             app.assert_database_count("user_roles", 1).await;
             app.assert_database_count("invitations", 0).await;
+
+            Ok(())
+        })
+        .await
+    }
+
+    /// Abandoning a live claim leaves its original code immediately available to the worker.
+    #[laravel::test(app = users_app)]
+    async fn rolling_back_a_claim_leaves_the_same_code_due(app: Application) -> laravel::Result<()> {
+        app.freeze_second();
+
+        let mail = mail::fake();
+
+        let owner = User::factory().create().await?;
+
+        assign_reader(&owner).await?;
+
+        db::table("role_permissions")
+            .insert(db::values! { role: "reader", permission: InviteUsers::PERMISSION.key() })
+            .await?;
+
+        let email = "invitee@example.test";
+
+        app.post("/api/invitations")
+            .acting_as(&owner)
+            .json(json!({"name":"Invitee", "email":email}))
+            .await
+            .assert_status(201);
+
+        let encrypted = db::table("invitations")
+            .value::<String>("encrypted_code")
+            .await?
+            .ok_or_else(|| laravel::Error::msg("expected a queued code"))?;
+
+        let code = laravel::crypt::decrypt_string(&encrypted)?;
+
+        let claim = app.resolve::<ClaimInvitationDeliveryAction>().await;
+
+        let DeliveryClaim::Claimed(pending) = claim.execute(db::begin().await?).await? else {
+            return Err(laravel::Error::msg("expected a live invitation"));
+        };
+
+        drop(pending);
+
+        mail.assert_nothing_sent();
+
+        super::deliver_pending().await?;
+
+        let messages = mail.sent::<mail::Message>();
+
+        assert_eq!(messages.len(), 1);
+
+        let message = messages
+            .first()
+            .ok_or_else(|| laravel::Error::msg("expected an email"))?;
+
+        assert!(message.has_to(email));
+
+        assert_eq!(message.text().and_then(|text| text.lines().last()), Some(code.as_str()));
+
+        Ok(())
+    }
+
+    /// Releasing a savepoint cannot authorize delivery before the outer transaction commits.
+    #[laravel::test(app = users_app)]
+    async fn invitation_delivery_requires_a_root_transaction(_app: Application) -> laravel::Result<()> {
+        db::transaction(async |_outer| {
+            assert!(super::deliver_pending().await.is_err());
 
             Ok(())
         })

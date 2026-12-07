@@ -13,6 +13,7 @@ pub(super) use access_tokens::{AccessTokenRepository, DatabaseAccessTokenReposit
 pub(super) use database::{DatabaseUsersRepository, timestamp};
 #[cfg(test)]
 pub(super) use invitations::MockDatabaseInvitationRepository as MockInvitationRepository;
+pub use invitations::PendingDelivery;
 pub(super) use invitations::{
     ClaimedDelivery, DatabaseInvitationRepository, DeliveryClaim, InvitationIssue, InvitationRepository, SentDelivery,
 };

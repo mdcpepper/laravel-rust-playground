@@ -16,7 +16,7 @@ impl<I: InvitationRepository> ClaimInvitationDeliveryAction<I> {
     /// # Errors
     ///
     /// Returns a storage or decoding error.
-    pub(crate) async fn execute(&self, tx: &mut AnyTransaction<'_>) -> laravel::Result<DeliveryClaim> {
+    pub(crate) async fn execute(&self, tx: AnyTransaction<'static>) -> laravel::Result<DeliveryClaim> {
         self.invitations.claim(tx).await
     }
 }

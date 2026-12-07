@@ -5,6 +5,8 @@
     expect(clippy::unused_async_trait_impl, reason = "Mockall generates ready futures")
 )]
 
+mod mail;
+
 use sqlx::types::{Json, time::PrimitiveDateTime};
 
 use laravel::{
@@ -108,6 +110,43 @@ impl<'tx, 'conn> InvitationIssue<'tx, 'conn> {
     }
 }
 
+/// A live invitation lease held in the transaction that acquired it.
+/// Dropping the claim rolls back the lease.
+///
+/// ```compile_fail,E0599
+/// use users::invitations::PendingDelivery;
+/// async fn send_before_commit(pending: PendingDelivery) {
+///     pending.send().await;
+/// }
+/// ```
+#[derive(Debug)]
+pub struct PendingDelivery {
+    /// The open transaction holding the lease update.
+    tx: AnyTransaction<'static>,
+
+    /// The sealed invitation returned by the lease update.
+    delivery: Delivery,
+
+    /// Deadline that identifies this lease during acknowledgement.
+    lease_until: PrimitiveDateTime,
+}
+
+impl PendingDelivery {
+    /// Commits the lease and releases its invitation for sending.
+    ///
+    /// # Errors
+    ///
+    /// Propagates a transaction commit failure.
+    pub(crate) async fn commit(self) -> laravel::Result<ClaimedDelivery> {
+        self.tx.commit().await?;
+
+        Ok(ClaimedDelivery {
+            delivery: self.delivery,
+            lease_until: self.lease_until,
+        })
+    }
+}
+
 /// One leased message, identified for acknowledgement by its code digest and lease deadline.
 #[derive(Debug)]
 pub struct ClaimedDelivery {
@@ -116,22 +155,6 @@ pub struct ClaimedDelivery {
 
     /// Deadline returned by the committed claim.
     lease_until: PrimitiveDateTime,
-}
-
-impl ClaimedDelivery {
-    /// Consumes the claim and returns its acknowledgement details once the mailer accepts the message.
-    ///
-    /// # Errors
-    ///
-    /// Returns the mail error. A live invitation can be reclaimed after its lease expires.
-    pub(crate) async fn send(self) -> laravel::Result<SentDelivery> {
-        self.delivery.send().await?;
-
-        Ok(SentDelivery {
-            token_hash: self.delivery.token_hash,
-            lease_until: self.lease_until,
-        })
-    }
 }
 
 /// A successful send awaiting acknowledgement against its original lease.
@@ -148,12 +171,12 @@ pub struct SentDelivery {
 #[derive(Debug)]
 pub enum DeliveryClaim {
     /// The worker may send the message after committing the lease.
-    Claimed(ClaimedDelivery),
+    Claimed(PendingDelivery),
 
     /// The worker found no due invitations.
     Empty,
 
-    /// A deadline passed during the update. Roll back and claim with a fresh clock.
+    /// A deadline passed and the update was rolled back. Claim with a fresh clock.
     Retry,
 }
 
@@ -207,7 +230,7 @@ pub trait InvitationRepository: Send + Sync + 'static {
     /// # Errors
     ///
     /// Returns a storage error if the lease cannot be acquired or decoded.
-    fn claim(&self, tx: &mut AnyTransaction<'_>) -> impl Future<Output = laravel::Result<DeliveryClaim>> + Send;
+    fn claim(&self, tx: AnyTransaction<'static>) -> impl Future<Output = laravel::Result<DeliveryClaim>> + Send;
 
     /// Clears the encrypted code and delivery time only if the digest and
     /// lease still match. A stale acknowledgement leaves a newer lease alone.
@@ -279,8 +302,12 @@ impl InvitationRepository for DatabaseInvitationRepository {
         acceptance.activate(password).await
     }
 
-    async fn claim<'conn>(&self, tx: &mut AnyTransaction<'conn>) -> laravel::Result<DeliveryClaim> {
-        let tx = postgres_transaction(tx)?;
+    async fn claim(&self, mut transaction: AnyTransaction<'static>) -> laravel::Result<DeliveryClaim> {
+        if transaction.level() != 1 {
+            return Err(laravel::Error::msg("Invitation delivery requires a root transaction."));
+        }
+
+        let tx = postgres_transaction(&mut transaction)?;
 
         let now = laravel::now().timestamp();
 
@@ -297,6 +324,7 @@ impl InvitationRepository for DatabaseInvitationRepository {
                 .execute(&mut *tx.native().await?)
                 .await?;
 
+            transaction.commit().await?;
             return Ok(DeliveryClaim::Empty);
         };
 
@@ -304,6 +332,8 @@ impl InvitationRepository for DatabaseInvitationRepository {
         let locked_at = timestamp(laravel::now().timestamp())?;
 
         if row.expires_at <= locked_at || row.lease_until <= locked_at {
+            transaction.rollback().await?;
+
             return Ok(DeliveryClaim::Retry);
         }
 
@@ -314,7 +344,8 @@ impl InvitationRepository for DatabaseInvitationRepository {
             expires_at: Timestamp::from_nanosecond(row.expires_at.assume_utc().unix_timestamp_nanos())?,
         };
 
-        Ok(DeliveryClaim::Claimed(ClaimedDelivery {
+        Ok(DeliveryClaim::Claimed(PendingDelivery {
+            tx: transaction,
             delivery,
             lease_until: row.lease_until,
         }))
