@@ -1,9 +1,43 @@
 //! Effective permissions and row locks supporting protected writes.
 
-use laravel::{db::Transaction, str::Ulid};
+use kernel::database::postgres_transaction;
+use laravel::{
+    db::{AnyTransaction, Transaction},
+    str::Ulid,
+};
 use sqlx::Postgres;
 
 use crate::{Permission, PermissionCatalog, Permit, Policy};
+
+impl Permission {
+    /// Requires the account to hold this permission in the caller's transaction.
+    ///
+    /// Reads PostgreSQL even when the caller uses mock storage. The grant stays
+    /// unlocked, so a read already in progress can finish after revocation.
+    ///
+    /// # Errors
+    ///
+    /// Returns 403 for a missing permission. Storage and catalog errors propagate.
+    pub async fn require_in(self, tx: &mut AnyTransaction<'_>, actor_id: Ulid) -> laravel::Result<()> {
+        if for_account(postgres_transaction(tx)?, actor_id).await?.contains(&self) {
+            Ok(())
+        } else {
+            Err(laravel::abort(403))
+        }
+    }
+
+    /// Locks one supporting assignment and permission mapping until the caller's transaction ends.
+    ///
+    /// Returns `false` if the account has no such grant. Proceed with the
+    /// protected write only on `true`, using the same transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns a storage error if the grant cannot be locked.
+    pub async fn lock_in(self, tx: &mut AnyTransaction<'_>, actor_id: Ulid) -> laravel::Result<bool> {
+        lock(postgres_transaction(tx)?, actor_id, self).await
+    }
+}
 
 /// Loads the union of permissions supplied by the account's assigned roles.
 ///

@@ -6,8 +6,7 @@ use std::future;
 
 use crate::{
     UserData, UserEmail, UserName,
-    invitations::InvitationIssue,
-    repository::{InvitationRepository, UsersRepository},
+    repository::{InvitationIssue, InvitationRepository, UsersRepository},
 };
 
 /// Issues invitations through the selected account and invitation repositories.
@@ -60,13 +59,8 @@ impl<R: UsersRepository, I: InvitationRepository> Action<R, I> {
         details: laravel::Result<(UserName, UserEmail)>,
     ) -> laravel::Result<(UserData, Vec<RoleKey>)> {
         db::transaction(async |tx| {
-            let (issue, user) = InvitationIssue::reserve(&self.users, tx, permit, grants, details).await?;
-
-            let requested_roles = issue.requested_roles();
-
-            self.invitations.issue(issue).await?;
-
-            Ok((user, requested_roles))
+            let issue = InvitationIssue::reserve(&self.users, tx, permit, grants, details).await?;
+            self.invitations.issue(issue).await
         })
         .await
     }

@@ -1,4 +1,4 @@
-//! Storage for user invitation acceptance and delivery.
+//! Storage for issuing, accepting and delivering user invitations.
 
 #![cfg_attr(
     test,
@@ -6,22 +6,113 @@
 )]
 
 use laravel::{
-    db,
+    db::{self, AnyTransaction},
     hash::PasswordHash,
+    str::Ulid,
     time::{Timestamp, ToSpan},
+    validation::Validate,
 };
 
-use sqlx::types::time::PrimitiveDateTime;
+use sqlx::types::{Json, time::PrimitiveDateTime};
 
 use kernel::database::postgres_transaction;
-use roles::WritePermit;
+use roles::{InvitationRoles, Permit, RoleKey, WritePermit};
 
 use crate::{
-    CancelInvitation,
-    invitations::{Delivery, InvitationAcceptance, InvitationIssue},
+    CancelInvitation, InviteUsers, NewAccount, UserData, UserEmail, UserName,
+    invitations::{Delivery, InvitationAcceptance},
 };
 
-use super::{database::timestamp, reservations::PendingInvitation};
+use super::{UsersRepository, database::timestamp, reservations::PendingInvitation};
+
+/// Fields required to reserve a new account for an invitation.
+#[derive(Validate)]
+struct InvitationDetails {
+    /// The invitee's display name.
+    #[validate(required, max_length(255), not_regex(r"\x00"))]
+    name: UserName,
+
+    /// The address that receives the invitation.
+    #[validate(required, email, max_length(254))]
+    email: UserEmail,
+}
+
+/// Binds a reserved account to the transaction holding its inviter's grant.
+#[derive(Debug)]
+pub struct InvitationIssue<'tx, 'conn> {
+    /// Transaction that authorized and created the pending account.
+    tx: &'tx mut AnyTransaction<'conn>,
+
+    /// Account created for this invitation.
+    user: UserData,
+
+    /// Authenticated inviter from the locked permission.
+    inviter_id: Ulid,
+
+    /// Requested roles approved under the grant-path locks in this transaction.
+    roles: Option<InvitationRoles>,
+
+    /// Code and delivery address for the newly reserved account.
+    delivery: Delivery,
+
+    /// Earliest time to send the invitation.
+    deliver_at: Timestamp,
+}
+
+impl<'tx, 'conn> InvitationIssue<'tx, 'conn> {
+    /// Creates the account under the locked grant and retains the transaction for issuing its invitation.
+    ///
+    /// # Errors
+    ///
+    /// Propagates a request denial, account conflict or storage failure.
+    pub(crate) async fn reserve(
+        users: &impl UsersRepository,
+        tx: &'tx mut AnyTransaction<'conn>,
+        permit: &Permit<InviteUsers>,
+        grants: Option<&Permit<InvitationRoles>>,
+        details: laravel::Result<(UserName, UserEmail)>,
+    ) -> laravel::Result<Self> {
+        let roles = match grants {
+            Some(grants) => {
+                permit.require_same_actor(grants)?;
+                permit.require_in(tx).await?;
+                Some(InvitationRoles::approve(tx, grants).await?)
+            }
+            None => None,
+        };
+
+        let write = WritePermit::lock(permit, tx).await?;
+
+        let (name, email) = details?;
+
+        let details = InvitationDetails {
+            name: name.as_str().trim().into(),
+            email: email.as_str().trim().into(),
+        };
+
+        details.validate().await?;
+
+        let account = NewAccount {
+            name: details.name,
+            email: details.email,
+            password: "!".into(),
+        };
+
+        let (tx, inviter) = write.into_parts()?;
+        let user = users.create(tx, account).await?;
+        let deliver_at = laravel::now().timestamp();
+        let delivery = Delivery::new(&user.email, deliver_at.checked_add(48.hours())?)?;
+
+        Ok(Self {
+            tx,
+            user,
+            inviter_id: *inviter,
+            roles,
+            delivery,
+            deliver_at,
+        })
+    }
+}
 
 /// One leased message, identified for acknowledgement by its code digest and lease deadline.
 #[derive(Debug)]
@@ -46,15 +137,18 @@ impl ClaimedDelivery {
     }
 }
 
-/// Storage for invitation acceptance and delivery.
+/// Storage for issuing, accepting and delivering invitations.
 pub trait InvitationRepository: Send + Sync + 'static {
     /// Stores the code digest, original address, inviter and encrypted code
-    /// in the account creation transaction. The code expires 48 hours after issue.
+    /// in the account creation transaction. Returns the reserved account and its approved role keys.
     ///
     /// # Errors
     ///
     /// Returns an error if the invitation cannot be inserted.
-    fn issue(&self, issue: InvitationIssue<'_, '_>) -> impl Future<Output = laravel::Result<()>> + Send;
+    fn issue(
+        &self,
+        issue: InvitationIssue<'_, '_>,
+    ) -> impl Future<Output = laravel::Result<(UserData, Vec<RoleKey>)>> + Send;
 
     /// Locks and releases a live pending reservation owned by the approved actor.
     ///
@@ -112,8 +206,31 @@ pub struct DatabaseInvitationRepository;
 )]
 #[cfg_attr(test, mockall::automock)]
 impl InvitationRepository for DatabaseInvitationRepository {
-    async fn issue<'tx, 'conn>(&self, issue: InvitationIssue<'tx, 'conn>) -> laravel::Result<()> {
-        issue.insert().await
+    async fn issue<'tx, 'conn>(&self, issue: InvitationIssue<'tx, 'conn>) -> laravel::Result<(UserData, Vec<RoleKey>)> {
+        let tx = postgres_transaction(issue.tx)?;
+        let delivery = issue.delivery;
+
+        sqlx::query_file!(
+            "database/queries/create_invitation.sql",
+            issue.user.id.to_string(),
+            issue.inviter_id.to_string(),
+            &delivery.email,
+            &delivery.token_hash,
+            timestamp(delivery.expires_at)?,
+            &delivery.encrypted_code,
+            timestamp(issue.deliver_at)?,
+            issue.roles.as_ref().map(Json) as _
+        )
+        .execute(&mut *tx.native().await?)
+        .await?;
+
+        let roles = issue
+            .roles
+            .iter()
+            .flat_map(InvitationRoles::requested)
+            .cloned()
+            .collect();
+        Ok((issue.user, roles))
     }
 
     async fn cancel<'tx, 'conn, 'request>(

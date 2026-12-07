@@ -11,7 +11,7 @@ use std::future;
 pub(super) use database::{DatabaseUsersRepository, timestamp};
 #[cfg(test)]
 pub(super) use invitations::MockDatabaseInvitationRepository as MockInvitationRepository;
-pub(super) use invitations::{DatabaseInvitationRepository, InvitationRepository};
+pub(super) use invitations::{DatabaseInvitationRepository, InvitationIssue, InvitationRepository};
 
 use laravel::db::AnyTransaction;
 

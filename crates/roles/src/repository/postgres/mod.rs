@@ -89,15 +89,6 @@ impl RolesRepository for DatabaseRolesRepository {
         permissions::for_account(postgres_transaction(tx)?, user_id).await
     }
 
-    async fn lock_permission<'conn>(
-        &self,
-        tx: &mut AnyTransaction<'conn>,
-        actor_id: Ulid,
-        permission: Permission,
-    ) -> laravel::Result<bool> {
-        permissions::lock(postgres_transaction(tx)?, actor_id, permission).await
-    }
-
     async fn grant<'tx, 'conn>(&self, grant: LockedGrant<'tx, 'conn>) -> laravel::Result<RoleGrantData> {
         grant.insert().await
     }

@@ -75,19 +75,6 @@ pub trait RolesRepository: Send + Sync + 'static {
         user_id: Ulid,
     ) -> impl Future<Output = laravel::Result<Vec<Permission>>> + Send;
 
-    /// Locks a supporting assignment and role-permission mapping, returning
-    /// `false` if no role grants the permission.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error if the lock cannot be checked.
-    fn lock_permission(
-        &self,
-        tx: &mut AnyTransaction<'_>,
-        actor_id: Ulid,
-        permission: Permission,
-    ) -> impl Future<Output = laravel::Result<bool>> + Send;
-
     /// Inserts the assignment approved by the locked direct grant rule.
     ///
     /// # Errors

@@ -1,9 +1,6 @@
-//! Resolving account permissions and rechecking them in protected transactions.
+//! Resolving account permissions through the registered role repository.
 
-use laravel::{
-    db::{self, AnyTransaction},
-    str::Ulid,
-};
+use laravel::{db, str::Ulid};
 
 use super::Service;
 use crate::{Permission, repository::RolesRepository};
@@ -16,38 +13,6 @@ impl<R: RolesRepository> Service<R> {
     /// Returns an error if a permission key is unknown or the database read fails.
     pub async fn permissions(&self, actor_id: Ulid) -> laravel::Result<Vec<Permission>> {
         db::transaction(async |tx| self.repository.permissions(tx, actor_id).await).await
-    }
-
-    /// Rechecks the permission in the transaction performing the protected read.
-    ///
-    /// # Errors
-    ///
-    /// Returns 403 for a missing permission, or a storage or catalog error.
-    pub(crate) async fn require_permission_in(
-        &self,
-        tx: &mut AnyTransaction<'_>,
-        actor_id: Ulid,
-        permission: Permission,
-    ) -> laravel::Result<()> {
-        if self.repository.permissions(tx, actor_id).await?.contains(&permission) {
-            Ok(())
-        } else {
-            Err(laravel::abort(403))
-        }
-    }
-
-    /// Locks a supporting assignment and permission mapping for a protected write.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error if the lock cannot be checked.
-    pub(crate) async fn lock_permission_in(
-        &self,
-        tx: &mut AnyTransaction<'_>,
-        actor_id: Ulid,
-        permission: Permission,
-    ) -> laravel::Result<bool> {
-        self.repository.lock_permission(tx, actor_id, permission).await
     }
 }
 
@@ -63,9 +28,9 @@ mod tests {
         testing::{TestAccount, VIEW_REPORTS, allow_role_grants, mock_roles_app, roles_app},
     };
 
-    /// A transactional permission check uses the repository registered for this service.
+    /// A mocked request grant still requires a real grant in the protected transaction.
     #[laravel::test(app = mock_roles_app)]
-    async fn transactional_permission_checks_use_the_registered_store(app: Application) -> laravel::Result<()> {
+    async fn mocked_request_permissions_still_require_a_database_grant(app: Application) -> laravel::Result<()> {
         let actor_id = TestAccount::new().id;
 
         let mut repository = MockRolesRepository::new();
@@ -79,10 +44,15 @@ mod tests {
         app.swap(Service { repository });
 
         let service = app.resolve::<Service<MockRolesRepository>>().await;
+        assert_eq!(service.permissions(actor_id).await?, [VIEW_REPORTS]);
 
         let mut tx = db::begin().await?;
 
-        service.require_permission_in(&mut tx, actor_id, VIEW_REPORTS).await
+        let denied = VIEW_REPORTS.require_in(&mut tx, actor_id).await;
+        assert_eq!(denied.err().map(|e| e.status()), Some(StatusCode::FORBIDDEN));
+        assert!(!VIEW_REPORTS.lock_in(&mut tx, actor_id).await?);
+
+        Ok(())
     }
 
     /// A permission check sees grants and revocations in the caller's uncommitted transaction.

@@ -2,9 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use laravel::{config::Config, db::AnyTransaction, str::Ulid};
-
-use crate::RolesService;
+use laravel::config::Config;
 
 /// A stable permission key declared by the package that authorizes the operation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,31 +17,6 @@ impl Permission {
     /// Returns the key used in the database catalog.
     pub const fn key(self) -> &'static str {
         self.0
-    }
-
-    /// Requires the account to hold this permission in the caller's transaction.
-    ///
-    /// Reads PostgreSQL even when the consuming service uses mock storage.
-    /// It leaves the grant unlocked, so
-    /// a read already in progress can finish after revocation.
-    ///
-    /// # Errors
-    ///
-    /// Returns 403 for a missing permission. Storage and catalog errors propagate.
-    pub async fn require_in(self, tx: &mut AnyTransaction<'_>, actor_id: Ulid) -> laravel::Result<()> {
-        RolesService::default().require_permission_in(tx, actor_id, self).await
-    }
-
-    /// Locks one supporting assignment and permission mapping until the caller's transaction ends.
-    ///
-    /// Returns `false` if the account has no such grant. Proceed with the
-    /// protected write only on `true`, using the same transaction.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error if the grant cannot be locked.
-    pub async fn lock_in(self, tx: &mut AnyTransaction<'_>, actor_id: Ulid) -> laravel::Result<bool> {
-        RolesService::default().lock_permission_in(tx, actor_id, self).await
     }
 
     /// Adds this declaration to the host's catalog during provider configuration.
