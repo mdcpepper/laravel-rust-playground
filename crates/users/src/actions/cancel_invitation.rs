@@ -18,6 +18,18 @@ pub struct CancelInvitationAction<I = DatabaseInvitationRepository> {
 impl<I: InvitationRepository> CancelInvitationAction<I> {
     /// Locks the inviter's grant and releases the pending account in the caller's transaction.
     ///
+    /// The permit identifies the reservation. A caller cannot substitute a different account.
+    ///
+    /// ```compile_fail,E0061
+    /// # use laravel::{db::AnyTransaction, str::Ulid};
+    /// # use roles::Permit;
+    /// # use users::{CancelInvitation, CancelInvitationAction};
+    /// # async fn cancel(action: &CancelInvitationAction, permit: &Permit<CancelInvitation>,
+    /// #                 tx: &mut AnyTransaction<'_>, other: Ulid) -> laravel::Result<()> {
+    /// action.execute(permit, tx, other).await
+    /// # }
+    /// ```
+    ///
     /// # Errors
     ///
     /// Returns 403 for lost authority or another inviter, 404 for a retired reservation,

@@ -29,7 +29,7 @@ use crate::{
 use super::{
     UsersRepository,
     database::timestamp,
-    reservations::{PendingInvitation, ResendAuthorizedInvitation},
+    reservations::{ReleasableReservation, ResendAuthorizedInvitation},
 };
 
 /// Fields required to reserve a new account for an invitation.
@@ -287,7 +287,7 @@ impl InvitationRepository for DatabaseInvitationRepository {
         &self,
         permit: WritePermit<'tx, 'conn, 'request, CancelInvitation>,
     ) -> laravel::Result<()> {
-        PendingInvitation::cancel_owned(permit).await
+        ReleasableReservation::for_cancellation(permit).await?.release().await
     }
 
     async fn resend<'tx, 'conn>(&self, invitation: ResendAuthorizedInvitation<'tx, 'conn>) -> laravel::Result<()> {

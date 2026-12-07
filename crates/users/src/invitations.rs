@@ -50,7 +50,7 @@ use crate::{
 /// this one, Ben gets `403` and the invitation stays pending. If Alice makes
 /// the request while the invitation is live and she still holds the grant,
 /// the database writer can release it. That writer holds the checked
-/// transaction and invitation ID, so its final `cancel()` takes no arguments.
+/// transaction and invitation ID, so its final `release()` takes no arguments.
 ///
 /// [Creating an invitation](InviteUsers) uses the same permission key, but its permit
 /// carries only the inviter's ID. Rust rejects an attempt to pass that

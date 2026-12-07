@@ -13,7 +13,7 @@ use crate::{
 
 /// Original delivery address, deadline and approved powers read under the reservation lock.
 #[derive(Debug)]
-pub(super) struct PendingInvitation<'tx, 'conn> {
+struct PendingInvitation<'tx, 'conn> {
     /// Transaction holding the pending account and invitation locks.
     tx: &'tx mut AnyTransaction<'conn>,
 
@@ -31,30 +31,6 @@ pub(super) struct PendingInvitation<'tx, 'conn> {
 }
 
 impl<'tx, 'conn> PendingInvitation<'tx, 'conn> {
-    /// Withdraws the locked reservation owned by the authorized inviter.
-    ///
-    /// # Errors
-    ///
-    /// Returns 403 for lost authority or another owner, 404 for a retired reservation, or a storage error.
-    pub(super) async fn cancel_owned(permit: WritePermit<'tx, 'conn, '_, CancelInvitation>) -> laravel::Result<()> {
-        let (tx, target) = permit.into_parts()?;
-
-        Self::lock(tx, target).await?.cancel().await
-    }
-
-    /// Releases this pending account using the transaction that locked it.
-    ///
-    /// # Errors
-    ///
-    /// Propagates a failed release.
-    async fn cancel(self) -> laravel::Result<()> {
-        release_pending_reservation(
-            &mut *postgres_transaction(self.tx)?.native().await?,
-            &self.id.to_string(),
-        )
-        .await
-    }
-
     /// Locks the pending account and invitation, then checks expiry and ownership.
     ///
     /// # Errors
@@ -180,50 +156,76 @@ impl<'tx, 'conn> ResendAuthorizedInvitation<'tx, 'conn> {
     }
 }
 
-/// Locks a matching pending account and its invitation before reading the clock.
-/// Deleting the account cascades to its invitation, delivery lease and role assignments.
-/// The caller keeps the locks until the replacement commits or rolls back.
-///
-/// # Errors
-///
-/// Returns an error if the reservation cannot be locked or released.
-pub(super) async fn release_expired_reservation(tx: &mut AnyTransaction<'_>, email: &UserEmail) -> laravel::Result<()> {
-    let mut connection = postgres_transaction(tx)?.native().await?;
+/// A pending account checked for cancellation or expiry in the transaction holding its locks.
+pub(super) struct ReleasableReservation<'tx, 'conn> {
+    /// Transaction holding both the account and invitation locks.
+    tx: &'tx mut AnyTransaction<'conn>,
 
-    let reservation = sqlx::query_file!("database/queries/lock_pending_reservation.sql", email.as_str())
-        .fetch_optional(&mut *connection)
-        .await?;
-
-    if let Some(reservation) = reservation
-        && reservation.expires_at <= timestamp(laravel::now().timestamp())?
-    {
-        release_pending_reservation(&mut connection, &reservation.id).await?;
-    }
-
-    Ok(())
+    /// Database key of the checked pending account.
+    id: String,
 }
 
-/// Deletes a locked pending account and cascades to its invitation, queued mail and grants.
-/// The caller checks the reason for release while holding both row locks.
-///
-/// # Errors
-///
-/// Returns a storage error or 404 if the matching account could not be removed.
-async fn release_pending_reservation(connection: &mut sqlx::PgConnection, id: &str) -> laravel::Result<()> {
-    let released = sqlx::query_file!("database/queries/release_pending_reservation.sql", id)
-        .execute(connection)
-        .await?;
+impl<'tx, 'conn> ReleasableReservation<'tx, 'conn> {
+    /// Checks ownership and the live deadline under the inviter's locked cancellation grant.
+    ///
+    /// # Errors
+    ///
+    /// Returns 403 for another owner, 404 for a retired invitation, or a permit or storage error.
+    pub(super) async fn for_cancellation(
+        permit: WritePermit<'tx, 'conn, '_, CancelInvitation>,
+    ) -> laravel::Result<Self> {
+        let (tx, target) = permit.into_parts()?;
+        let invitation = PendingInvitation::lock(tx, target).await?;
 
-    if released.rows_affected() == 0 {
-        return Err(laravel::abort(404));
+        Ok(Self {
+            tx: invitation.tx,
+            id: invitation.id.to_string(),
+        })
     }
 
-    Ok(())
+    /// Locks the matching pending account and invitation, then checks their deadline.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage and timestamp conversion errors.
+    pub(super) async fn expired(
+        tx: &'tx mut AnyTransaction<'conn>,
+        email: &UserEmail,
+    ) -> laravel::Result<Option<Self>> {
+        let reservation = sqlx::query_file!("database/queries/lock_pending_reservation.sql", email.as_str())
+            .fetch_optional(&mut *postgres_transaction(tx)?.native().await?)
+            .await?;
+
+        if let Some(reservation) = reservation
+            && reservation.expires_at <= timestamp(laravel::now().timestamp())?
+        {
+            return Ok(Some(Self { tx, id: reservation.id }));
+        }
+
+        Ok(None)
+    }
+
+    /// Deletes this account, cascading to its invitation, queued delivery and role assignments.
+    ///
+    /// # Errors
+    ///
+    /// Returns a storage error or 404 if the matching account could not be removed.
+    pub(super) async fn release(self) -> laravel::Result<()> {
+        let released = sqlx::query_file!("database/queries/release_pending_reservation.sql", self.id)
+            .execute(&mut *postgres_transaction(self.tx)?.native().await?)
+            .await?;
+
+        if released.rows_affected() == 0 {
+            return Err(laravel::abort(404));
+        }
+
+        Ok(())
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::PendingInvitation;
+    use super::{PendingInvitation, ReleasableReservation};
 
     /// A reservation lock alone cannot rotate the invitation code.
     #[test]
@@ -240,12 +242,12 @@ mod tests {
 
     /// The only argument to the release is the writer holding the checked transaction and target.
     #[test]
-    fn cancellation_consumes_only_the_locked_invitation() {
-        fn accepts_locked_invitation<F: Future<Output = laravel::Result<()>>>(
-            _: impl FnOnce(PendingInvitation<'static, 'static>) -> F,
+    fn release_consumes_only_the_checked_reservation() {
+        fn accepts_checked_reservation<F: Future<Output = laravel::Result<()>>>(
+            _: impl FnOnce(ReleasableReservation<'static, 'static>) -> F,
         ) {
         }
 
-        accepts_locked_invitation(PendingInvitation::cancel);
+        accepts_checked_reservation(ReleasableReservation::release);
     }
 }

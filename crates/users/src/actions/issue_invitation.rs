@@ -283,6 +283,13 @@ mod tests {
             })
             .await?;
 
+            let deliver_at = laravel::now().timestamp();
+
+            let queued_code = db::table("invitations")
+                .value::<String>("encrypted_code")
+                .await?
+                .ok_or_else(|| laravel::Error::msg("expected a queued invitation code"))?;
+
             app.travel(48.hours());
 
             let failure = "Invitation storage unavailable";
@@ -318,9 +325,16 @@ mod tests {
 
             app.assert_database_has(
                 "invitations",
-                json!({"user_id": original.id, "email": "blocked@example.test"}),
+                json!({"user_id": original.id, "email": "blocked@example.test", "encrypted_code": queued_code}),
             )
             .await;
+
+            assert_eq!(
+                db::table("invitations")
+                    .value::<laravel::time::Timestamp>("deliver_at")
+                    .await?,
+                Some(deliver_at)
+            );
 
             Ok(())
         })

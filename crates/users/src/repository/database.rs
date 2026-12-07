@@ -13,7 +13,7 @@ use roles::ReadPermit;
 
 use crate::{ListUsers, NewAccount, UserData, UsersPage};
 
-use super::{UsersRepository, reservations::release_expired_reservation};
+use super::{UsersRepository, reservations::ReleasableReservation};
 
 /// Number of users requested per page.
 const PER_PAGE: u64 = 15;
@@ -26,7 +26,9 @@ impl UsersRepository for DatabaseUsersRepository {
     async fn create(&self, tx: &mut AnyTransaction<'_>, account: NewAccount) -> laravel::Result<UserData> {
         let id = laravel::str::ulid();
 
-        release_expired_reservation(tx, &account.email).await?;
+        if let Some(expired) = ReleasableReservation::expired(tx, &account.email).await? {
+            expired.release().await?;
+        }
 
         let tx = postgres_transaction(tx)?;
 
