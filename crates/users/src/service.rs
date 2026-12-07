@@ -4,17 +4,17 @@ use laravel::{
     db::{self, AnyTransaction},
     hash::PasswordHash,
     model::FillValue,
-    time::ToSpan,
-    validation::Validate,
 };
 
-use roles::{InvitationRoles, Permit, RoleKey};
+use roles::{InvitationRoles, Permit, ReadPermit, RoleKey, WritePermit};
 
 use crate::{
     AccountPassword, CancelInvitation, InviteUsers, ListUsers, NewAccount, ResendInvitation, UserData, UserEmail,
     UserName, UsersPage,
-    invitations::{Delivery, token_hash},
-    repository::{DatabaseInvitationRepository, DatabaseUsersRepository, InvitationRepository, UsersRepository},
+    invitations::{InvitationAcceptance, token_hash},
+    repository::{
+        DatabaseInvitationRepository, DatabaseUsersRepository, InvitationRepository, PendingInvitation, UsersRepository,
+    },
 };
 
 #[cfg(test)]
@@ -48,35 +48,6 @@ pub struct Service<R, I> {
 
     /// Storage for invitation acceptance and delivery.
     invitations: I,
-}
-
-/// Approved directory page and the transaction that rechecked its reader's permission.
-#[derive(Debug)]
-pub struct DirectoryRead<'tx, 'conn> {
-    /// Transaction that opened the read.
-    tx: &'tx mut AnyTransaction<'conn>,
-
-    /// Approved page number after clamping.
-    page: u64,
-}
-
-impl<'tx, 'conn> DirectoryRead<'tx, 'conn> {
-    /// Gives storage the approved query and its transaction.
-    pub(crate) fn into_parts(self) -> (&'tx mut AnyTransaction<'conn>, u64) {
-        (self.tx, self.page)
-    }
-}
-
-/// Fields required to reserve a new account for an invitation.
-#[derive(Validate)]
-struct InvitationDetails {
-    /// The invitee's display name.
-    #[validate(required, max_length(255), not_regex(r"\x00"))]
-    name: UserName,
-
-    /// The address that receives the invitation.
-    #[validate(required, email, max_length(254))]
-    email: UserEmail,
 }
 
 impl<R: UsersRepository, I: InvitationRepository> Service<R, I> {
@@ -175,41 +146,11 @@ impl<R: UsersRepository, I: InvitationRepository> Service<R, I> {
         details: laravel::Result<(UserName, UserEmail)>,
     ) -> laravel::Result<(UserData, Vec<RoleKey>)> {
         db::transaction(async |tx| {
-            let roles = match grants {
-                Some(grants) => {
-                    permit.require_in(tx).await?;
-                    Some(InvitationRoles::approve(tx, grants).await?)
-                }
-                None => None,
-            };
+            let (issue, user) = self.reserve_invitation(tx, permit, grants, details).await?;
 
-            let inviter_id = *permit.lock_in(tx).await?;
+            let requested_roles = issue.requested_roles();
 
-            let (name, email) = details?;
-
-            let details = InvitationDetails {
-                name: name.as_str().trim().into(),
-                email: email.as_str().trim().into(),
-            };
-
-            details.validate().await?;
-
-            let account = NewAccount {
-                name: details.name,
-                email: details.email,
-                password: "!".into(),
-            };
-
-            let user = self.create_account(tx, account).await?;
-
-            let now = laravel::now().timestamp();
-            let delivery = Delivery::new(&user.email, now.checked_add(48.hours())?)?;
-
-            let requested_roles = roles.iter().flat_map(InvitationRoles::requested).cloned().collect();
-
-            self.invitations
-                .issue(tx, user.id, inviter_id, &delivery, roles, now)
-                .await?;
+            self.invitations.issue(issue).await?;
 
             Ok((user, requested_roles))
         })
@@ -223,7 +164,7 @@ impl<R: UsersRepository, I: InvitationRepository> Service<R, I> {
     /// Returns 403 if the actor has lost invitation authority or another inviter owns the
     /// reservation, 404 if it is no longer pending and live, or a storage error.
     pub async fn cancel_invitation(&self, permit: &Permit<CancelInvitation>) -> laravel::Result<()> {
-        db::transaction(async |tx| self.invitations.cancel(tx, permit).await).await
+        db::transaction(async |tx| self.invitations.cancel(WritePermit::lock(permit, tx).await?).await).await
     }
 
     /// Rechecks ownership, grant authority and the original powers before rotating the code.
@@ -240,7 +181,12 @@ impl<R: UsersRepository, I: InvitationRepository> Service<R, I> {
         permit: &Permit<ResendInvitation>,
         input: laravel::Result<()>,
     ) -> laravel::Result<()> {
-        db::transaction(async |tx| self.invitations.resend(tx, permit, input).await).await
+        db::transaction(async |tx| {
+            let invitation = PendingInvitation::authorize_resend(tx, permit).await?;
+            input?;
+            self.invitations.resend(invitation).await
+        })
+        .await
     }
 
     /// Activates the pending account using the code sent to its original email.
@@ -258,7 +204,11 @@ impl<R: UsersRepository, I: InvitationRepository> Service<R, I> {
         let password = FillValue::<PasswordHash>::fill(password).await?;
         let digest = token_hash(token);
 
-        db::transaction(async |tx| self.invitations.accept(tx, &digest, &password).await).await
+        db::transaction(async |tx| {
+            let acceptance = InvitationAcceptance::prepare(tx, digest).await?;
+            self.invitations.accept(acceptance, &password).await
+        })
+        .await
     }
 
     /// Claims and sends up to 100 due invitations, one at a time.
@@ -347,9 +297,7 @@ impl<R: UsersRepository, I: InvitationRepository> Service<R, I> {
         permit: &Permit<ListUsers>,
         tx: &'tx mut AnyTransaction<'_>,
     ) -> laravel::Result<UsersPage<'tx>> {
-        let page = permit.require_in(tx).await?.query.page();
-
-        self.repository.list(DirectoryRead { tx, page }).await
+        self.repository.list(ReadPermit::check(permit, tx).await?).await
     }
 }
 
@@ -382,7 +330,6 @@ mod tests {
         http::handlers::{
             invitation_acceptances::InvitationAcceptances, invitations::Invitations, registrations::Registrations,
         },
-        invitations::token_hash,
         repository::{
             DatabaseInvitationRepository, DatabaseUsersRepository, MockInvitationRepository, MockUsersRepository,
         },
@@ -476,7 +423,7 @@ mod tests {
             invitations
                 .expect_issue()
                 .once()
-                .return_once(move |_, _, _, _, _, _| Err(laravel::Error::msg(failure)));
+                .return_once(move |_| Err(laravel::Error::msg(failure)));
 
             app.swap(Service {
                 repository: DatabaseUsersRepository,
@@ -512,7 +459,31 @@ mod tests {
     /// A storage failure during acceptance propagates to the guest.
     #[laravel::test(app = mock_invitations_app)]
     async fn invitation_acceptance_propagates_a_repository_error(app: Application) -> laravel::Result<()> {
-        let token = "issued-code";
+        let inviter = User::factory().create().await?;
+
+        assign_reader(&inviter).await?;
+
+        db::table("role_permissions")
+            .insert(db::values! { role: "reader", permission: InviteUsers::PERMISSION.key() })
+            .await?;
+
+        with_actor(&app, &inviter, async |_, actor| {
+            let permit = actor.permit::<InviteUsers>(()).await?;
+
+            UsersService::default()
+                .invite(&permit, "Recipient".into(), "recipient@example.test".into())
+                .await?;
+
+            Ok(())
+        })
+        .await?;
+
+        let encrypted = db::table("invitations")
+            .value::<String>("encrypted_code")
+            .await?
+            .ok_or_else(|| laravel::Error::msg("expected the pending invitation"))?;
+
+        let token = laravel::crypt::decrypt_string(&encrypted)?;
 
         let failure = "Invitation storage unavailable";
 
@@ -520,9 +491,8 @@ mod tests {
 
         invitations
             .expect_accept()
-            .withf(move |_, digest, _| digest == token_hash(token))
             .once()
-            .return_once(move |_, _, _| Err(laravel::Error::msg(failure)));
+            .return_once(move |_, _| Err(laravel::Error::msg(failure)));
 
         app.swap(Service {
             repository: DatabaseUsersRepository,
@@ -535,7 +505,52 @@ mod tests {
             .assert_status(500)
             .assert_json_path("message", failure);
 
+        app.assert_database_has("invitations", json!({ "encrypted_code": encrypted }))
+            .await;
+
+        app.assert_database_has(
+            "users",
+            json!({ "email": "recipient@example.test", "invitation_accepted_at": null }),
+        )
+        .await;
+
         Ok(())
+    }
+
+    /// A revoked request permit is denied before the mock repository receives a directory read.
+    #[laravel::test(app = mock_accounts_app)]
+    async fn revoking_directory_access_prevents_a_mock_read(app: Application) -> laravel::Result<()> {
+        let reader = User::factory().create().await?;
+
+        assign_reader(&reader).await?;
+
+        let mut repository = MockUsersRepository::new();
+        repository.expect_page().never();
+
+        app.swap(Service {
+            repository,
+            invitations: DatabaseInvitationRepository,
+        });
+
+        with_actor(&app, &reader, async |app, actor| {
+            let permit = actor.permit::<ListUsers>(ListUsers { page: 1 }).await?;
+            let service = app.resolve::<MockAccounts>().await;
+
+            db::transaction(async |tx| {
+                db::table("user_roles")
+                    .filter(db::col("user_id").eq(actor.user().id))
+                    .delete()
+                    .await?;
+
+                let error = service.list_users(&permit, tx).await.err().map(|error| error.status());
+
+                assert_eq!(error, Some(laravel::http::StatusCode::FORBIDDEN));
+
+                Ok(())
+            })
+            .await
+        })
+        .await
     }
 
     /// Reads the second page directly from the service after filling the first page.

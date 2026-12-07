@@ -129,12 +129,12 @@ async fn requested_role(request: laravel::Result<Request>) -> laravel::Result<Re
 /// Exercises the grant handler when the repository fails.
 #[cfg(test)]
 mod tests {
-    use laravel::{prelude::route, testing::prelude::*};
+    use laravel::{db, prelude::route, testing::prelude::*};
 
     use crate::{
         repository::MockRolesRepository,
         service::Service,
-        testing::{TestAccount, mock_roles_app},
+        testing::{TestAccount, allow_role_grants, mock_roles_app},
     };
 
     /// A failed repository write returns an error without an assignment in the response.
@@ -142,21 +142,31 @@ mod tests {
     async fn a_grant_error_fails_the_response(app: Application) -> laravel::Result<()> {
         type RoleGrants = super::RoleGrants<TestAccount, Service<MockRolesRepository>>;
 
-        let actor = TestAccount::new();
-        let recipient = TestAccount::new();
+        let actor = TestAccount::persist().await?;
+        let recipient = TestAccount::persist().await?;
+
+        allow_role_grants("coordinators").await?;
+
+        db::table("role_grant_rules")
+            .insert(db::values! {source: "coordinators", target: "reviewers"})
+            .await?;
+
+        db::table("user_roles")
+            .insert(db::values! {user_id: actor.id, role: "coordinators"})
+            .await?;
 
         let mut repository = MockRolesRepository::new();
 
         repository
-            .expect_authorize_and_grant()
+            .expect_grant()
             .once()
-            .return_once(|_, _, _, _| Err(laravel::Error::msg("role grant failed")));
+            .return_once(|_| Err(laravel::Error::msg("role grant failed")));
 
         app.swap(Service { repository });
 
         app.post(route!(RoleGrants::store, recipient.id)?)
             .acting_as(&actor)
-            .json(json!({ "role": "auditor" }))
+            .json(json!({ "role": "reviewers" }))
             .await
             .assert_status(500)
             .assert_json_missing_path("role");

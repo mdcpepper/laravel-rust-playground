@@ -1,47 +1,78 @@
 //! PostgreSQL account locks and assignment deletion for role revocation.
 
-use laravel::{db::Transaction, str::Ulid};
 use sqlx::Postgres;
 
-use super::super::permissions;
+use laravel::{
+    db::{AnyTransaction, Transaction},
+    str::Ulid,
+};
+
+use kernel::database::postgres_transaction;
+
 use crate::{Permit, RevokeRole, RoleKey};
 
-/// Removes the approved assignment after locking both accounts in ID order and the actor's `roles.manage` grant.
-///
-/// # Errors
-///
-/// Returns 403 for lost authority, 404 for a missing account or role, or a storage error.
-pub(in crate::repository::postgres) async fn revoke(
-    tx: &mut Transaction<'_, Postgres>,
-    permit: &Permit<RevokeRole>,
-) -> laravel::Result<()> {
-    let target = permit.target()?;
+use super::super::permissions;
 
-    let recipient_exists = lock_accounts(tx, target.actor_id, target.recipient_id).await?;
+/// The approved assignment and transaction holding both account locks and the management grant.
+#[derive(Debug)]
+pub struct LockedRevocation<'tx, 'conn, 'request> {
+    /// Transaction holding the locks.
+    tx: &'tx mut Transaction<'conn, Postgres>,
 
-    permissions::lock_permit(tx, permit).await?;
+    /// Assignment selected by the authenticated request.
+    target: &'request RevokeRole,
+}
 
-    if !recipient_exists {
-        return Err(laravel::abort(404));
+impl<'tx, 'conn, 'request> LockedRevocation<'tx, 'conn, 'request> {
+    /// Locks both accounts in ID order before locking the actor's management grant.
+    ///
+    /// # Errors
+    ///
+    /// Returns 403 for lost authority, 404 for a missing recipient, or a storage error.
+    pub(crate) async fn lock(
+        tx: &'tx mut AnyTransaction<'conn>,
+        permit: &'request Permit<RevokeRole>,
+    ) -> laravel::Result<Self> {
+        let tx = postgres_transaction(tx)?;
+        let target = permit.target()?;
+
+        let recipient_exists = lock_accounts(tx, target.actor_id, target.recipient_id).await?;
+
+        permissions::lock_permit(tx, permit).await?;
+
+        if !recipient_exists {
+            return Err(laravel::abort(404));
+        }
+
+        Ok(Self { tx, target })
     }
 
-    let exists = sqlx::query_file_scalar!("database/queries/find_role.sql", target.role.as_str())
-        .fetch_optional(&mut *tx.native().await?)
+    /// Removes the approved assignment through the locked transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns 404 for a missing role or a storage error.
+    pub(in crate::repository::postgres) async fn revoke(self) -> laravel::Result<()> {
+        let Self { tx, target } = self;
+
+        let exists = sqlx::query_file_scalar!("database/queries/find_role.sql", target.role.as_str())
+            .fetch_optional(&mut *tx.native().await?)
+            .await?;
+
+        if exists.is_none() {
+            return Err(laravel::abort(404));
+        }
+
+        sqlx::query_file!(
+            "database/queries/revoke_role.sql",
+            target.recipient_id.to_string(),
+            target.role.as_str()
+        )
+        .execute(&mut *tx.native().await?)
         .await?;
 
-    if exists.is_none() {
-        return Err(laravel::abort(404));
+        Ok(())
     }
-
-    sqlx::query_file!(
-        "database/queries/revoke_role.sql",
-        target.recipient_id.to_string(),
-        target.role.as_str()
-    )
-    .execute(&mut *tx.native().await?)
-    .await?;
-
-    Ok(())
 }
 
 /// Locks the actor and recipient in ID order and reports whether the recipient exists.

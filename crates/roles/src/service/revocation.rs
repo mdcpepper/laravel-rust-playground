@@ -3,7 +3,10 @@
 use laravel::db::AnyTransaction;
 
 use super::Service;
-use crate::{Permit, RevokeRole, repository::RolesRepository};
+use crate::{
+    Permit, RevokeRole,
+    repository::{LockedRevocation, RolesRepository},
+};
 
 impl<R: RolesRepository> Service<R> {
     /// Removes the approved assignment in the caller's transaction. An absent
@@ -14,7 +17,7 @@ impl<R: RolesRepository> Service<R> {
     /// Returns 403 for lost management authority, 404 for a missing account or role,
     /// or a database error.
     pub async fn revoke_role(&self, permit: &Permit<RevokeRole>, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-        self.repository.revoke(tx, permit).await
+        self.repository.revoke(LockedRevocation::lock(tx, permit).await?).await
     }
 }
 

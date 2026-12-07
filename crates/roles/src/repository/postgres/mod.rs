@@ -17,11 +17,15 @@ pub(crate) mod assignments;
 mod definitions;
 mod permissions;
 
-use assignments::{grants, revocation};
+pub(crate) use assignments::{
+    grants::{GrantableRolesRead, LockedGrant},
+    revocation::LockedRevocation,
+};
+pub(crate) use definitions::LockedRoleEdit;
 
 use crate::{
-    EditRole, ManageRoles, Permission, Permit, RevokeRole, RoleGrantData,
-    data::{RequestedRole, RoleChanges, RoleDefinition},
+    ManageRoles, Permission, ReadPermit, RoleGrantData, WritePermit,
+    data::{RoleChanges, RoleDefinition},
 };
 
 use super::RolesRepository;
@@ -36,38 +40,45 @@ pub struct DatabaseRolesRepository;
 )]
 #[cfg_attr(test, mockall::automock)]
 impl RolesRepository for DatabaseRolesRepository {
-    async fn definitions<'conn>(&self, tx: &mut AnyTransaction<'conn>) -> laravel::Result<Vec<RoleDefinition>> {
+    async fn definitions<'tx, 'conn, 'request>(
+        &self,
+        read: ReadPermit<'tx, 'conn, 'request, ManageRoles>,
+    ) -> laravel::Result<Vec<RoleDefinition>> {
+        let (tx, _) = read.into_parts()?;
+
         definitions::list(postgres_transaction(tx)?).await
     }
 
-    async fn grantable_roles<'conn>(
+    async fn grantable_roles<'tx, 'conn>(
         &self,
-        tx: &mut AnyTransaction<'conn>,
-        actor_id: Ulid,
+        read: GrantableRolesRead<'tx, 'conn>,
     ) -> laravel::Result<Vec<RoleDefinition>> {
-        grants::grantable_roles(postgres_transaction(tx)?, actor_id).await
+        read.list().await
     }
 
-    async fn create<'conn>(
+    async fn create<'tx, 'conn, 'request>(
         &self,
-        tx: &mut AnyTransaction<'conn>,
-        permit: &Permit<ManageRoles>,
+        write: WritePermit<'tx, 'conn, 'request, ManageRoles>,
         role: laravel::Result<RoleDefinition>,
     ) -> laravel::Result<RoleDefinition> {
-        definitions::create_with_permit(postgres_transaction(tx)?, permit, role).await
+        let (tx, _) = write.into_parts()?;
+
+        definitions::create(postgres_transaction(tx)?, role?).await
     }
 
-    async fn edit<'conn>(
+    async fn edit<'tx, 'conn, 'request>(
         &self,
-        tx: &mut AnyTransaction<'conn>,
-        permit: &Permit<EditRole>,
+        edit: LockedRoleEdit<'tx, 'conn, 'request>,
         changes: laravel::Result<RoleChanges>,
     ) -> laravel::Result<RoleDefinition> {
-        definitions::edit(postgres_transaction(tx)?, permit, changes).await
+        edit.apply(changes).await
     }
 
-    async fn revoke<'conn>(&self, tx: &mut AnyTransaction<'conn>, permit: &Permit<RevokeRole>) -> laravel::Result<()> {
-        revocation::revoke(postgres_transaction(tx)?, permit).await
+    async fn revoke<'tx, 'conn, 'request>(
+        &self,
+        revoke: LockedRevocation<'tx, 'conn, 'request>,
+    ) -> laravel::Result<()> {
+        revoke.revoke().await
     }
 
     async fn permissions<'conn>(
@@ -87,13 +98,7 @@ impl RolesRepository for DatabaseRolesRepository {
         permissions::lock(postgres_transaction(tx)?, actor_id, permission).await
     }
 
-    async fn authorize_and_grant<'conn>(
-        &self,
-        tx: &mut AnyTransaction<'conn>,
-        actor_id: Ulid,
-        recipient: laravel::Result<Ulid>,
-        role: laravel::Result<RequestedRole>,
-    ) -> laravel::Result<RoleGrantData> {
-        grants::authorize_and_grant(postgres_transaction(tx)?, actor_id, recipient, role).await
+    async fn grant<'tx, 'conn>(&self, grant: LockedGrant<'tx, 'conn>) -> laravel::Result<RoleGrantData> {
+        grant.insert().await
     }
 }

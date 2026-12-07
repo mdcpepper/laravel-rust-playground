@@ -1,11 +1,15 @@
 //! The role catalog and transactional changes to definitions, permission mappings and grant rules.
 
-use laravel::{db::Transaction, validation::Sometimes};
+use kernel::database::postgres_transaction;
+use laravel::{
+    db::{AnyTransaction, Transaction},
+    validation::Sometimes,
+};
 use sqlx::Postgres;
 
 use super::permissions;
 use crate::{
-    EditRole, ManageRoles, PermissionCatalog, Permit, RoleKey,
+    EditRole, PermissionCatalog, Permit, RoleKey,
     data::{RoleChanges, RoleDefinition},
 };
 
@@ -20,21 +24,6 @@ pub(super) async fn list(tx: &mut Transaction<'_, Postgres>) -> laravel::Result<
             .fetch_all(&mut *tx.native().await?)
             .await?,
     )
-}
-
-/// Locks the actor's `roles.manage` grant before reporting input errors or inserting the role.
-///
-/// # Errors
-///
-/// Returns 403 for lost authority, a field error or a storage error.
-pub(super) async fn create_with_permit(
-    tx: &mut Transaction<'_, Postgres>,
-    permit: &Permit<ManageRoles>,
-    role: laravel::Result<RoleDefinition>,
-) -> laravel::Result<RoleDefinition> {
-    permissions::lock_permit(tx, permit).await?;
-
-    create(tx, role?).await
 }
 
 /// Inserts an unassigned role with its permissions and grant rules.
@@ -73,59 +62,80 @@ pub(super) async fn create(
     Ok(role)
 }
 
-/// Locks the definition before the actor's `roles.manage` grant because the edit may remove that very grant.
-///
-/// # Errors
-///
-/// Returns 403 for lost authority or 404 for an unknown role before reporting field errors.
-/// A storage error aborts the edit.
-pub(super) async fn edit(
-    tx: &mut Transaction<'_, Postgres>,
-    permit: &Permit<EditRole>,
-    changes: laravel::Result<RoleChanges>,
-) -> laravel::Result<RoleDefinition> {
-    let approved = permit.target()?;
-    let key = &approved.role;
+/// Role definition and transaction holding its row and the actor's management grant.
+#[derive(Debug)]
+pub struct LockedRoleEdit<'tx, 'conn, 'request> {
+    /// Transaction holding both locks.
+    tx: &'tx mut Transaction<'conn, Postgres>,
 
-    let target = sqlx::query_file_scalar!("database/queries/lock_role.sql", key.as_str())
-        .fetch_optional(&mut *tx.native().await?)
-        .await?;
+    /// Role key from the request permit.
+    key: &'request RoleKey,
+}
 
-    permissions::lock_permit(tx, permit).await?;
+impl<'tx, 'conn, 'request> LockedRoleEdit<'tx, 'conn, 'request> {
+    /// Locks the definition before the grant because the edit can remove its own grant.
+    ///
+    /// # Errors
+    ///
+    /// Returns 403 for lost authority, 404 for an unknown role, or a storage error.
+    pub(crate) async fn lock(
+        tx: &'tx mut AnyTransaction<'conn>,
+        permit: &'request Permit<EditRole>,
+    ) -> laravel::Result<Self> {
+        let tx = postgres_transaction(tx)?;
 
-    if target.is_none() {
-        return Err(laravel::abort(404));
-    }
+        let key = &permit.target()?.role;
 
-    let mut changes = changes?;
-
-    if let Sometimes::Present(name) = &changes.name {
-        RoleDefinition::validate_name(name)?;
-    }
-
-    if let Sometimes::Present(keys) = changes.permissions {
-        changes.permissions = Sometimes::Present(laravel::config().section::<PermissionCatalog>().select(keys)?);
-    }
-
-    if let Some(name) = changes.name.present() {
-        sqlx::query_file!("database/queries/rename_role.sql", key.as_str(), name)
-            .execute(&mut *tx.native().await?)
+        let target = sqlx::query_file_scalar!("database/queries/lock_role.sql", key.as_str())
+            .fetch_optional(&mut *tx.native().await?)
             .await?;
+
+        permissions::lock_permit(tx, permit).await?;
+
+        if target.is_none() {
+            return Err(laravel::abort(404));
+        }
+
+        Ok(Self { tx, key })
     }
 
-    if let Some(permissions) = changes.permissions.present() {
-        set_permissions(tx, key, permissions).await?;
-    }
+    /// Applies the supplied changes to the locked role.
+    ///
+    /// # Errors
+    ///
+    /// Returns a field error or a storage error.
+    pub(super) async fn apply(self, changes: laravel::Result<RoleChanges>) -> laravel::Result<RoleDefinition> {
+        let Self { tx, key } = self;
+        let mut changes = changes?;
 
-    if let Some(targets) = changes.grantable_roles.present() {
-        set_grant_rules(tx, key, targets).await?;
-    }
+        if let Sometimes::Present(name) = &changes.name {
+            RoleDefinition::validate_name(name)?;
+        }
 
-    Ok(
-        sqlx::query_file_as!(RoleDefinition, "database/queries/role_definitions.sql", key.as_str())
-            .fetch_one(&mut *tx.native().await?)
-            .await?,
-    )
+        if let Sometimes::Present(keys) = changes.permissions {
+            changes.permissions = Sometimes::Present(laravel::config().section::<PermissionCatalog>().select(keys)?);
+        }
+
+        if let Some(name) = changes.name.present() {
+            sqlx::query_file!("database/queries/rename_role.sql", key.as_str(), name)
+                .execute(&mut *tx.native().await?)
+                .await?;
+        }
+
+        if let Some(permissions) = changes.permissions.present() {
+            set_permissions(tx, key, permissions).await?;
+        }
+
+        if let Some(targets) = changes.grantable_roles.present() {
+            set_grant_rules(tx, key, targets).await?;
+        }
+
+        Ok(
+            sqlx::query_file_as!(RoleDefinition, "database/queries/role_definitions.sql", key.as_str())
+                .fetch_one(&mut *tx.native().await?)
+                .await?,
+        )
+    }
 }
 
 /// Replaces a role's selection, retaining unchanged mappings that may support concurrent writes.

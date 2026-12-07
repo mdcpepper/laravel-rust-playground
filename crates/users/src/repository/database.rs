@@ -10,9 +10,9 @@ use laravel::{
 };
 use sqlx::types::time::{OffsetDateTime, PrimitiveDateTime};
 
-use crate::service::DirectoryRead;
+use roles::ReadPermit;
 
-use crate::{NewAccount, UserData, UsersPage};
+use crate::{ListUsers, NewAccount, UserData, UsersPage};
 
 use super::{UsersRepository, reservations::release_expired_reservation};
 
@@ -64,8 +64,9 @@ impl UsersRepository for DatabaseUsersRepository {
         }
     }
 
-    async fn list<'tx>(&self, read: DirectoryRead<'tx, '_>) -> laravel::Result<UsersPage<'tx>> {
-        let (tx, current_page) = read.into_parts();
+    async fn list<'tx>(&self, read: ReadPermit<'tx, '_, '_, ListUsers>) -> laravel::Result<UsersPage<'tx>> {
+        let (tx, target) = read.into_parts()?;
+        let current_page = target.query.page();
         let tx = postgres_transaction(tx)?;
 
         let count = sqlx::query_file_scalar!("database/queries/count_users.sql")
@@ -112,7 +113,7 @@ impl UsersRepository for DatabaseUsersRepository {
 /// # Errors
 ///
 /// Returns an error if the connection or timestamp cannot be represented.
-pub(super) fn timestamp(value: Timestamp) -> laravel::Result<PrimitiveDateTime> {
+pub(crate) fn timestamp(value: Timestamp) -> laravel::Result<PrimitiveDateTime> {
     let precision = db::default_connection()?.configuration().time_precision.min(6);
     let step = 10_i128.pow(u32::from(9 - precision));
     let nanos = value.as_nanosecond();

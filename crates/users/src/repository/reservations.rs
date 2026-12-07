@@ -2,7 +2,7 @@
 
 use kernel::database::postgres_transaction;
 use laravel::{db::AnyTransaction, str::Ulid, time::Timestamp};
-use roles::{InvitationApproval, InvitationRoles, Permit};
+use roles::{InvitationApproval, InvitationRoles, Permit, WritePermit};
 use sqlx::types::Json;
 
 use super::database::timestamp;
@@ -12,7 +12,8 @@ use crate::{
 };
 
 /// Original delivery address, deadline and approved powers read under the reservation lock.
-pub(super) struct PendingInvitation<'tx, 'conn> {
+#[derive(Debug)]
+pub struct PendingInvitation<'tx, 'conn> {
     /// Transaction holding the pending account and invitation locks.
     tx: &'tx mut AnyTransaction<'conn>,
     /// Pending account whose code may be replaced.
@@ -33,11 +34,8 @@ impl<'tx, 'conn> PendingInvitation<'tx, 'conn> {
     /// # Errors
     ///
     /// Returns 403 for lost authority or another owner, 404 for a retired reservation, or a storage error.
-    pub(super) async fn cancel_owned(
-        tx: &'tx mut AnyTransaction<'conn>,
-        permit: &Permit<CancelInvitation>,
-    ) -> laravel::Result<()> {
-        let target = permit.lock_in(tx).await?;
+    pub(super) async fn cancel_owned(permit: WritePermit<'tx, 'conn, '_, CancelInvitation>) -> laravel::Result<()> {
+        let (tx, target) = permit.into_parts()?;
 
         Self::lock(tx, target).await?.cancel().await
     }
@@ -61,7 +59,7 @@ impl<'tx, 'conn> PendingInvitation<'tx, 'conn> {
     ///
     /// Returns 403 for lost grant authority, 404 for a retired invitation, 409 for changed
     /// powers, or a storage error. Roleless invitations require only the invitation permission.
-    pub(super) async fn authorize_resend(
+    pub(crate) async fn authorize_resend(
         tx: &'tx mut AnyTransaction<'conn>,
         permit: &Permit<ResendInvitation>,
     ) -> laravel::Result<Self> {

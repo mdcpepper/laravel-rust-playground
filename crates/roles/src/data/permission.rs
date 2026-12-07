@@ -23,17 +23,15 @@ impl Permission {
 
     /// Requires the account to hold this permission in the caller's transaction.
     ///
-    /// Use this for protected reads. It leaves the grant unlocked, so
+    /// Reads PostgreSQL even when the consuming service uses mock storage.
+    /// It leaves the grant unlocked, so
     /// a read already in progress can finish after revocation.
     ///
     /// # Errors
     ///
-    /// Returns 403 for a missing permission. Service resolution, storage and catalog errors propagate.
+    /// Returns 403 for a missing permission. Storage and catalog errors propagate.
     pub async fn require_in(self, tx: &mut AnyTransaction<'_>, actor_id: Ulid) -> laravel::Result<()> {
-        laravel::resolve::<RolesService>()
-            .await?
-            .require_permission_in(tx, actor_id, self)
-            .await
+        RolesService::default().require_permission_in(tx, actor_id, self).await
     }
 
     /// Locks one supporting assignment and permission mapping until the caller's transaction ends.
@@ -43,12 +41,9 @@ impl Permission {
     ///
     /// # Errors
     ///
-    /// Returns a service resolution or storage error.
+    /// Returns a storage error if the grant cannot be locked.
     pub async fn lock_in(self, tx: &mut AnyTransaction<'_>, actor_id: Ulid) -> laravel::Result<bool> {
-        laravel::resolve::<RolesService>()
-            .await?
-            .lock_permission_in(tx, actor_id, self)
-            .await
+        RolesService::default().lock_permission_in(tx, actor_id, self).await
     }
 
     /// Adds this declaration to the host's catalog during provider configuration.

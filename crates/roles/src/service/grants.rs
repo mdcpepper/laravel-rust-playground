@@ -10,7 +10,7 @@ use super::Service;
 use crate::{
     GrantRoles, Permit, RoleGrantData, RoleKey,
     data::{RequestedRole, RoleDefinition},
-    repository::RolesRepository,
+    repository::{GrantableRolesRead, LockedGrant, RolesRepository},
 };
 
 impl<R: RolesRepository> Service<R> {
@@ -19,11 +19,14 @@ impl<R: RolesRepository> Service<R> {
     /// # Errors
     ///
     /// Returns 403 without grant permission, or a permission decoding or storage error.
-    pub(crate) async fn grantable_roles(&self, actor_id: Ulid) -> laravel::Result<Vec<RoleDefinition>> {
+    pub(crate) async fn grantable_roles<U: Authenticatable<Id = Ulid>>(
+        &self,
+        actor: &Authenticated<U>,
+    ) -> laravel::Result<Vec<RoleDefinition>> {
         db::transaction(async |tx| {
-            self.require_permission_in(tx, actor_id, GrantRoles::PERMISSION).await?;
+            let read = GrantableRolesRead::check(tx, actor).await?;
 
-            self.repository.grantable_roles(tx, actor_id).await
+            self.repository.grantable_roles(read).await
         })
         .await
     }
@@ -40,9 +43,9 @@ impl<R: RolesRepository> Service<R> {
         role: laravel::Result<RequestedRole>,
     ) -> laravel::Result<RoleGrantData> {
         db::transaction(async |tx| {
-            self.repository
-                .authorize_and_grant(tx, actor.0.auth_id(), recipient, role)
-                .await
+            let grant = LockedGrant::for_actor(tx, actor, recipient, role).await?;
+
+            self.repository.grant(grant).await
         })
         .await
     }
@@ -119,18 +122,18 @@ impl<R: RolesRepository> Service<R> {
         tx: &mut AnyTransaction<'_>,
         role: RoleKey,
     ) -> laravel::Result<RoleGrantData> {
-        let target = permit.target()?;
-        self.repository
-            .authorize_and_grant(tx, target.actor_id, Ok(target.recipient_id), Ok(role.into()))
-            .await
+        let grant = LockedGrant::for_permit(tx, permit, role).await?;
+
+        self.repository.grant(grant).await
     }
 }
 
 /// Checks grants against current assignments, permissions, and direct rules in PostgreSQL.
 #[cfg(test)]
 mod tests {
-    use laravel::{db, http::StatusCode, routing::Params, testing::prelude::*};
     use sqlx::{Connection, PgConnection, Postgres};
+
+    use laravel::{db, http::StatusCode, routing::Params, testing::prelude::*};
 
     use crate::{
         ActingUser, GrantRoles, RoleKey, RolesService,

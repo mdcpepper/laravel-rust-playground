@@ -23,7 +23,7 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> GrantableRoles<U, Servic
         actor: Authenticated<U>,
         service: Inject<Service<R>>,
     ) -> laravel::Result<Json<Vec<RoleResource>>> {
-        let choices = service.grantable_roles(actor.0.auth_id()).await?;
+        let choices = service.grantable_roles(&actor).await?;
 
         Ok(Json(choices.into_iter().map(RoleResource::from).collect()))
     }

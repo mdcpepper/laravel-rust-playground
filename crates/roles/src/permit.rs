@@ -1,5 +1,7 @@
 //! Issuing policy-checked permits for an authenticated account.
 
+pub(crate) mod transaction;
+
 use std::{fmt, marker::PhantomData, sync::Arc};
 
 use laravel::{
@@ -145,6 +147,8 @@ pub trait Policy: Sized + Send + Sync + 'static {
 /// A concurrent revocation of that grant must wait once the locks are held.
 /// For a protected read, [recheck the permit’s permission](Self::require_in) in the
 /// same transaction. A read already in progress may finish after revocation.
+/// For a repository boundary, pass a [`ReadPermit`](crate::ReadPermit) or
+/// [`WritePermit`](crate::WritePermit) so the operation receives its checked transaction.
 ///
 /// # Why direct issuance fails
 ///

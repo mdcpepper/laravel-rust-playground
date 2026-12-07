@@ -3,9 +3,9 @@
 use laravel::db;
 
 use crate::{
-    EditRole, ManageRoles, Permit,
+    EditRole, ManageRoles, Permit, ReadPermit, WritePermit,
     data::{RoleChanges, RoleDefinition},
-    repository::RolesRepository,
+    repository::{LockedRoleEdit, RolesRepository},
 };
 
 use super::Service;
@@ -18,10 +18,9 @@ impl<R: RolesRepository> Service<R> {
     /// Returns 403 when authority was lost, or a catalog or storage error.
     pub(crate) async fn definitions(&self, permit: &Permit<ManageRoles>) -> laravel::Result<Vec<RoleDefinition>> {
         db::transaction(async |tx| {
-            self.require_permission_in(tx, permit.actor_id()?, ManageRoles::PERMISSION)
-                .await?;
+            let read = ReadPermit::check(permit, tx).await?;
 
-            self.repository.definitions(tx).await
+            self.repository.definitions(read).await
         })
         .await
     }
@@ -37,7 +36,12 @@ impl<R: RolesRepository> Service<R> {
         permit: &Permit<ManageRoles>,
         role: laravel::Result<RoleDefinition>,
     ) -> laravel::Result<RoleDefinition> {
-        db::transaction(async |tx| self.repository.create(tx, permit, role).await).await
+        db::transaction(async |tx| {
+            let write = WritePermit::lock(permit, tx).await?;
+
+            self.repository.create(write, role).await
+        })
+        .await
     }
 
     /// Updates only the supplied fields of the role approved by the permit.
@@ -55,20 +59,75 @@ impl<R: RolesRepository> Service<R> {
         permit: &Permit<EditRole>,
         changes: laravel::Result<RoleChanges>,
     ) -> laravel::Result<RoleDefinition> {
-        db::transaction(async |tx| self.repository.edit(tx, permit, changes).await).await
+        db::transaction(async |tx| {
+            let edit = LockedRoleEdit::lock(tx, permit).await?;
+
+            self.repository.edit(edit, changes).await
+        })
+        .await
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use laravel::{http::StatusCode, routing::Params, testing::prelude::*, validation::Sometimes::Present};
+    use laravel::{db, http::StatusCode, routing::Params, testing::prelude::*, validation::Sometimes::Present};
 
     use crate::{
         ActingUser, EditRole, GrantRoles, ManageRoles, RoleKey, RolesService,
         data::{RoleChanges, RoleDefinition},
         permit::RequestScope,
-        testing::{management_account, roles_app},
+        repository::MockRolesRepository,
+        service::Service,
+        testing::{TestAccount, management_account, roles_app},
     };
+
+    /// A request lookup can be mocked, but the protected writer only sees a real locked grant.
+    #[laravel::test(app = crate::testing::mock_roles_app)]
+    async fn mocked_role_creation_requires_a_database_grant(app: Application) -> laravel::Result<()> {
+        let actor = TestAccount::persist().await?;
+
+        let mut repository = MockRolesRepository::new();
+
+        repository
+            .expect_permissions()
+            .times(2)
+            .returning(|_, _| Ok(vec![ManageRoles::PERMISSION]));
+
+        repository
+            .expect_create()
+            .once()
+            .return_once(|_, _| Err(laravel::Error::msg("role storage unavailable")));
+
+        app.swap(Service { repository });
+
+        let role = json!({ "key": "operators", "name": "Operators", "permissions": [] });
+
+        app.post("/api/roles")
+            .acting_as(&actor)
+            .json(role.clone())
+            .await
+            .assert_forbidden();
+
+        db::table("user_roles")
+            .insert(db::values! { user_id: actor.id, role: "reviewers" })
+            .await?;
+
+        db::table("role_permissions")
+            .insert(db::values! { role: "reviewers", permission: ManageRoles::PERMISSION.key() })
+            .await?;
+
+        app.post("/api/roles")
+            .acting_as(&actor)
+            .json(role)
+            .await
+            .assert_status(500)
+            .assert_json_path("message", "role storage unavailable");
+
+        app.assert_database_missing("roles", json!({ "key": "operators" }))
+            .await;
+
+        Ok(())
+    }
 
     /// Losing management authority invalidates outstanding creation and edit permits.
     #[laravel::test(app = roles_app)]

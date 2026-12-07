@@ -3,15 +3,15 @@
 use laravel::{db::AnyTransaction, str::Ulid};
 
 use crate::{
-    EditRole, ManageRoles, Permission, Permit, RevokeRole, RoleGrantData,
-    data::{RequestedRole, RoleChanges, RoleDefinition},
+    ManageRoles, Permission, ReadPermit, RoleGrantData, WritePermit,
+    data::{RoleChanges, RoleDefinition},
 };
 
 pub(crate) mod postgres;
 
-pub(super) use postgres::DatabaseRolesRepository;
 #[cfg(test)]
 pub(super) use postgres::MockDatabaseRolesRepository as MockRolesRepository;
+pub(super) use postgres::{DatabaseRolesRepository, GrantableRolesRead, LockedGrant, LockedRevocation, LockedRoleEdit};
 
 /// Reads and writes role policy and assignments in the caller's transaction.
 pub trait RolesRepository: Send + Sync + 'static {
@@ -22,54 +22,47 @@ pub trait RolesRepository: Send + Sync + 'static {
     /// Returns a storage error if the definitions cannot be read.
     fn definitions(
         &self,
-        tx: &mut AnyTransaction<'_>,
+        read: ReadPermit<'_, '_, '_, ManageRoles>,
     ) -> impl Future<Output = laravel::Result<Vec<RoleDefinition>>> + Send;
 
-    /// Lists the actor's direct targets with the permissions and grant powers each confers.
+    /// Lists the checked actor's direct targets with the powers each confers.
     ///
     /// # Errors
     ///
     /// Returns a storage error if the choices cannot be read.
     fn grantable_roles(
         &self,
-        tx: &mut AnyTransaction<'_>,
-        actor_id: Ulid,
+        read: GrantableRolesRead<'_, '_>,
     ) -> impl Future<Output = laravel::Result<Vec<RoleDefinition>>> + Send;
 
-    /// Locks the actor's `roles.manage` grant before validating and creating a definition.
+    /// Creates a definition under the actor's locked management grant.
     ///
     /// # Errors
     ///
-    /// Returns 403 for lost authority, a field error for invalid input or a key collision, or a storage error.
+    /// Returns a field error for invalid input or a key collision, or a storage error.
     fn create(
         &self,
-        tx: &mut AnyTransaction<'_>,
-        permit: &Permit<ManageRoles>,
+        write: WritePermit<'_, '_, '_, ManageRoles>,
         role: laravel::Result<RoleDefinition>,
     ) -> impl Future<Output = laravel::Result<RoleDefinition>> + Send;
 
-    /// Locks the target and management grant, applies the edit and reads back its definition.
+    /// Applies an edit to the checked definition and reads it back.
     ///
     /// # Errors
     ///
-    /// Returns 403 for lost authority, 404 for a missing role, a field error or a storage error.
+    /// Returns a field or storage error.
     fn edit(
         &self,
-        tx: &mut AnyTransaction<'_>,
-        permit: &Permit<EditRole>,
+        edit: LockedRoleEdit<'_, '_, '_>,
         changes: laravel::Result<RoleChanges>,
     ) -> impl Future<Output = laravel::Result<RoleDefinition>> + Send;
 
-    /// Rechecks the actor's `roles.manage` permission and removes the approved assignment atomically.
+    /// Removes the approved assignment on its locked transaction.
     ///
     /// # Errors
     ///
-    /// Returns 403 for lost authority, 404 for a missing account or role, or a storage error.
-    fn revoke(
-        &self,
-        tx: &mut AnyTransaction<'_>,
-        permit: &Permit<RevokeRole>,
-    ) -> impl Future<Output = laravel::Result<()>> + Send;
+    /// Returns 404 for a missing role or a storage error.
+    fn revoke(&self, revoke: LockedRevocation<'_, '_, '_>) -> impl Future<Output = laravel::Result<()>> + Send;
 
     /// Reads the distinct permissions assigned through the account's roles.
     ///
@@ -95,18 +88,10 @@ pub trait RolesRepository: Send + Sync + 'static {
         permission: Permission,
     ) -> impl Future<Output = laravel::Result<bool>> + Send;
 
-    /// Checks the grant against locked assignments and writes in the same transaction.
+    /// Inserts the assignment approved by the locked direct grant rule.
     ///
     /// # Errors
     ///
-    /// A policy denial takes precedence over invalid input. A missing or
-    /// ineligible recipient returns `404` before role field errors.
-    /// Storage and permission decoding errors propagate to the caller.
-    fn authorize_and_grant(
-        &self,
-        tx: &mut AnyTransaction<'_>,
-        actor_id: Ulid,
-        recipient: laravel::Result<Ulid>,
-        role: laravel::Result<RequestedRole>,
-    ) -> impl Future<Output = laravel::Result<RoleGrantData>> + Send;
+    /// Returns 404 for a lost recipient, or a storage error.
+    fn grant(&self, grant: LockedGrant<'_, '_>) -> impl Future<Output = laravel::Result<RoleGrantData>> + Send;
 }
