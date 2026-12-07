@@ -49,6 +49,7 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository + Default> ServiceProvide
 
     fn register(&self, app: &mut Registrar) {
         app.middleware().append(crate::http::authorized::scope_authority);
+
         app.instance(ListRolesAction::<R>::default());
         app.instance(CreateRoleAction::<R>::default());
         app.instance(EditRoleAction::<R>::default());
@@ -57,21 +58,23 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository + Default> ServiceProvide
         app.instance(RevokeRoleAction::<R>::default());
         app.instance(ResolvePermissionsAction::<R>::default());
         app.instance(BootstrapRoleAction::<R>::default());
+
         app.migrations().add(laravel::db::migrations!("database/migrations"));
+
         app.routing().api(|route| {
             route
                 .middleware(EncryptCookies::default())
                 .middleware(StartSession)
                 .middleware(PreventRequestForgery::new())
                 .group(|route| {
-                    route.get("/permissions", Permissions::<U, R>::index);
+                    route.get("/permissions", Permissions::index::<U, R>);
                     route.get("/roles", Roles::<U, R>::index);
-                    route.get("/roles/grantable", GrantableRoles::<U, R>::index);
+                    route.get("/roles/grantable", GrantableRoles::index::<U, R>);
                     route.post("/roles", Roles::<U, R>::store);
                     route.patch("/roles/{role}", Roles::<U, R>::update);
                     route.patch("/roles/grantable", Roles::<U, R>::update_grantable);
-                    route.post("/users/{user}/roles", RoleGrants::<U, R>::store);
-                    route.delete("/users/{user}/roles/{role}", RoleAssignments::<U, R>::destroy);
+                    route.post("/users/{user}/roles", RoleGrants::store::<U, R>);
+                    route.delete("/users/{user}/roles/{role}", RoleAssignments::destroy::<U, R>);
                 });
         });
     }

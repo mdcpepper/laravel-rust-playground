@@ -1,5 +1,7 @@
 //! Role choices available to an authenticated grantor.
 
+use std::future;
+
 use crate::{
     GrantRoles, Permission, Permit, Policy, ReadPermit, UserPermissions,
     data::RoleDefinition,
@@ -17,7 +19,7 @@ impl Policy for ListGrantableRoles {
     type Target = Ulid;
 
     fn authorize_target(actor: &UserPermissions, (): ()) -> impl Future<Output = laravel::Result<Ulid>> + Send {
-        std::future::ready(Ok(actor.id()))
+        future::ready(Ok(actor.id()))
     }
 }
 
@@ -40,6 +42,7 @@ impl<R: RolesRepository> ListGrantableRolesAction<R> {
         tx: &mut AnyTransaction<'_>,
     ) -> laravel::Result<Vec<RoleDefinition>> {
         let read = ReadPermit::check(permit, tx).await?;
+
         self.repository.grantable_roles(read).await
     }
 }

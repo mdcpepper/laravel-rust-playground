@@ -1,11 +1,12 @@
 //! Direct role assignment under the recipient and grant-path locks.
 
+use laravel::db::AnyTransaction;
+
 use crate::{
     GrantRoles, Permit, RoleGrantData,
     data::RequestedRole,
     repository::{DatabaseRolesRepository, LockedGrant, RolesRepository},
 };
-use laravel::db::AnyTransaction;
 
 /// Assigns an authorized role to its approved recipient.
 #[derive(Debug, Default)]
@@ -253,6 +254,7 @@ mod tests {
                 .await?;
 
             let action = app.resolve::<GrantRoleAction>().await;
+
             let result =
                 db::transaction(async |tx| action.execute(&permit, tx, Ok(RoleKey::new("reviewers").into())).await)
                     .await;

@@ -60,6 +60,7 @@ impl RolesRepository for DatabaseRolesRepository {
         read: ReadPermit<'tx, 'conn, 'request, ListGrantableRoles>,
     ) -> laravel::Result<Vec<RoleDefinition>> {
         let (tx, actor) = read.into_parts()?;
+
         Ok(sqlx::query_file_as!(
             RoleDefinition,
             "database/queries/grantable_roles.sql",

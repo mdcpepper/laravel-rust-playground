@@ -1,6 +1,6 @@
 //! Account roles and the permissions they grant.
 
-use std::future::ready;
+use std::future::{self, ready};
 
 use laravel::{
     routing::Params,
@@ -112,7 +112,7 @@ impl Policy for ManageRoles {
     type Target = Self;
 
     fn authorize_target(actor: &UserPermissions, (): ()) -> impl Future<Output = laravel::Result<Self>> + Send {
-        std::future::ready(Ok(Self { actor_id: actor.id() }))
+        future::ready(Ok(Self { actor_id: actor.id() }))
     }
 }
 
@@ -151,7 +151,7 @@ impl Policy for EditRole {
         actor: &UserPermissions,
         input: Self::Input,
     ) -> impl Future<Output = laravel::Result<Self>> + Send {
-        std::future::ready(input.and_then(|Params(role)| {
+        future::ready(input.and_then(|Params(role)| {
             if !role.is_valid() {
                 return Err(laravel::abort(404));
             }

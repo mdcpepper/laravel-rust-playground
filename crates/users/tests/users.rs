@@ -2,7 +2,7 @@
 
 mod support;
 
-use laravel::{db, http::StatusCode, prelude::route, stream::TryStreamExt, testing::prelude::*};
+use laravel::{axum::http::Uri, db, http::StatusCode, prelude::route, stream::TryStreamExt, testing::prelude::*};
 use sqlx::{Connection, PgConnection, Postgres};
 
 use support::{assign_new_role, domain_app, revocation_app, with_actor};
@@ -16,7 +16,8 @@ use users::{
 #[laravel::test(app = domain_app)]
 async fn guests_cannot_list_users(app: Application) -> laravel::Result<()> {
     let url = route!(Users::index)?;
-    assert_eq!(url.parse::<laravel::axum::http::Uri>()?.path(), "/api/users");
+
+    assert_eq!(url.parse::<Uri>()?.path(), "/api/users");
 
     app.get(url)
         .await
@@ -141,36 +142,47 @@ async fn assign_custom_reader(user: &User, role: &str) -> laravel::Result<()> {
 async fn directory_authority_belongs_to_the_authenticated_request(app: Application) -> laravel::Result<()> {
     let reader = User::factory().create().await?;
     let other = User::factory().create().await?;
+
     assign_custom_reader(&reader, "auditor").await?;
 
     let (reader_actor, permit) = with_actor(&app, &reader, async move |app, actor| {
         let list_users = app.resolve::<ListUsersAction>().await;
+
         let permit = actor.permit::<ListUsers>(ListUsers { page: 1 }).await?;
+
         let mut tx = db::begin().await?;
+
         assert_eq!(list_users.execute(&permit, &mut tx).await?.total(), 2);
+
         Ok((actor, permit))
     })
     .await?;
 
     with_actor(&app, &other, async move |app, _other| {
         let list_users = app.resolve::<ListUsersAction>().await;
+
         let mut tx = db::begin().await?;
+
         let result = list_users.execute(&permit, &mut tx).await;
         assert_eq!(result.err().map(|error| error.status()), Some(StatusCode::FORBIDDEN));
 
         let result = reader_actor.permit::<ListUsers>(ListUsers { page: 1 }).await;
+
         assert_eq!(result.err().map(|error| error.status()), Some(StatusCode::FORBIDDEN));
+
         Ok(())
     })
     .await?;
 
     app.get(route!(Users::index)?).acting_as(&reader).await.assert_ok();
+
     app.get(route!(Users::index)?)
         .acting_as(&other)
         .await
         .assert_forbidden()
         .assert_json_missing_path("data")
         .assert_json_missing_path("total");
+
     Ok(())
 }
 

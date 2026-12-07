@@ -1,7 +1,5 @@
 //! Creation and withdrawal of pending invitations.
 
-use std::marker::PhantomData;
-
 use laravel::{db, http::NoContent, prelude::*};
 use roles::{ActingUser, Authorized, InvitationRoles, KeyArray, RoleKey};
 use serde_json::Value;
@@ -41,6 +39,7 @@ impl SubmittedRoles {
     /// Preserves the grant requirement for a nonempty list while retaining each decodable target.
     fn targets(self) -> Option<Vec<RoleKey>> {
         let roles = self.roles.as_array()?;
+
         if roles.is_empty() {
             return None;
         }
@@ -50,9 +49,9 @@ impl SubmittedRoles {
 }
 
 /// Invitation resource actions for the selected dependencies.
-pub(crate) struct Invitations<S>(PhantomData<S>);
+pub(crate) struct Invitations;
 
-impl<R: UsersRepository, I: InvitationRepository> Invitations<IssueInvitationAction<R, I>> {
+impl Invitations {
     /// `POST /api/invitations` reserves an address and queues an invitation email.
     ///
     /// Requires a signed-in account with `users.invite`. Send a nonblank
@@ -89,7 +88,7 @@ impl<R: UsersRepository, I: InvitationRepository> Invitations<IssueInvitationAct
     ///   [Uniqueness checks](UserEmail) ignore case and surrounding whitespace.
     ///
     /// Encryption or storage failures roll back both the account and the invitation.
-    pub(crate) async fn store(
+    pub(crate) async fn store<R: UsersRepository, I: InvitationRepository>(
         inviter: Authorized<User, InviteUsers>,
         issue: Inject<IssueInvitationAction<R, I>>,
         request: Request,
@@ -121,9 +120,7 @@ impl<R: UsersRepository, I: InvitationRepository> Invitations<IssueInvitationAct
             }),
         ))
     }
-}
 
-impl<I: InvitationRepository> Invitations<CancelInvitationAction<I>> {
     /// `DELETE /api/invitations/{invitation}` withdraws the pending account identified
     /// by the `id` returned at creation. Returns an empty 204 and releases the address.
     ///
@@ -132,7 +129,7 @@ impl<I: InvitationRepository> Invitations<CancelInvitationAction<I>> {
     /// Returns 401 for guests, 403 without current invitation authority or for another
     /// inviter, 404 for an invalid ID or a reservation that is no longer live,
     /// and 419 if the request fails CSRF protection. Storage failures roll back the release.
-    pub(crate) async fn destroy(
+    pub(crate) async fn destroy<I: InvitationRepository>(
         inviter: Authorized<User, CancelInvitation>,
         cancel: Inject<CancelInvitationAction<I>>,
     ) -> laravel::Result<NoContent> {

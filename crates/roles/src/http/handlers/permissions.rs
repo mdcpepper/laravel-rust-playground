@@ -1,18 +1,15 @@
 //! Discovery of the permission keys declared by the installed packages.
 
-use std::{
-    future::{Ready, ready},
-    marker::PhantomData,
-};
+use std::future::{Ready, ready};
 
-use laravel::{auth::Authenticatable, http::Json, str::Ulid};
+use laravel::http::Json;
 
-use crate::{ManageRoles, PermissionCatalog, http::authorized::AuthorizedUser, repository::RolesRepository};
+use crate::{ManageRoles, PermissionCatalog, http::authorized::AuthorizedUser};
 
 /// The host's permission catalog, visible to accounts with `roles.manage`.
-pub(crate) struct Permissions<U, R>(PhantomData<(U, R)>);
+pub(crate) struct Permissions;
 
-impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Permissions<U, R> {
+impl Permissions {
     /// `GET /api/permissions` returns `200` with a sorted JSON array of permission keys.
     ///
     /// Requires a signed-in account with `roles.manage`. The installed packages
@@ -26,7 +23,7 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Permissions<U, R> {
     /// # Errors
     ///
     /// The route returns `401` for guests or `403` without permission.
-    pub(crate) fn index(_: AuthorizedUser<U, ManageRoles, R>) -> Ready<Json<Vec<&'static str>>> {
+    pub(crate) fn index<U, R>(_: AuthorizedUser<U, ManageRoles, R>) -> Ready<Json<Vec<&'static str>>> {
         ready(Json(laravel::config().section::<PermissionCatalog>().keys().collect()))
     }
 }

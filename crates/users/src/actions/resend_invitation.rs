@@ -31,7 +31,9 @@ impl<I: InvitationRepository> ResendInvitationAction<I> {
         input: laravel::Result<()>,
     ) -> laravel::Result<()> {
         let invitation = PendingInvitation::authorize_resend(tx, permit).await?;
+
         input?;
+
         self.invitations.resend(invitation).await
     }
 }

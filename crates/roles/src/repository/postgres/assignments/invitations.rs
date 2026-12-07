@@ -8,6 +8,7 @@ use sqlx::{Postgres, types::Json};
 use laravel::{
     db::{AnyTransaction, Transaction},
     str::Ulid,
+    validation,
 };
 
 use kernel::{database::postgres_transaction, parse_ulid};
@@ -100,7 +101,7 @@ impl InvitationRoles {
         }
 
         if invalid {
-            laravel::validation::invalid!(roles => "The selected roles are invalid.");
+            validation::invalid!(roles => "The selected roles are invalid.");
         }
 
         Ok(Self {

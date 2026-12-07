@@ -65,6 +65,7 @@ async fn inviting_users_requires_an_array_for_roles(app: Application) -> laravel
     app.assert_database_count("user_roles", 1).await;
 
     body["roles"] = json!([]);
+
     app.post("/api/invitations")
         .acting_as(&inviter)
         .json(body)
@@ -138,6 +139,7 @@ async fn issuing_an_invitation_stages_only_the_requested_roles(app: Application)
             .assert_unprocessable()
             .assert_invalid(&["roles"]);
     }
+
     let created = app
         .post("/api/invitations")
         .acting_as(&inviter)

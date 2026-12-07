@@ -25,6 +25,7 @@ pub struct DatabaseUsersRepository;
 impl UsersRepository for DatabaseUsersRepository {
     async fn create(&self, tx: &mut AnyTransaction<'_>, account: NewAccount) -> laravel::Result<UserData> {
         let id = laravel::str::ulid();
+
         release_expired_reservation(tx, &account.email).await?;
 
         let tx = postgres_transaction(tx)?;
@@ -66,7 +67,7 @@ impl UsersRepository for DatabaseUsersRepository {
 
     async fn list<'tx>(&self, read: ReadPermit<'tx, '_, '_, ListUsers>) -> laravel::Result<UsersPage<'tx>> {
         let (tx, target) = read.into_parts()?;
-        let current_page = target.query.page();
+        let current_page = target.page;
         let tx = postgres_transaction(tx)?;
 
         let count = sqlx::query_file_scalar!("database/queries/count_users.sql")

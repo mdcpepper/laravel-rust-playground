@@ -1,8 +1,6 @@
 //! Discovery of the roles the authenticated account can assign.
 
-use std::marker::PhantomData;
-
-use laravel::{auth::Authenticatable, db, prelude::*, str::Ulid};
+use laravel::{db, prelude::*};
 
 use crate::{
     actions::{ListGrantableRoles, ListGrantableRolesAction},
@@ -11,9 +9,9 @@ use crate::{
 };
 
 /// Role choices for an invitation or a direct grant to another account.
-pub(crate) struct GrantableRoles<U, R>(PhantomData<(U, R)>);
+pub(crate) struct GrantableRoles;
 
-impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> GrantableRoles<U, R> {
+impl GrantableRoles {
     /// `GET /api/roles/grantable` returns a key-sorted array of current choices.
     ///
     /// Each choice includes its key, name, permissions and the direct target keys
@@ -23,7 +21,7 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> GrantableRoles<U, R> {
     /// # Errors
     ///
     /// Returns `401` for guests or `403` without `roles.grant`. Storage errors propagate.
-    pub(crate) async fn index(
+    pub(crate) async fn index<U, R: RolesRepository>(
         actor: AuthorizedUser<U, ListGrantableRoles, R>,
         action: Inject<ListGrantableRolesAction<R>>,
     ) -> laravel::Result<Json<Vec<RoleResource>>> {

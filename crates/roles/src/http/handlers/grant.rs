@@ -1,8 +1,6 @@
 //! Granting a role to an individual account.
 
-use std::marker::PhantomData;
-
-use laravel::{auth::Authenticatable, container::Inject, db, http::Request, str::Ulid, validation::ValidationError};
+use laravel::{container::Inject, db, http::Request, validation::ValidationError};
 
 use crate::{
     GrantRoles, RoleKey, actions::GrantRoleAction, data::RequestedRole, http::authorized::AuthorizedUser,
@@ -28,9 +26,9 @@ struct SubmittedRole {
 }
 
 /// Role grants for the host's account model and injected grant action.
-pub(crate) struct RoleGrants<U, R>(PhantomData<(U, R)>);
+pub(crate) struct RoleGrants;
 
-impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> RoleGrants<U, R> {
+impl RoleGrants {
     /// `POST /api/users/{user}/roles` assigns a defined role to another account.
     ///
     /// Supply the recipient's ULID in the URL. The JSON body accepts only
@@ -83,7 +81,7 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> RoleGrants<U, R> {
     ///
     /// Authorization and recipient checks take precedence over field errors.
     /// Database failures propagate without creating an assignment.
-    pub(crate) async fn store(
+    pub(crate) async fn store<U, R: RolesRepository>(
         actor: AuthorizedUser<U, GrantRoles, R>,
         action: Inject<GrantRoleAction<R>>,
         request: laravel::Result<Request>,
@@ -130,11 +128,11 @@ mod tests {
         testing::{TestAccount, allow_role_grants, mock_roles_app},
     };
 
+    use super::RoleGrants;
+
     /// A failed repository write returns an error without an assignment in the response.
     #[laravel::test(app = mock_roles_app)]
     async fn a_grant_error_fails_the_response(app: Application) -> laravel::Result<()> {
-        type RoleGrants = super::RoleGrants<TestAccount, MockRolesRepository>;
-
         let actor = TestAccount::persist().await?;
         let recipient = TestAccount::persist().await?;
 
@@ -156,21 +154,27 @@ mod tests {
             .return_once(|_| Err(laravel::Error::msg("role grant failed")));
 
         app.swap(GrantRoleAction { repository });
+
         let mut permissions = MockRolesRepository::new();
+
         permissions
             .expect_permissions()
             .once()
             .return_once(|_, _| Ok(vec![crate::GrantRoles::PERMISSION]));
+
         app.swap(crate::ResolvePermissionsAction {
             repository: permissions,
         });
 
-        app.post(route!(RoleGrants::store, recipient.id)?)
-            .acting_as(&actor)
-            .json(json!({ "role": "reviewers" }))
-            .await
-            .assert_status(500)
-            .assert_json_missing_path("role");
+        app.post(route!(
+            RoleGrants::store::<TestAccount, MockRolesRepository>,
+            recipient.id
+        )?)
+        .acting_as(&actor)
+        .json(json!({ "role": "reviewers" }))
+        .await
+        .assert_status(500)
+        .assert_json_missing_path("role");
 
         Ok(())
     }

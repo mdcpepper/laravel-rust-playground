@@ -4,7 +4,7 @@ use laravel::{Application, db, foundation::ServiceProvider};
 use roles::RolesServiceProvider;
 
 use crate::{
-    IssueInvitationAction, ListUsers, ListUsersAction, User, UsersServiceProvider, configure_session_auth,
+    ListUsers, User, UsersServiceProvider, configure_session_auth,
     provider::Provider,
     repository::{
         DatabaseInvitationRepository, DatabaseUsersRepository, MockInvitationRepository, MockUsersRepository,
@@ -15,18 +15,6 @@ use crate::{
 mod actor;
 pub(crate) use actor::with_actor;
 
-/// Uses controlled account results and real invitation storage.
-pub(crate) type MockAccounts = Provider<MockUsersRepository, DatabaseInvitationRepository>;
-
-/// Uses real accounts and controlled invitation storage.
-pub(crate) type MockInvitations = Provider<DatabaseUsersRepository, MockInvitationRepository>;
-
-/// Lists accounts through the mock directory repository.
-pub(crate) type MockListUsers = ListUsersAction<MockUsersRepository>;
-
-/// Reserves real accounts and controls the invitation write.
-pub(crate) type MockIssueInvitation = IssueInvitationAction<DatabaseUsersRepository, MockInvitationRepository>;
-
 /// Builds the users application with session authentication for request tests.
 pub(crate) fn users_app() -> Application {
     users_app_with(UsersServiceProvider::default())
@@ -34,12 +22,12 @@ pub(crate) fn users_app() -> Application {
 
 /// Uses a mock for account creation and listing.
 pub(crate) fn mock_accounts_app() -> Application {
-    users_app_with(MockAccounts::default())
+    users_app_with(Provider::<MockUsersRepository, DatabaseInvitationRepository>::default())
 }
 
 /// Uses real account writes so an invitation failure must roll them back.
 pub(crate) fn mock_invitations_app() -> Application {
-    users_app_with(MockInvitations::default())
+    users_app_with(Provider::<DatabaseUsersRepository, MockInvitationRepository>::default())
 }
 
 /// Installs the users provider with real authentication and grants.

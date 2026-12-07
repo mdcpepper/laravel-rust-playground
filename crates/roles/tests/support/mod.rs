@@ -1,6 +1,5 @@
 //! Account fixtures shared by the roles unit and HTTP tests.
 
-use super::GrantRoles;
 use laravel::{
     Application,
     auth::Authenticatable,
@@ -9,6 +8,8 @@ use laravel::{
     hash::PasswordHash,
     str::{self, Ulid},
 };
+
+use super::GrantRoles;
 
 /// Installs the roles package with an account table supplied by the test host.
 pub(crate) fn package_app(provider: impl ServiceProvider) -> ApplicationBuilder {

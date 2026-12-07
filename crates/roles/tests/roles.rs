@@ -70,6 +70,7 @@ async fn account_with_role_management() -> laravel::Result<TestAccount> {
 #[db::seeder]
 async fn seed_management_assignment() -> laravel::Result<()> {
     account_with_role_management().await?;
+
     Ok(())
 }
 
@@ -196,6 +197,7 @@ async fn grantable_roles_require_grant_permission_even_with_role_management(app:
 async fn grantable_roles_show_direct_choices_and_their_current_powers(app: Application) -> laravel::Result<()> {
     let actor = account_with_role_management().await?;
     let grantor = TestAccount::persist().await?;
+
     let choices = "/api/roles/grantable";
 
     for (key, permissions, targets) in [
@@ -407,6 +409,7 @@ async fn rejected_edits_preserve_the_original_policy(app: Application) -> larave
         ("grantable_roles", json!(null)),
     ] {
         let mut patch = json!({ "name": "Changed", "permissions": ["reports.view"] });
+
         patch[field] = value;
 
         app.patch("/api/roles/curators")
@@ -562,6 +565,7 @@ async fn invalid_role_definitions_report_field_errors(app: Application) -> larav
         ("user_id", json!(actor.id)),
     ] {
         let mut input = valid.clone();
+
         input[field] = value;
 
         app.post("/api/roles")
@@ -574,6 +578,7 @@ async fn invalid_role_definitions_report_field_errors(app: Application) -> larav
 
     for field in ["key", "name", "permissions"] {
         let mut input = valid.clone();
+
         input.as_object_mut().expect("role object").remove(field);
 
         app.post("/api/roles")
@@ -655,6 +660,7 @@ async fn a_custom_role_with_grant_permission_can_assign_roles(app: Application) 
         db::table("role_grant_rules")
             .insert(db::values! {source: "delegates", target: role})
             .await?;
+
         let body = json!({ "role": role });
 
         let assignment = json!({ "user_id": target.id, "role": role });
@@ -746,6 +752,7 @@ async fn extra_grant_fields_leave_assignments_unchanged(app: Application) -> lar
 #[laravel::test(app = management_app)]
 async fn only_direct_rules_on_an_authorizing_role_allow_assignments(app: Application) -> laravel::Result<()> {
     let actor = account_with_role_management().await?;
+
     let grantor = TestAccount::persist().await?;
     let first = TestAccount::persist().await?;
     let second = TestAccount::persist().await?;

@@ -116,13 +116,14 @@ impl Policy for InviteUsers {
 mod tests {
     use laravel::{db, prelude::route, testing::prelude::*};
 
-    use super::{InviteUsers, IssueInvitationAction};
     use crate::{
         User,
         http::handlers::invitations::Invitations,
         repository::{DatabaseUsersRepository, MockInvitationRepository},
-        testing::{MockIssueInvitation, assign_reader, mock_invitations_app, with_actor},
+        testing::{assign_reader, mock_invitations_app, with_actor},
     };
+
+    use super::{InviteUsers, IssueInvitationAction};
 
     /// A rejected replacement insert restores the expired reservation and its queued delivery.
     #[laravel::test(app = mock_invitations_app)]
@@ -168,12 +169,14 @@ mod tests {
                 invitations,
             });
 
-            app.post(route!(Invitations::<MockIssueInvitation>::store)?)
-                .acting_as(actor.user())
-                .json(json!({ "name": "Blocked", "email": "blocked@example.test" }))
-                .await
-                .assert_status(500)
-                .assert_json_path("message", failure);
+            app.post(route!(
+                Invitations::store::<DatabaseUsersRepository, MockInvitationRepository>
+            )?)
+            .acting_as(actor.user())
+            .json(json!({ "name": "Blocked", "email": "blocked@example.test" }))
+            .await
+            .assert_status(500)
+            .assert_json_path("message", failure);
 
             app.assert_database_count("users", 2).await;
 

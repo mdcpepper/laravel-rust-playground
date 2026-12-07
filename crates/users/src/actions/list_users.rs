@@ -128,14 +128,14 @@ impl<R: UsersRepository> ListUsersAction<R> {
 /// # }
 /// ```
 ///
-/// Even a caller holding [`ApprovedUsersPage`] cannot wrap it in a fresh
+/// Even a caller holding the page query cannot wrap it in a fresh
 /// permit. The fields in the following struct literal are private to
 /// `roles`. Borrow `reader.permit()` in the handler to pass its decision on.
 ///
 /// ```compile_fail,E0451
 /// # use roles::Permit;
-/// # use users::{ApprovedUsersPage, ListUsers};
-/// fn redirect(old: Permit<ListUsers>, approved: ApprovedUsersPage) -> Permit<ListUsers> {
+/// # use users::ListUsers;
+/// fn redirect(old: Permit<ListUsers>, approved: ListUsers) -> Permit<ListUsers> {
 ///     Permit { approved, ..old }
 /// }
 /// ```
@@ -151,7 +151,7 @@ impl<R: UsersRepository> ListUsersAction<R> {
 /// # use roles::Permit;
 /// # use users::ListUsers;
 /// async fn change_page(permit: &Permit<ListUsers>) -> laravel::Result<()> {
-///     permit.target()?.query.page = 3;
+///     permit.target()?.page = 3;
 ///     Ok(())
 /// }
 /// ```
@@ -194,33 +194,18 @@ pub struct ListUsers {
 impl ListUsers {
     /// Permission checked at approval and again when opening the page.
     pub const PERMISSION: Permission = <Self as Policy>::PERMISSION;
-
-    /// The requested page number.
-    pub fn page(&self) -> u64 {
-        self.page
-    }
-}
-
-/// The page approved for the reader recorded by the permit.
-#[derive(Debug)]
-pub struct ApprovedUsersPage {
-    /// The approved query with its page clamped to the supported range.
-    pub query: ListUsers,
 }
 
 impl Policy for ListUsers {
     const PERMISSION: Permission = Permission::new("users.list");
 
     type Input = Self;
-    type Target = ApprovedUsersPage;
+    type Target = Self;
 
-    fn authorize_target(
-        _: &UserPermissions,
-        mut query: Self,
-    ) -> impl Future<Output = laravel::Result<Self::Target>> + Send {
+    fn authorize_target(_: &UserPermissions, mut query: Self) -> impl Future<Output = laravel::Result<Self>> + Send {
         query.page = query.page.clamp(1, u64::from(u32::MAX));
 
-        future::ready(Ok(ApprovedUsersPage { query }))
+        future::ready(Ok(query))
     }
 }
 
@@ -246,7 +231,7 @@ mod tests {
 
     use crate::{
         InviteUsers, IssueInvitationAction, User,
-        testing::{MockListUsers, assign_reader, mock_accounts_app, users_app, with_actor},
+        testing::{assign_reader, mock_accounts_app, users_app, with_actor},
     };
 
     use super::{ListUsers, ListUsersAction, MockUsersRepository};
@@ -265,7 +250,7 @@ mod tests {
 
         with_actor(&app, &reader, async |app, actor| {
             let permit = actor.permit::<ListUsers>(ListUsers { page: 1 }).await?;
-            let list_users = app.resolve::<MockListUsers>().await;
+            let list_users = app.resolve::<ListUsersAction<MockUsersRepository>>().await;
 
             db::transaction(async |tx| {
                 db::table("user_roles")
@@ -347,7 +332,9 @@ mod tests {
 
         with_actor(&app, &reader, async move |app, actor| {
             let issue = app.resolve::<IssueInvitationAction>().await;
+
             let list_users = app.resolve::<ListUsersAction>().await;
+
             let (invite, list) = tx
                 .scope(async |_| {
                     Ok((
@@ -365,14 +352,19 @@ mod tests {
                     Ok(("Invitee".into(), "invitee@example.test".into())),
                 )
                 .await?;
+
             let page = list_users.execute(&list, &mut tx).await?;
+
             assert_eq!(page.total(), 1);
+
             let ids: Vec<_> = page.map_ok(|user| user.id).try_collect().await?;
+
             assert_eq!(ids, [actor.user().id]);
 
             tx.scope(async |_| {
                 app.assert_database_has("invitations", json!({ "user_id": pending.id }))
                     .await;
+
                 Ok(())
             })
             .await?;
@@ -381,6 +373,7 @@ mod tests {
 
             app.assert_model_missing(actor.user()).await;
             app.assert_database_missing("users", json!({ "id": pending.id })).await;
+
             app.assert_database_missing("invitations", json!({ "user_id": pending.id }))
                 .await;
 

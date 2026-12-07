@@ -62,40 +62,31 @@ impl<R: UsersRepository + Default, I: InvitationRepository + Default> ServicePro
                 .middleware(GuestAttemptLimit::SIGN_IN);
 
             route
-                .post(
-                    "/invitations/accept",
-                    InvitationAcceptances::<AcceptInvitationAction<I>>::store,
-                )
+                .post("/invitations/accept", InvitationAcceptances::store::<I>)
                 .middleware(EncryptCookies::default())
                 .middleware(StartSession)
                 .middleware(GuestAttemptLimit::INVITATION_ACCEPTANCE);
 
             route
-                .post("/register", Registrations::<RegisterUserAction<R>>::store)
+                .post("/register", Registrations::store::<R>)
                 .middleware(EncryptCookies::default())
                 .middleware(StartSession)
                 .middleware(GuestAttemptLimit::REGISTRATION);
 
             route
-                .post("/invitations", Invitations::<IssueInvitationAction<R, I>>::store)
+                .post("/invitations", Invitations::store::<R, I>)
                 .middleware(EncryptCookies::default())
                 .middleware(StartSession)
                 .middleware(PreventRequestForgery::new());
 
             route
-                .post(
-                    "/invitations/{invitation}/resend",
-                    InvitationResends::<ResendInvitationAction<I>>::store,
-                )
+                .post("/invitations/{invitation}/resend", InvitationResends::store::<I>)
                 .middleware(EncryptCookies::default())
                 .middleware(StartSession)
                 .middleware(PreventRequestForgery::new());
 
             route
-                .delete(
-                    "/invitations/{invitation}",
-                    Invitations::<CancelInvitationAction<I>>::destroy,
-                )
+                .delete("/invitations/{invitation}", Invitations::destroy::<I>)
                 .middleware(EncryptCookies::default())
                 .middleware(StartSession)
                 .middleware(PreventRequestForgery::new());

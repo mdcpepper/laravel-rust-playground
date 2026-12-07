@@ -73,6 +73,6 @@ impl UsersRepository for MockUsersRepository {
         &self,
         read: ReadPermit<'tx, '_, '_, ListUsers>,
     ) -> impl Future<Output = laravel::Result<UsersPage<'tx>>> + Send {
-        future::ready(read.into_parts().and_then(|(_, target)| self.page(target.query.page())))
+        future::ready(read.into_parts().and_then(|(_, target)| self.page(target.page)))
     }
 }

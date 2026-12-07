@@ -35,6 +35,7 @@ async fn bootstrap(
         key: RoleKey::new(key),
         name,
     };
+
     let key = db::transaction(async |tx| action.execute(tx, request).await).await?;
 
     console.success(format!("Assigned role {} to account {account}.", key.as_str()));
@@ -47,8 +48,10 @@ async fn bootstrap(
 pub struct BootstrapRoleRequest {
     /// Account selected by the operator.
     account: Ulid,
+
     /// Permanent key for the new role.
     key: RoleKey,
+
     /// Display name entered by the operator.
     name: String,
 }

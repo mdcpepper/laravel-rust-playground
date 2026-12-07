@@ -373,11 +373,15 @@ async fn acceptance_finds_an_invite_grant_replaced_during_its_lock_wait(fixture:
 #[laravel::test(app = invitation_app)]
 async fn expansion_beyond_a_disabled_rule_is_safe(app: Application) -> laravel::Result<()> {
     let code = invite_with_roles(&app, &sponsor().await?, &["alpha"]).await?;
+
     db::table("role_permissions")
         .insert(db::values! {role: "extra", permission: "roles.manage"})
         .await?;
+
     accept(&app, &code, UserFactory::PASSWORD).await.assert_no_content();
+
     let recipient = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?;
+
     assert_eq!(
         db::table("user_roles")
             .filter(db::col("user_id").eq(recipient.id))
@@ -385,6 +389,7 @@ async fn expansion_beyond_a_disabled_rule_is_safe(app: Application) -> laravel::
             .await?,
         ["alpha"]
     );
+
     Ok(())
 }
 
@@ -392,15 +397,18 @@ async fn expansion_beyond_a_disabled_rule_is_safe(app: Application) -> laravel::
 #[laravel::test(app = invitation_app)]
 async fn revoking_one_target_blocks_the_entire_invitation(app: Application) -> laravel::Result<()> {
     let code = invite_with_roles(&app, &sponsor().await?, &["alpha", "extra"]).await?;
+
     db::table("role_grant_rules")
         .filter(db::col("source").eq("sponsors"))
         .filter(db::col("target").eq("extra"))
         .delete()
         .await?;
+
     accept(&app, &code, UserFactory::PASSWORD)
         .await
         .assert_unprocessable()
         .assert_invalid(&["token"]);
+
     assert_pending(&app).await
 }
 
@@ -409,30 +417,42 @@ async fn revoking_one_target_blocks_the_entire_invitation(app: Application) -> l
 async fn expansion_waits_for_an_authorized_acceptance_to_commit(fixture: Application) -> laravel::Result<()> {
     let code = invite_with_roles(&fixture, &sponsor().await?, &["alpha"]).await?;
     let app = app_with_committed_invitation().await?;
+
     app.scope(async || {
         let pool = db::default_connection()?.typed::<Postgres>()?.native_pool().await?;
+
         let mut barrier = pool.begin().await?;
+
         sqlx::query("LOCK TABLE user_roles IN SHARE MODE")
             .execute(&mut *barrier)
             .await?;
 
         let (accepted, expanded) = tokio::join!(accept(&app, &code, UserFactory::PASSWORD), async {
             wait_for_blocked_sessions(&pool, 1).await?;
+
             let (inserted, released) = tokio::join!(
                 sqlx::query("INSERT INTO role_permissions VALUES ('gamma','roles.manage')").execute(&pool),
                 async {
                     wait_for_blocked_sessions(&pool, 2).await?;
+
                     Ok::<_, laravel::Error>(barrier.commit().await?)
                 }
             );
+
             released?;
+
             Ok::<_, laravel::Error>(inserted?.rows_affected())
         });
+
         assert_eq!(expanded?, 1);
+
         accepted.assert_no_content();
+
         let user = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?;
+
         app.assert_database_has("user_roles", json!({"user_id":user.id,"role":"alpha"}))
             .await;
+
         Ok(())
     })
     .await

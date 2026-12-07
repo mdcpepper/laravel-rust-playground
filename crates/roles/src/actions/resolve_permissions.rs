@@ -52,6 +52,7 @@ mod tests {
         app.swap(ResolvePermissionsAction { repository });
 
         let action = app.resolve::<ResolvePermissionsAction<MockRolesRepository>>().await;
+
         assert_eq!(
             db::transaction(async |tx| action.execute(tx, actor_id).await).await?,
             [VIEW_REPORTS]
@@ -60,6 +61,7 @@ mod tests {
         let mut tx = db::begin().await?;
 
         let denied = VIEW_REPORTS.require_in(&mut tx, actor_id).await;
+
         assert_eq!(denied.err().map(|e| e.status()), Some(StatusCode::FORBIDDEN));
         assert!(!VIEW_REPORTS.lock_in(&mut tx, actor_id).await?);
 

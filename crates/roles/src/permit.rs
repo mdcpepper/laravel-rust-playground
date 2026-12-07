@@ -6,7 +6,7 @@ use std::{fmt, marker::PhantomData, sync::Arc};
 
 use laravel::{
     auth::{Authenticatable, Authorizable},
-    db::AnyTransaction,
+    db::{self, AnyTransaction},
     str::Ulid,
 };
 
@@ -194,8 +194,11 @@ impl<P: Policy> Permit<P> {
     /// Propagates the policy's denial or input error.
     pub(crate) async fn issue(scope: &RequestScope, actor: &UserPermissions, input: P::Input) -> laravel::Result<Self> {
         scope.require_current()?;
+
         let approved = actor.authorize_target::<P>(input).await?;
+
         scope.require_current()?;
+
         Ok(Self {
             approved,
             actor_id: actor.id,
@@ -255,6 +258,7 @@ impl<P: Policy> Permit<P> {
     /// Returns 403 for another request or lost permission. Storage errors propagate.
     pub async fn require_in(&self, tx: &mut AnyTransaction<'_>) -> laravel::Result<&P::Target> {
         P::PERMISSION.require_in(tx, self.actor_id()?).await?;
+
         self.target()
     }
 
@@ -416,8 +420,10 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Actor<U, R> {
         let id = self.user.auth_id();
         let action = laravel::resolve::<ResolvePermissionsAction<R>>().await?;
 
-        let permissions = laravel::db::transaction(async |tx| action.execute(tx, id).await).await?;
+        let permissions = db::transaction(async |tx| action.execute(tx, id).await).await?;
+
         self.scope.require_current()?;
+
         Ok(UserPermissions { id, permissions })
     }
 }

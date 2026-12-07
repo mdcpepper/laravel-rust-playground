@@ -31,8 +31,8 @@ mod testing;
 mod user;
 
 pub use actions::{
-    AcceptInvitationAction, ApprovedUsersPage, CancelInvitationAction, CreateAccountAction, IssueInvitationAction,
-    ListUsers, ListUsersAction, RegisterUserAction, ResendInvitationAction,
+    AcceptInvitationAction, CancelInvitationAction, CreateAccountAction, IssueInvitationAction, ListUsers,
+    ListUsersAction, RegisterUserAction, ResendInvitationAction,
 };
 pub use data::{NewAccount, UserData, UserEmail, UserName, UsersPage};
 pub use invitations::{CancelInvitation, InviteUsers, ResendInvitation};

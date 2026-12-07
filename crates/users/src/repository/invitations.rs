@@ -5,6 +5,8 @@
     expect(clippy::unused_async_trait_impl, reason = "Mockall generates ready futures")
 )]
 
+use sqlx::types::{Json, time::PrimitiveDateTime};
+
 use laravel::{
     db::AnyTransaction,
     hash::PasswordHash,
@@ -12,8 +14,6 @@ use laravel::{
     time::{Timestamp, ToSpan},
     validation::Validate,
 };
-
-use sqlx::types::{Json, time::PrimitiveDateTime};
 
 use kernel::database::postgres_transaction;
 use roles::{InvitationRoles, Permit, RoleKey, WritePermit};
@@ -140,8 +140,10 @@ impl ClaimedDelivery {
 pub enum DeliveryClaim {
     /// The worker may send the message after committing the lease.
     Claimed(ClaimedDelivery),
+
     /// The worker found no due invitations.
     Empty,
+
     /// A deadline passed during the update. Roll back and claim with a fresh clock.
     Retry,
 }
@@ -282,6 +284,7 @@ impl InvitationRepository for DatabaseInvitationRepository {
             sqlx::query_file!("database/queries/prune_resend_limits.sql")
                 .execute(&mut *tx.native().await?)
                 .await?;
+
             return Ok(DeliveryClaim::Empty);
         };
 
@@ -341,15 +344,19 @@ mod tests {
     #[laravel::test(app = users_app)]
     async fn a_pending_code_alone_cannot_authorize_an_assignment(app: Application) -> laravel::Result<()> {
         let inviter = User::factory().create().await?;
+
         assign_reader(&inviter).await?;
+
         for permission in [InviteUsers::PERMISSION, roles::GrantRoles::PERMISSION] {
             db::table("role_permissions")
                 .insert(db::values! {role: "reader", permission: permission.key()})
                 .await?;
         }
+
         db::table("role_grant_rules")
             .insert(db::values! {source: "reader", target: "reader"})
             .await?;
+
         app.post("/api/invitations")
             .acting_as(&inviter)
             .json(json!({"name":"Reader","email":"reader@example.test","roles":["reader"]}))
@@ -360,14 +367,20 @@ mod tests {
             .value::<String>("encrypted_code")
             .await?
             .ok_or_else(|| laravel::Error::msg("expected a queued invitation"))?;
+
         let digest = crate::invitations::token_hash(&crypt::decrypt_string(&encrypted)?);
+
         db::transaction(async |tx| {
             let grant = roles::InvitationGrantPermit::lock(tx, &digest, InviteUsers::PERMISSION).await?;
+
             assert!(grant.is_none(), "a pending account has no activation permit");
+
             Ok(())
         })
         .await?;
+
         app.assert_database_count("user_roles", 1).await;
+
         Ok(())
     }
 

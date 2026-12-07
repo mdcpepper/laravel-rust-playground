@@ -1,17 +1,19 @@
 //! The role catalog and transactional changes to definitions, permission mappings and grant rules.
 
-use kernel::database::postgres_transaction;
 use laravel::{
     db::{AnyTransaction, Transaction},
     validation::Sometimes,
 };
 use sqlx::Postgres;
 
-use super::permissions;
+use kernel::database::postgres_transaction;
+
 use crate::{
     EditRole, PermissionCatalog, Permit, RoleKey,
     data::{RoleChanges, RoleDefinition},
 };
+
+use super::permissions;
 
 /// Reads the full configured policy of every role.
 ///

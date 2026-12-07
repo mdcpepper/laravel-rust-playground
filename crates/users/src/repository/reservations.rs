@@ -16,8 +16,10 @@ use crate::{
 pub struct PendingInvitation<'tx, 'conn> {
     /// Transaction holding the pending account and invitation locks.
     tx: &'tx mut AnyTransaction<'conn>,
+
     /// Pending account whose code may be replaced.
     id: Ulid,
+
     /// Address shared by the pending account and invitation.
     email: UserEmail,
 
@@ -64,7 +66,9 @@ impl<'tx, 'conn> PendingInvitation<'tx, 'conn> {
         permit: &Permit<ResendInvitation>,
     ) -> laravel::Result<Self> {
         let target = permit.require_in(tx).await?;
+
         let invitation = Self::lock(tx, target).await?;
+
         let approval = match &invitation.policy {
             Some(policy) => {
                 policy
@@ -73,8 +77,11 @@ impl<'tx, 'conn> PendingInvitation<'tx, 'conn> {
             }
             None => InvitationApproval::Approved,
         };
+
         permit.lock_in(invitation.tx).await?;
+
         invitation.require_live()?;
+
         match approval {
             InvitationApproval::Approved => Ok(invitation),
             InvitationApproval::MissingGrant => Err(laravel::abort(403)),
@@ -103,10 +110,13 @@ impl<'tx, 'conn> PendingInvitation<'tx, 'conn> {
             expires_at: Timestamp::from_nanosecond(row.expires_at.assume_utc().unix_timestamp_nanos())?,
             policy: row.policy.map(|json| json.0),
         };
+
         invitation.require_live()?;
+
         if row.inviter_id.as_deref() != Some(target.inviter_id.to_string().as_str()) {
             return Err(laravel::abort(403));
         }
+
         Ok(invitation)
     }
 
@@ -119,6 +129,7 @@ impl<'tx, 'conn> PendingInvitation<'tx, 'conn> {
         if laravel::now().timestamp() >= self.expires_at {
             return Err(laravel::abort(404));
         }
+
         Ok(())
     }
 
@@ -132,7 +143,9 @@ impl<'tx, 'conn> PendingInvitation<'tx, 'conn> {
         let retry_after = sqlx::query_file_scalar!("database/queries/lock_resend_allowance.sql", self.email.as_str())
             .fetch_one(&mut *postgres_transaction(self.tx)?.native().await?)
             .await?;
+
         self.require_live()?;
+
         if retry_after > 0 {
             return Err(laravel::abort(429).with_header(laravel::http::header::RETRY_AFTER, retry_after.to_string()));
         }
@@ -152,6 +165,7 @@ impl<'tx, 'conn> PendingInvitation<'tx, 'conn> {
         if rotated.rows_affected() != 1 {
             return Err(laravel::abort(404));
         }
+
         self.require_live()
     }
 }

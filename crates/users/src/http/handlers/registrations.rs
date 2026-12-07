@@ -1,7 +1,5 @@
 //! Guest registration for a new, unverified user account.
 
-use std::marker::PhantomData;
-
 use laravel::{db, prelude::*};
 
 use crate::{
@@ -27,9 +25,9 @@ pub(crate) struct Registration {
 }
 
 /// Guest registration through the injected action.
-pub(crate) struct Registrations<S>(PhantomData<S>);
+pub(crate) struct Registrations;
 
-impl<R: UsersRepository> Registrations<RegisterUserAction<R>> {
+impl Registrations {
     /// `POST /api/register` creates an unverified account for a guest.
     ///
     /// Send exactly these three fields.
@@ -70,7 +68,7 @@ impl<R: UsersRepository> Registrations<RegisterUserAction<R>> {
     ///   `Retry-After` gives the wait in seconds.
     ///
     /// Hashing or storage failures leave no new account.
-    pub(crate) async fn store(
+    pub(crate) async fn store<R: UsersRepository>(
         register: Inject<RegisterUserAction<R>>,
         Valid(input): Valid<Registration>,
     ) -> laravel::Result<(StatusCode, Json<CreatedAccount>)> {

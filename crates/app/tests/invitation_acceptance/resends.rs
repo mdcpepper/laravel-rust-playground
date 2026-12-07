@@ -3,7 +3,7 @@
 use laravel::{db, mail, prelude::route, testing::prelude::*};
 use users::{User, UserFactory, http::handlers::sessions, invitations::deliver_pending};
 
-use super::{EMAIL, accept, invitation_app, invite_as, invite_fixtures};
+use super::{EMAIL, accept, invitation_app, invite_as, invite_fixtures, role_invitations};
 
 /// Only the replacement code delivered by the scheduler can activate the same account.
 #[laravel::test(app = invitation_app)]
@@ -45,6 +45,7 @@ async fn resend_rotates_the_code_and_preserves_the_inviters_session(app: Applica
     assert!(message.has_to(EMAIL));
 
     let new = message.text().unwrap().lines().last().unwrap();
+
     accept(&app, new, UserFactory::PASSWORD).await.assert_no_content();
 
     app.assert_database_has("users", json!({"id":pending.id,"email":EMAIL}))
@@ -184,7 +185,7 @@ async fn resend_checks_authority_before_fields(app: Application) -> laravel::Res
 /// Recheck both requested grants, accept substitute sources and compare against the unchanged issue-time powers.
 #[laravel::test(app = invitation_app)]
 async fn resend_rechecks_staged_roles_without_refreshing_the_approval(app: Application) -> laravel::Result<()> {
-    let owner = super::role_invitations::sponsor().await?;
+    let owner = role_invitations::sponsor().await?;
     let old = super::invite_with_roles(&app, &owner, &["alpha", "extra"]).await?;
 
     let id = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?.id;
@@ -258,7 +259,7 @@ async fn resend_rechecks_staged_roles_without_refreshing_the_approval(app: Appli
 /// A missing requested role requires a fresh invitation even though its grant rule disappeared too.
 #[laravel::test(app = invitation_app)]
 async fn a_missing_requested_role_conflicts_on_resend(app: Application) -> laravel::Result<()> {
-    let owner = super::role_invitations::sponsor().await?;
+    let owner = role_invitations::sponsor().await?;
 
     super::invite_with_roles(&app, &owner, &["extra"]).await?;
 

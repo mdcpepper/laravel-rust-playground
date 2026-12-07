@@ -9,8 +9,9 @@ use laravel::{
     validation::InvalidInput,
 };
 
-use crate::{AccountPassword, ListUsers, repository::authentication};
 use roles::UserPermissions;
+
+use crate::{AccountPassword, ListUsers, repository::authentication};
 
 /// A stored account, including one awaiting invitation acceptance.
 ///
@@ -148,7 +149,8 @@ mod tests {
             let permit = actor.permit::<ListUsers>(ListUsers { page: 2 }).await?;
 
             let target = permit.target()?;
-            assert_eq!(target.query.page(), 2);
+
+            assert_eq!(target.page, 2);
 
             Ok(())
         })

@@ -32,6 +32,7 @@ impl<R: UsersRepository> RegisterUserAction<R> {
             email,
             password: password.0,
         };
+
         self.users.create(tx, account).await
     }
 }
@@ -40,11 +41,12 @@ impl<R: UsersRepository> RegisterUserAction<R> {
 mod tests {
     use laravel::{prelude::route, testing::prelude::*};
 
-    use super::RegisterUserAction;
     use crate::{
         UserFactory, http::handlers::registrations::Registrations, repository::MockUsersRepository,
         testing::mock_accounts_app,
     };
+
+    use super::RegisterUserAction;
 
     /// A failed registration propagates the storage error and leaves no account.
     #[laravel::test(app = mock_accounts_app)]
@@ -60,7 +62,7 @@ mod tests {
 
         app.swap(RegisterUserAction { users: repository });
 
-        app.post(route!(Registrations::<RegisterUserAction<MockUsersRepository>>::store)?)
+        app.post(route!(Registrations::store::<MockUsersRepository>)?)
             .json(json!({ "name": "Guest", "email": "guest@example.test", "password": UserFactory::PASSWORD }))
             .await
             .assert_status(500)

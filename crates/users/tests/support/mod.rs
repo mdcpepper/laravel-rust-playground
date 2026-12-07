@@ -65,6 +65,7 @@ fn configure() -> ApplicationBuilder {
 /// Returns a database error if creating or assigning the role fails.
 pub(super) async fn assign_new_role(user: &User, role: &str) -> laravel::Result<()> {
     db::table("roles").insert(values! { key: role, name: role }).await?;
+
     db::table("user_roles")
         .insert(values! { user_id: user.id, role: role })
         .await?;

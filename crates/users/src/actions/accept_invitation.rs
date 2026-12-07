@@ -94,13 +94,11 @@ mod tests {
 
         app.swap(AcceptInvitationAction { invitations });
 
-        app.post(route!(
-            InvitationAcceptances::<AcceptInvitationAction<MockInvitationRepository>>::store
-        )?)
-        .json(json!({ "token": token, "password": UserFactory::PASSWORD }))
-        .await
-        .assert_status(500)
-        .assert_json_path("message", failure);
+        app.post(route!(InvitationAcceptances::store::<MockInvitationRepository>)?)
+            .json(json!({ "token": token, "password": UserFactory::PASSWORD }))
+            .await
+            .assert_status(500)
+            .assert_json_path("message", failure);
 
         app.assert_database_has("invitations", json!({ "encrypted_code": encrypted }))
             .await;

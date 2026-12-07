@@ -59,7 +59,9 @@ mod tests {
             .returning(|_, _| Ok(vec![ManageRoles::PERMISSION]));
 
         app.swap(ResolvePermissionsAction { repository });
+
         let mut repository = MockRolesRepository::new();
+
         repository
             .expect_create()
             .once()
@@ -101,17 +103,22 @@ mod tests {
     async fn a_failed_edit_rolls_back_role_creation(app: Application) -> laravel::Result<()> {
         RequestScope::run(async {
             let actor = ActingUser::new(management_account().await?)?;
+
             let key = RoleKey::new("support");
+
             let manage = actor.permit::<ManageRoles>(()).await?;
             let edit_permit = actor.permit::<EditRole>(Ok(Params(key.clone()))).await?;
+
             let create = app.resolve::<CreateRoleAction>().await;
             let edit = app.resolve::<EditRoleAction>().await;
+
             let role = RoleDefinition {
                 key,
                 name: "Support".into(),
                 permissions: vec![],
                 grantable_roles: vec![],
             };
+
             let invalid = RoleChanges {
                 name: Present(String::new()),
                 permissions: laravel::validation::Sometimes::Missing,
@@ -128,7 +135,9 @@ mod tests {
                 result.err().map(|error| error.status()),
                 Some(StatusCode::UNPROCESSABLE_ENTITY)
             );
+
             app.assert_database_missing("roles", json!({"key": "support"})).await;
+
             Ok(())
         })
         .await
@@ -197,6 +206,7 @@ mod tests {
                 .await;
 
             let permissions = app.resolve::<ResolvePermissionsAction>().await;
+
             assert_eq!(
                 db::transaction(async |tx| permissions.execute(tx, account.id).await).await?,
                 [GrantRoles::PERMISSION]

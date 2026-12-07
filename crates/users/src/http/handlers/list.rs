@@ -83,12 +83,13 @@ mod tests {
     use kernel::parse_ulid;
 
     use crate::{
-        User, UserData, UsersPage,
-        testing::{MockListUsers, assign_reader, mock_accounts_app},
+        ListUsersAction, User, UserData, UsersPage,
+        repository::MockUsersRepository,
+        testing::{assign_reader, mock_accounts_app},
     };
 
     /// The user handler registered by the mock account provider.
-    type Users = super::Users<MockListUsers>;
+    type Users = super::Users<ListUsersAction<MockUsersRepository>>;
 
     /// Checks the JSON field selection and page boundaries for the final two accounts.
     #[laravel::test(app = mock_accounts_app)]
@@ -110,7 +111,7 @@ mod tests {
             }),
         ];
 
-        app.swap(MockListUsers::with_page(UsersPage {
+        app.swap(ListUsersAction::with_page(UsersPage {
             rows: iter(users).boxed(),
             current_page: 2,
             per_page: 15,
@@ -150,7 +151,7 @@ mod tests {
             Err(laravel::Error::msg("row read failed")),
         ];
 
-        app.swap(MockListUsers::with_page(UsersPage {
+        app.swap(ListUsersAction::with_page(UsersPage {
             rows: iter(rows).boxed(),
             current_page: 1,
             per_page: 15,

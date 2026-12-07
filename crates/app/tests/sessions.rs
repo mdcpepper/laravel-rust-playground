@@ -21,6 +21,7 @@ async fn an_equivalent_email_starts_a_session_with_the_accounts_permissions(app:
         .post("/api/sessions")
         .json(json!({ "email": " STRASSE@example.TEST\u{2003}", "password": UserFactory::PASSWORD }))
         .await;
+
     session.assert_no_content().assert_authenticated_as(&reader);
 
     app.get(route!(Users::index)?)

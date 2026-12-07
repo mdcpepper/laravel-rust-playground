@@ -420,6 +420,7 @@ async fn concurrent_acceptances_allow_only_the_winning_password(fixture: Applica
     app.scope(async || {
         let first = "first invitation password";
         let second = "second invitation password";
+
         let (first_response, second_response) =
             race_on_pending_account(accept(&app, &code, first), accept(&app, &code, second)).await?;
 

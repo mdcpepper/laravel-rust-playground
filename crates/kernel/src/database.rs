@@ -19,6 +19,7 @@ pub struct UnexpectedTransactionDriver(Driver);
 /// async fn check(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 ///     let pg = postgres_transaction(tx)?;
 ///     sqlx::query("SELECT 1").execute(&mut *pg.native().await?).await?;
+///
 ///     Ok(())
 /// }
 /// ```

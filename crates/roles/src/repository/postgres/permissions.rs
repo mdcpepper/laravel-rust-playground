@@ -74,6 +74,7 @@ pub(super) async fn lock(
         if grant.is_some() {
             return Ok(true);
         }
+
         // A replacement assignment can commit while the locking statement waits on the old one.
         if !account_keys(tx, actor_id)
             .await?

@@ -24,6 +24,7 @@ impl<I: InvitationRepository> CancelInvitationAction<I> {
     /// or a storage error.
     pub async fn execute(&self, permit: &Permit<CancelInvitation>, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         let write = WritePermit::lock(permit, tx).await?;
+
         self.invitations.cancel(write).await
     }
 }
