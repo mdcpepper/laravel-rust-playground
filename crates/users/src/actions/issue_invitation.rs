@@ -1,6 +1,6 @@
 //! Issuing a pending invitation for an account and its optional role assignments.
 
-use laravel::{db, str::Ulid};
+use laravel::{db::AnyTransaction, str::Ulid};
 use roles::{InvitationRoles, Permission, Permit, Policy, RoleKey, UserPermissions};
 use std::future;
 
@@ -20,15 +20,15 @@ pub struct Action<R, I> {
 }
 
 impl<R: UsersRepository, I: InvitationRepository> Action<R, I> {
-    /// Locks the inviter's grant, reserves the pending account and queues delivery in one transaction.
+    /// Locks the inviter's grant, reserves the pending account and queues delivery in the caller's transaction.
     /// When the invitation includes roles, pass the permit for those requested assignments.
     /// Field errors are deferred until after authorization.
     ///
     /// ```no_run
     /// # use roles::Authorized;
     /// # use users::{InviteUsers, IssueInvitation, User, UserData, UserEmail, UserName};
-    /// # async fn invite(inviter: Authorized<User, InviteUsers>, issue: &IssueInvitation, name: UserName, email: UserEmail) -> laravel::Result<UserData> {
-    /// let (user, _) = issue.execute(inviter.permit(), None, Ok((name, email))).await?;
+    /// # async fn invite(inviter: Authorized<User, InviteUsers>, issue: &IssueInvitation, tx: &mut laravel::db::AnyTransaction<'_>, name: UserName, email: UserEmail) -> laravel::Result<UserData> {
+    /// let (user, _) = issue.execute(inviter.permit(), tx, None, Ok((name, email))).await?;
     /// Ok(user)
     /// # }
     /// ```
@@ -38,8 +38,8 @@ impl<R: UsersRepository, I: InvitationRepository> Action<R, I> {
     /// ```compile_fail,E0308
     /// # use roles::{GrantRoles, Permit};
     /// # use users::IssueInvitation;
-    /// # async fn invite(issue: &IssueInvitation, grant: &Permit<GrantRoles>) -> laravel::Result<()> {
-    /// issue.execute(grant, None, Ok(("Recipient".into(), "invitee@example.test".into()))).await?;
+    /// # async fn invite(issue: &IssueInvitation, grant: &Permit<GrantRoles>, tx: &mut laravel::db::AnyTransaction<'_>) -> laravel::Result<()> {
+    /// issue.execute(grant, tx, None, Ok(("Recipient".into(), "invitee@example.test".into()))).await?;
     /// # Ok(())
     /// # }
     /// ```
@@ -47,7 +47,8 @@ impl<R: UsersRepository, I: InvitationRepository> Action<R, I> {
     /// # Errors
     ///
     /// Returns a denial for lost authority, validation errors for invalid details or roles,
-    /// or a storage or encryption error. Failure rolls back the reservation and delivery.
+    /// or a storage or encryption error. Propagate the error to the transaction owner
+    /// so it can roll back the reservation and any preceding work.
     #[expect(
         rustdoc::private_doc_tests,
         reason = "The doctests use the public IssueInvitation alias."
@@ -55,14 +56,13 @@ impl<R: UsersRepository, I: InvitationRepository> Action<R, I> {
     pub async fn execute(
         &self,
         permit: &Permit<InviteUsers>,
+        tx: &mut AnyTransaction<'_>,
         grants: Option<&Permit<InvitationRoles>>,
         details: laravel::Result<(UserName, UserEmail)>,
     ) -> laravel::Result<(UserData, Vec<RoleKey>)> {
-        db::transaction(async |tx| {
-            let issue = InvitationIssue::reserve(&self.users, tx, permit, grants, details).await?;
-            self.invitations.issue(issue).await
-        })
-        .await
+        let issue = InvitationIssue::reserve(&self.users, tx, permit, grants, details).await?;
+
+        self.invitations.issue(issue).await
     }
 }
 
@@ -83,7 +83,11 @@ impl<R: UsersRepository, I: InvitationRepository> Action<R, I> {
 ///     email: UserEmail,
 /// ) -> laravel::Result<UserData> {
 ///     let permit = actor.permit::<InviteUsers>(()).await?;
-///     let (user, _) = issue.execute(&permit, None, Ok((name, email))).await?;
+///
+///     let (user, _) = laravel::db::transaction(async |tx| {
+///         issue.execute(&permit, tx, None, Ok((name, email))).await
+///     }).await?;
+///
 ///     Ok(user)
 /// }
 /// ```
@@ -138,9 +142,17 @@ mod tests {
         with_actor(&app, &inviter, async move |app, actor| {
             let permit = actor.permit::<InviteUsers>(()).await?;
 
-            let (original, _) = IssueInvitation::default()
-                .execute(&permit, None, Ok(("Original".into(), "blocked@example.test".into())))
-                .await?;
+            let (original, _) = db::transaction(async |tx| {
+                IssueInvitation::default()
+                    .execute(
+                        &permit,
+                        tx,
+                        None,
+                        Ok(("Original".into(), "blocked@example.test".into())),
+                    )
+                    .await
+            })
+            .await?;
 
             app.travel(48.hours());
 

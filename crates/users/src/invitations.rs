@@ -206,7 +206,9 @@ mod tests {
             let issue = app.resolve::<IssueInvitation>().await;
 
             for (name, email) in [("   ", "recipient@example.test"), ("Recipient", "invalid email")] {
-                let result = issue.execute(&permit, None, Ok((name.into(), email.into()))).await;
+                let result =
+                    db::transaction(async |tx| issue.execute(&permit, tx, None, Ok((name.into(), email.into()))).await)
+                        .await;
 
                 assert_eq!(
                     result.err().map(|error| error.status()),
@@ -242,11 +244,13 @@ mod tests {
                 .delete()
                 .await?;
 
-            let result = app
-                .resolve::<IssueInvitation>()
-                .await
-                .execute(&permit, None, Ok(("Invitee".into(), "invitee@example.test".into())))
-                .await;
+            let issue = app.resolve::<IssueInvitation>().await;
+            let result = db::transaction(async |tx| {
+                issue
+                    .execute(&permit, tx, None, Ok(("Invitee".into(), "invitee@example.test".into())))
+                    .await
+            })
+            .await;
 
             assert_eq!(result.err().map(|error| error.status()), Some(StatusCode::FORBIDDEN));
 

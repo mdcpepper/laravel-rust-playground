@@ -241,9 +241,17 @@ mod tests {
         with_actor(&app, &inviter, async |_, actor| {
             let permit = actor.permit::<InviteUsers>(()).await?;
 
-            IssueInvitation::default()
-                .execute(&permit, None, Ok(("Recipient".into(), "recipient@example.test".into())))
-                .await?;
+            db::transaction(async |tx| {
+                IssueInvitation::default()
+                    .execute(
+                        &permit,
+                        tx,
+                        None,
+                        Ok(("Recipient".into(), "recipient@example.test".into())),
+                    )
+                    .await
+            })
+            .await?;
 
             Ok(())
         })

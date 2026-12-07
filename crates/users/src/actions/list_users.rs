@@ -246,7 +246,7 @@ mod tests {
     use laravel::{db, stream::TryStreamExt, testing::prelude::*};
 
     use crate::{
-        ListUsersAction, User,
+        InviteUsers, IssueInvitation, ListUsersAction, User,
         testing::{MockListUsers, assign_reader, mock_accounts_app, users_app, with_actor},
     };
 
@@ -328,9 +328,9 @@ mod tests {
         .await
     }
 
-    /// Reads a caller's uncommitted account, then checks it disappears on rollback.
+    /// Issues an invitation and lists active users using the caller's uncommitted grants.
     #[laravel::test(app = users_app)]
-    async fn list_users_counts_and_reads_in_the_callers_transaction(app: Application) -> laravel::Result<()> {
+    async fn issuing_and_listing_share_the_callers_transaction(app: Application) -> laravel::Result<()> {
         let mut tx = db::default_connection()?.outside_transaction().begin().await?;
 
         let reader = tx
@@ -338,24 +338,42 @@ mod tests {
                 let reader = User::factory().create().await?;
 
                 assign_reader(&reader).await?;
+                db::table("role_permissions")
+                    .insert(db::values! { role: "reader", permission: InviteUsers::PERMISSION.key() })
+                    .await?;
 
                 Ok(reader)
             })
             .await?;
 
         with_actor(&app, &reader, async move |app, actor| {
+            let issue = app.resolve::<IssueInvitation>().await;
             let list_users = app.resolve::<ListUsersAction>().await;
+            let (invite, list) = tx
+                .scope(async |_| {
+                    Ok((
+                        actor.permit::<InviteUsers>(()).await?,
+                        actor.permit::<ListUsers>(ListUsers { page: 1 }).await?,
+                    ))
+                })
+                .await?;
 
-            tx.scope(async |tx| {
-                let permit = actor.permit::<ListUsers>(ListUsers { page: 1 }).await?;
-                let page = list_users.execute(&permit, tx).await?;
+            let (pending, _) = issue
+                .execute(
+                    &invite,
+                    &mut tx,
+                    None,
+                    Ok(("Invitee".into(), "invitee@example.test".into())),
+                )
+                .await?;
+            let page = list_users.execute(&list, &mut tx).await?;
+            assert_eq!(page.total(), 1);
+            let ids: Vec<_> = page.map_ok(|user| user.id).try_collect().await?;
+            assert_eq!(ids, [actor.user().id]);
 
-                assert_eq!(page.total(), 1);
-
-                let ids: Vec<_> = page.map_ok(|user| user.id).try_collect().await?;
-
-                assert_eq!(ids, [actor.user().id]);
-
+            tx.scope(async |_| {
+                app.assert_database_has("invitations", json!({ "user_id": pending.id }))
+                    .await;
                 Ok(())
             })
             .await?;
@@ -363,6 +381,9 @@ mod tests {
             tx.rollback().await?;
 
             app.assert_model_missing(actor.user()).await;
+            app.assert_database_missing("users", json!({ "id": pending.id })).await;
+            app.assert_database_missing("invitations", json!({ "user_id": pending.id }))
+                .await;
 
             Ok(())
         })

@@ -2,7 +2,7 @@
 
 use std::marker::PhantomData;
 
-use laravel::{http::NoContent, prelude::*};
+use laravel::{db, http::NoContent, prelude::*};
 use roles::{ActingUser, Authorized, InvitationRoles, KeyArray, RoleKey};
 use serde_json::Value;
 
@@ -112,7 +112,8 @@ impl<R: UsersRepository, I: InvitationRepository> Invitations<IssueInvitation<R,
             None => None,
         };
 
-        let (user, requested_roles) = issue.execute(inviter.permit(), grants.as_ref(), details).await?;
+        let (user, requested_roles) =
+            db::transaction(async |tx| issue.execute(inviter.permit(), tx, grants.as_ref(), details).await).await?;
 
         Ok((
             StatusCode::CREATED,
