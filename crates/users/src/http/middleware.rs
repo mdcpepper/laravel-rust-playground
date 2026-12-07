@@ -6,9 +6,10 @@ use laravel::{
     http::{Middleware, Next, header},
     prelude::*,
     rate_limit::{self, Limit},
+    str,
 };
 
-use crate::{access_tokens, repository::AccessTokenRepository};
+use crate::{User, access_tokens, repository::AccessTokenRepository};
 
 /// Rejects signed-in callers and limits attempts before validating the request body.
 ///
@@ -76,6 +77,31 @@ impl Middleware for GuestAttemptLimit {
     }
 }
 
+/// Account authenticated by the browser-only token management middleware.
+/// Revocation requires this session proof.
+///
+/// ```compile_fail,E0308
+/// # use laravel::str::Ulid;
+/// # use users::access_tokens::SessionTokenOwner;
+/// fn revoke_owner(id: Ulid) -> SessionTokenOwner { id }
+/// ```
+///
+/// Password verification supplies proof for issuance only.
+///
+/// ```compile_fail,E0308
+/// # use users::access_tokens::{TokenOwner, SessionTokenOwner};
+/// fn revoke_owner(password: TokenOwner) -> SessionTokenOwner { password }
+/// ```
+#[derive(Clone, Debug)]
+pub struct SessionTokenOwner(str::Ulid);
+
+impl SessionTokenOwner {
+    /// Account whose session authorized token management.
+    pub(crate) fn id(&self) -> str::Ulid {
+        self.0
+    }
+}
+
 /// Checks the browser identity before CSRF or input validation.
 ///
 /// # Errors
@@ -91,7 +117,7 @@ impl<R> Default for SessionOnly<R> {
 }
 
 impl<R: AccessTokenRepository> Middleware for SessionOnly<R> {
-    async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
+    async fn handle(&self, mut request: Request, next: Next) -> laravel::Result<Response> {
         if request.headers().contains_key(header::AUTHORIZATION) {
             let token = request.bearer_token().ok_or_else(|| laravel::abort(401))?;
 
@@ -102,9 +128,9 @@ impl<R: AccessTokenRepository> Middleware for SessionOnly<R> {
             return Err(laravel::abort(401));
         }
 
-        if !request.authenticated().await? {
-            return Err(laravel::abort(401));
-        }
+        let user = request.user::<User>().await?.ok_or_else(|| laravel::abort(401))?;
+
+        request.extensions_mut().insert(SessionTokenOwner(user.id));
 
         Ok(next.run(request).await)
     }

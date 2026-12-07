@@ -2,6 +2,7 @@
 
 use laravel::{db::AnyTransaction, str::Ulid};
 
+use crate::access_tokens::SessionTokenOwner;
 use crate::repository::{AccessTokenRepository, DatabaseAccessTokenRepository};
 
 /// Revokes a single credential owned by the signed-in account.
@@ -17,8 +18,13 @@ impl<R: AccessTokenRepository> RevokeAccessTokenAction<R> {
     /// # Errors
     ///
     /// Returns 404 for a missing token or owner mismatch. Storage errors propagate.
-    pub(crate) async fn execute(&self, tx: &mut AnyTransaction<'_>, owner: Ulid, id: Ulid) -> laravel::Result<()> {
-        if !self.repository.revoke(tx, owner, id).await? {
+    pub(crate) async fn execute(
+        &self,
+        tx: &mut AnyTransaction<'_>,
+        owner: SessionTokenOwner,
+        id: Ulid,
+    ) -> laravel::Result<()> {
+        if !self.repository.revoke(tx, owner.id(), id).await? {
             return Err(laravel::abort(404));
         }
 

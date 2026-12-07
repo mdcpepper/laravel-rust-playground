@@ -1,12 +1,13 @@
 //! Personal access token issuance and revocation endpoints.
 //!
 
-use laravel::{auth::Authenticated, db, http::header, prelude::*, str::Ulid};
+use laravel::{axum::Extension, db, http::header, prelude::*};
 
 use roles::KeyArray;
 
 use crate::{
-    AccountPassword, User, UserEmail,
+    AccountPassword, UserEmail,
+    access_tokens::{SessionTokenOwner, TokenOwner},
     actions::{IssueAccessTokenAction, RevokeAccessTokenAction},
     http::resources::CreatedToken,
     repository::AccessTokenRepository,
@@ -53,9 +54,9 @@ impl CredentialTokens {
         issue: Inject<IssueAccessTokenAction<R>>,
         Valid(input): Valid<CredentialInput>,
     ) -> laravel::Result<Response> {
-        let user = User::verify_credentials(input.email.as_str(), input.password).await?;
+        let owner = TokenOwner::verify_password(input.email.as_str(), input.password).await?;
 
-        created_token(&issue, user.id, input.scopes).await
+        created_token(&issue, owner, input.scopes).await
     }
 }
 
@@ -69,11 +70,11 @@ impl PersonalTokens {
     ///
     /// Returns a scope error or propagates a storage failure.
     pub(crate) async fn store<R: AccessTokenRepository>(
-        Authenticated(user): Authenticated<User>,
+        Extension(owner): Extension<SessionTokenOwner>,
         issue: Inject<IssueAccessTokenAction<R>>,
         Valid(input): Valid<TokenScopes>,
     ) -> laravel::Result<Response> {
-        created_token(&issue, user.id, input.scopes).await
+        created_token(&issue, owner.into(), input.scopes).await
     }
 
     /// Atomically deletes only a token belonging to the authenticated owner.
@@ -82,13 +83,13 @@ impl PersonalTokens {
     ///
     /// Returns 404 for a malformed, missing or foreign token, or a storage error.
     pub(crate) async fn destroy<R: AccessTokenRepository>(
-        Authenticated(user): Authenticated<User>,
+        Extension(owner): Extension<SessionTokenOwner>,
         revoke: Inject<RevokeAccessTokenAction<R>>,
         Params(id): Params<String>,
     ) -> laravel::Result<StatusCode> {
         let id = kernel::parse_ulid(&id).map_err(|_invalid_id| laravel::abort(404))?;
 
-        db::transaction(async |tx| revoke.execute(tx, user.id, id).await).await?;
+        db::transaction(async |tx| revoke.execute(tx, owner, id).await).await?;
 
         Ok(StatusCode::NO_CONTENT)
     }
@@ -101,7 +102,7 @@ impl PersonalTokens {
 /// Propagates scope validation, storage and transaction errors.
 async fn created_token<R: AccessTokenRepository>(
     issue: &IssueAccessTokenAction<R>,
-    owner: Ulid,
+    owner: TokenOwner,
     scopes: Vec<String>,
 ) -> laravel::Result<Response> {
     let token = db::transaction(async |tx| issue.execute(tx, owner, scopes).await).await?;

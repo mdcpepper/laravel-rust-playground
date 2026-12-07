@@ -1,13 +1,10 @@
 //! Issuance of scoped personal access tokens.
 
-use laravel::{
-    db::AnyTransaction,
-    str::{self, Ulid},
-};
+use laravel::{db::AnyTransaction, str};
 use roles::PermissionCatalog;
 
 use crate::{
-    access_tokens::{IssuedToken, token_digest},
+    access_tokens::{IssuedToken, TokenOwner, token_digest},
     repository::{AccessTokenRepository, DatabaseAccessTokenRepository},
 };
 
@@ -31,7 +28,7 @@ impl<R: AccessTokenRepository> IssueAccessTokenAction<R> {
     pub(crate) async fn execute(
         &self,
         tx: &mut AnyTransaction<'_>,
-        owner: Ulid,
+        owner: TokenOwner,
         scopes: Vec<String>,
     ) -> laravel::Result<IssuedToken> {
         let scopes = laravel::config()
@@ -42,7 +39,7 @@ impl<R: AccessTokenRepository> IssueAccessTokenAction<R> {
         let id = str::ulid();
 
         self.repository
-            .create(tx, id, owner, &token_digest(&token), &scopes)
+            .create(tx, id, owner.id(), &token_digest(&token), &scopes)
             .await?;
 
         Ok(IssuedToken { id, token })

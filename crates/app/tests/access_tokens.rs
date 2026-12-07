@@ -152,7 +152,15 @@ async fn tokens_are_scoped_and_independently_revocable(app: Application) -> lara
 
     let path = format!("/api/tokens/{}", empty.json()["id"].as_str().unwrap());
 
-    app.delete(&path).acting_as(&other).await.assert_not_found();
+    app.delete(&path)
+        .with_cookies_from(&login)
+        .header("authorization", &limited)
+        .await
+        .assert_forbidden();
+
+    let second_path = format!("/api/tokens/{}", second.json()["id"].as_str().unwrap());
+
+    app.delete(second_path).acting_as(&other).await.assert_not_found();
 
     app.delete(&path)
         .with_cookies_from(&login)

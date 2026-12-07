@@ -11,7 +11,7 @@ use laravel::{
 
 use roles::UserPermissions;
 
-use crate::{AccountPassword, ListUsers, repository::authentication};
+use crate::{AccountPassword, ListUsers, access_tokens::SessionTokenOwner, repository::authentication};
 
 /// A stored account, including one awaiting invitation acceptance.
 ///
@@ -76,7 +76,7 @@ impl User {
     /// # Errors
     ///
     /// Returns the common credential error or propagates a lookup or hashing failure.
-    pub(crate) async fn verify_credentials(email: &str, password: AccountPassword) -> laravel::Result<Self> {
+    async fn verify_credentials(email: &str, password: AccountPassword) -> laravel::Result<Self> {
         let user = authentication::find_login_user(email).await?;
 
         let matches = password
@@ -90,6 +90,42 @@ impl User {
         };
 
         Ok(user)
+    }
+}
+
+/// Proof of account ownership accepted by token issuance.
+///
+/// A bare account ID cannot supply the owner for issuance.
+///
+/// ```compile_fail,E0308
+/// # use laravel::str::Ulid;
+/// # use users::access_tokens::TokenOwner;
+/// fn issue_owner(id: Ulid) -> TokenOwner { id }
+/// ```
+#[derive(Debug)]
+pub struct TokenOwner(Ulid);
+
+impl TokenOwner {
+    /// Verifies the CLI credentials before binding the issuing account.
+    ///
+    /// # Errors
+    ///
+    /// Returns a credential error or propagates a lookup or hashing failure.
+    pub(crate) async fn verify_password(email: &str, password: AccountPassword) -> laravel::Result<Self> {
+        let user = User::verify_credentials(email, password).await?;
+
+        Ok(Self(user.id))
+    }
+
+    /// Account that owns the newly issued token.
+    pub(crate) fn id(&self) -> Ulid {
+        self.0
+    }
+}
+
+impl From<SessionTokenOwner> for TokenOwner {
+    fn from(owner: SessionTokenOwner) -> Self {
+        Self(owner.id())
     }
 }
 

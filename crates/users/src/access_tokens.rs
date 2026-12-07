@@ -24,6 +24,8 @@ use sha2::{Digest, Sha256};
 
 use roles::BearerLookup;
 
+pub use crate::{http::middleware::SessionTokenOwner, user::TokenOwner};
+
 use crate::{User, actions::AuthenticateAccessTokenAction, repository::AccessTokenRepository};
 
 /// A creation result carrying the plaintext secret back to the issuing client.
@@ -47,4 +49,40 @@ pub(crate) fn lookup<R: AccessTokenRepository>(secret: String) -> BearerLookup<U
 
         db::transaction(async |tx| action.execute(tx, &secret).await).await
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use laravel::{db::AnyTransaction, str::Ulid};
+
+    use crate::actions::{IssueAccessTokenAction, RevokeAccessTokenAction};
+
+    use super::TokenOwner;
+
+    /// Checks the function item itself, even though the actions are crate-private.
+    /// If it accepts these arguments, both marker implementations match and compilation fails.
+    macro_rules! assert_rejects_call {
+        ($method:path, $($arg:ty),+) => {{
+            trait CallCheck<Marker> {
+                fn check(&self) {}
+            }
+
+            impl<T> CallCheck<()> for T {}
+            impl<T, Output> CallCheck<(Output,)> for T where T: FnOnce($($arg),+) -> Output {}
+
+            $method.check();
+        }};
+    }
+
+    /// Neither action trusts an account ID, and only session owners can revoke tokens.
+    #[test]
+    fn token_actions_reject_unverified_owners() {
+        type Tx = &'static mut AnyTransaction<'static>;
+        type Issue = IssueAccessTokenAction;
+        type Revoke = RevokeAccessTokenAction;
+
+        assert_rejects_call!(Issue::execute, &'static Issue, Tx, Ulid, Vec<String>);
+        assert_rejects_call!(Revoke::execute, &'static Revoke, Tx, Ulid, Ulid);
+        assert_rejects_call!(Revoke::execute, &'static Revoke, Tx, TokenOwner, Ulid);
+    }
 }
