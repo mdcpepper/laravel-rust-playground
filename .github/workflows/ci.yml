@@ -13,6 +13,24 @@ concurrency:
     cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+    verus:
+        name: Verify workspace proofs
+        runs-on: ubuntu-latest
+        env:
+            VERUS_VERSION: 0.2026.11.22.1ce6a59
+        steps:
+            - uses: actions/checkout@v7
+            - uses: dtolnay/rust-toolchain@1.100.0
+            - uses: extractions/setup-just@v3
+            - name: Install Verus
+              run: |
+                  curl --fail --location --output "$RUNNER_TEMP/verus.zip" \
+                    "https://github.com/verus-lang/verus/releases/download/release/$VERUS_VERSION/verus-$VERUS_VERSION-x86-linux.zip"
+                  echo "c955d5958877f4f907cce80aa996d4239a481984829d82e325938c7bf242b0db  $RUNNER_TEMP/verus.zip" | sha256sum --check
+                  unzip -q "$RUNNER_TEMP/verus.zip" -d "$RUNNER_TEMP"
+                  echo "$RUNNER_TEMP/verus-x86-linux" >> "$GITHUB_PATH"
+            - run: just verify
+
     rust:
         name: Rust
         runs-on: ubuntu-latest

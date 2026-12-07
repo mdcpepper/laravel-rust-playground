@@ -63,6 +63,7 @@
 mod actions;
 mod data;
 mod http;
+mod permission_rule;
 mod permit;
 mod provider;
 mod repository;
@@ -71,12 +72,13 @@ mod testing;
 
 pub use actions::{GrantRoleAction, ResolvePermissionsAction, RevokeRoleAction};
 pub use data::{
-    EditRole, GrantRecipient, GrantRoles, KeyArray, ManageRoles, Permission, PermissionCatalog, RequestedRole,
-    RevokeRole, RoleGrantData, RoleKey, RolePolicy,
+    EditRole, GrantRecipient, GrantRoles, KeyArray, ManageRoles, PermissionCatalog, RequestedRole, RevokeRole,
+    RoleGrantData, RoleKey, RolePolicy,
 };
 pub use http::authorized::Authorized;
+pub use permission_rule::{Permission, PermissionRule};
 pub use permit::{
-    requirement::{And, Or, PermissionKey, PermissionRequirement, PermissionRule},
+    requirement::{And, Or, PermissionKey, PermissionRequirement},
     transaction::{ReadPermit, TransactionPermit, WritePermit},
     {ActingUser, Permit, Policy, UserPermissions},
 };

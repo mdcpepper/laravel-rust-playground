@@ -5,12 +5,16 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[package.metadata.verus]
+verify = true
+
 [dependencies]
 kernel = { path = "../kernel" }
 laravel-rust = { version = "0.1", default-features = false, features = ["database-postgres"] }
 serde = { version = "1", features = ["derive"] }
 sqlx = { version = "0.9", default-features = false, features = ["postgres", "macros", "runtime-tokio"] }
 tokio = { version = "1", features = ["rt"] }
+vstd = "=0.0.0-2026-11-22-0344"
 
 [dev-dependencies]
 mockall = "0.15"

@@ -26,6 +26,12 @@ From the repository root, run `cargo test` to test the workspace or `cargo run -
 
 Account invitations created through `POST /api/invitations` are stored with the new account. Recipients accept the emailed code at `POST /api/invitations/accept`. Run `cargo run -p app -- schedule:work` or invoke `schedule:run` every minute to deliver invitations. Configure `MAIL_MAILER` with a delivery transport such as `resend`. Invitation delivery stays queued when a log mailer is configured. Keep the same `APP_KEY` available to the API and scheduler so the scheduler can decrypt queued codes.
 
+## Verify workspace proofs
+
+Run `just verify` from the workspace root. Install Rust with `rustup toolchain install 1.100.0`, unpack the [Verus 0.2026.11.22.1ce6a59 release](https://github.com/verus-lang/verus/releases/tag/release%2F0.2026.11.22.1ce6a59) for your platform, and add the directory containing `cargo-verus` and `verus` to your `PATH`.
+
+Cargo Verus checks every workspace crate that declares `verify = true` under `[package.metadata.verus]`. Add new proofs as ordinary Rust modules in an opted-in crate. CI runs the same recipe with `--no-cheating`.
+
 ## Local PostgreSQL
 
 Run `docker compose up -d --wait` from the repository root to start PostgreSQL on `127.0.0.1:5433`. Use the `DATABASE_URL` from `crates/app/.env.example` in `crates/app/.env`. To open a SQL shell, run `docker compose exec postgres psql -U postgres -d laravel`.

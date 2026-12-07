@@ -58,20 +58,20 @@ impl PermissionRule {
     ///
     /// Returns 403 if the rule fails, or propagates storage and catalog errors.
     pub(crate) async fn require_locked(self, tx: &mut Transaction<'_, Postgres>, actor: Ulid) -> laravel::Result<()> {
-        if let Self::Key(key) = self {
-            return if lock(tx, actor, key).await? {
-                Ok(())
-            } else {
-                Err(laravel::abort(403))
-            };
-        }
-
         let mut held = None;
 
         loop {
             let branch = self
                 .supporting_keys(held.as_deref())
                 .ok_or_else(|| laravel::abort(403))?;
+
+            if let (Self::Key(_), [key]) = (self, branch.as_slice()) {
+                return if lock(tx, actor, *key).await? {
+                    Ok(())
+                } else {
+                    Err(laravel::abort(403))
+                };
+            }
 
             let mut keys: Vec<_> = branch.iter().map(|key| key.key()).collect();
 

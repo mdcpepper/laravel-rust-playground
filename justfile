@@ -17,3 +17,7 @@ sqlx-prepare *args:
 [working-directory("crates/app")]
 laravel *args:
     SQLX_OFFLINE=true laravel "$@"
+
+# Verify all opted-in crates in the Cargo workspace.
+verify:
+    SQLX_OFFLINE=true cargo +1.100.0 verus verify --workspace --locked --fwd-verus-args-to roots -- --no-cheating
