@@ -9,8 +9,8 @@ use laravel::{
     validation::InvalidInput,
 };
 
-use crate::{AccountPassword, repository::authentication};
-use roles::{Permission, Policy, UserPermissions};
+use crate::{AccountPassword, ListUsers, repository::authentication};
+use roles::UserPermissions;
 
 /// A stored account, including one awaiting invitation acceptance.
 ///
@@ -78,145 +78,6 @@ impl User {
         };
 
         auth.login(&user).await
-    }
-}
-
-/// A request to list one page of active accounts.
-///
-/// # List the page requested by a signed-in user
-///
-/// A handler taking `Authorized<User, ListUsers>` receives the decision for
-/// the page from the query string. The policy requires `users.list` and
-/// records the actor and the clamped page number. This example handler
-/// returns the IDs on the approved page. It collects them while the
-/// transaction is open so a row error fails the whole response.
-///
-/// ```no_run
-/// use laravel::{container::Inject, db, http::Json, str::Ulid, stream::TryStreamExt};
-/// use roles::Authorized;
-/// use users::{ListUsers, User, UsersService};
-///
-/// async fn page_ids(
-///     reader: Authorized<User, ListUsers>,
-///     users: Inject<UsersService>,
-/// ) -> laravel::Result<Json<Vec<Ulid>>> {
-///     db::transaction(async |tx| {
-///         let page = users.list_users(reader.permit(), tx).await?;
-///         let ids = page.map_ok(|user| user.id).try_collect().await?;
-///         Ok(Json(ids))
-///     }).await
-/// }
-/// ```
-///
-/// # Why the actor comes from the request
-///
-/// Loading a [`User`] gives access to a database record. The session guard
-/// establishes who is making the request. The attempted shortcut below
-/// fails at `roles::testing` because dependent crates cannot access the
-/// internal test module. In an HTTP test, give the fixture a role with
-/// `users.list` and send the request with `acting_as(&user)`.
-///
-/// ```compile_fail
-/// # use users::{ListUsers, User};
-/// # async fn read(user: User) -> laravel::Result<()> {
-/// roles::testing::acting_user(user).permit::<ListUsers>(ListUsers { page: 1 }).await?;
-/// # Ok(())
-/// # }
-/// ```
-///
-/// Even a caller holding [`ApprovedUsersPage`] cannot wrap it in a fresh
-/// permit. The fields in the following struct literal are private to
-/// `roles`. Borrow `reader.permit()` in the handler to pass its decision on.
-///
-/// ```compile_fail,E0451
-/// # use roles::Permit;
-/// # use users::{ApprovedUsersPage, ListUsers};
-/// fn redirect(old: Permit<ListUsers>, approved: ApprovedUsersPage) -> Permit<ListUsers> {
-///     Permit { approved, ..old }
-/// }
-/// ```
-///
-/// # Why a permit stays bound to one actor and page
-///
-/// The approved page number is visible through the permit. Assigning to
-/// it would change the query after the policy ran. Rust rejects the write
-/// because the permit lends its target through a shared reference. To request
-/// another page in code, call `actor.permit::<ListUsers>(ListUsers { page: 3 })`.
-///
-/// ```compile_fail,E0594
-/// # use roles::Permit;
-/// # use users::ListUsers;
-/// async fn change_page(permit: &Permit<ListUsers>) -> laravel::Result<()> {
-///     permit.target()?.query.page = 3;
-///     Ok(())
-/// }
-/// ```
-///
-/// Changing the actor would make the service recheck someone else's
-/// permission. Rust rejects access to `actor_id` because the field is
-/// private to the roles crate. Obtain a fresh permit from the signed-in
-/// actor when handling another user's request.
-///
-/// ```compile_fail,E0616
-/// # use laravel::str::ulid;
-/// # use roles::Permit;
-/// # use users::ListUsers;
-/// fn change_actor(mut permit: Permit<ListUsers>) {
-///     permit.actor_id = ulid();
-/// }
-/// ```
-///
-/// The listing permit approves reading one page. A role grant also needs
-/// the `roles.grant` permission and an approved recipient. This call fails
-/// because `grant_role` expects `&Permit<GrantRoles>` and receives
-/// `&Permit<ListUsers>`. Request a [grant permit](../roles/struct.GrantRoles.html) for the
-/// recipient before calling the roles service.
-///
-/// ```compile_fail,E0308
-/// # use laravel::db::AnyTransaction;
-/// # use roles::{Permit, RoleKey, RolesService};
-/// # use users::ListUsers;
-/// # async fn grant(service: &RolesService, reader: &Permit<ListUsers>, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-/// service.grant_role(reader, tx, RoleKey::new("auditor")).await?;
-/// # Ok(())
-/// # }
-/// ```
-#[derive(Debug)]
-pub struct ListUsers {
-    /// The requested page, clamped to `1..=u32::MAX` when the permit is issued.
-    pub page: u64,
-}
-
-impl ListUsers {
-    /// Permission checked at approval and again when opening the page.
-    pub const PERMISSION: Permission = <Self as Policy>::PERMISSION;
-
-    /// The requested page number.
-    pub fn page(&self) -> u64 {
-        self.page
-    }
-}
-
-/// The page approved for the reader recorded by the permit.
-#[derive(Debug)]
-pub struct ApprovedUsersPage {
-    /// The approved query with its page clamped to the supported range.
-    pub query: ListUsers,
-}
-
-impl Policy for ListUsers {
-    const PERMISSION: Permission = Permission::new("users.list");
-
-    type Input = Self;
-    type Target = ApprovedUsersPage;
-
-    fn authorize_target(
-        _: &UserPermissions,
-        mut query: Self,
-    ) -> impl Future<Output = laravel::Result<Self::Target>> + Send {
-        query.page = query.page.clamp(1, u64::from(u32::MAX));
-
-        std::future::ready(Ok(ApprovedUsersPage { query }))
     }
 }
 

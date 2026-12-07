@@ -236,6 +236,19 @@ impl<P: Policy> Permit<P> {
         Ok(self.actor_id)
     }
 
+    /// Requires two policy decisions used together to belong to the same actor and current request.
+    ///
+    /// # Errors
+    ///
+    /// Returns 403 if either request has ended or the actors differ.
+    pub fn require_same_actor<Q: Policy>(&self, other: &Permit<Q>) -> laravel::Result<()> {
+        if self.actor_id()? != other.actor_id()? {
+            return Err(laravel::abort(403));
+        }
+
+        Ok(())
+    }
+
     /// Rechecks the declared permission before opening a protected read.
     ///
     /// # Errors
@@ -407,5 +420,44 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Actor<U, R> {
         let permissions = service.permissions(id).await?;
         self.scope.require_current()?;
         Ok(UserPermissions { id, permissions })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use laravel::{db, http::StatusCode, testing::prelude::*};
+
+    use crate::{
+        InvitationRoles, ManageRoles,
+        testing::{allow_role_grants, management_account, roles_app},
+    };
+
+    use super::{ActingUser, RequestScope};
+
+    /// Sharing a request does not let one actor contribute a second actor's grant authority.
+    #[laravel::test(app = roles_app)]
+    async fn combined_permits_require_one_actor(_app: Application) -> laravel::Result<()> {
+        RequestScope::run(async {
+            let first = ActingUser::new(management_account().await?)?;
+            let second = ActingUser::new(crate::testing::TestAccount::persist().await?)?;
+
+            allow_role_grants("coordinators").await?;
+
+            db::table("user_roles")
+                .insert(db::values! {
+                    user_id: second.user().id, role: "coordinators"
+                })
+                .await?;
+
+            let manage = first.permit::<ManageRoles>(()).await?;
+            let grants = second.permit::<InvitationRoles>(Vec::new()).await?;
+
+            let denied = manage.require_same_actor(&grants);
+
+            assert_eq!(denied.err().map(|error| error.status()), Some(StatusCode::FORBIDDEN));
+
+            Ok(())
+        })
+        .await
     }
 }

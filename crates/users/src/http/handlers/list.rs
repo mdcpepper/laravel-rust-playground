@@ -11,17 +11,15 @@ use laravel::{
 use roles::Authorized;
 
 use crate::{
-    ListUsers, User,
-    http::responses::UserListPageResponse,
-    repository::{InvitationRepository, UsersRepository},
-    service::Service,
+    ListUsers, User, actions::list_users::Action as ListUsersAction, http::responses::UserListPageResponse,
+    repository::UsersRepository,
 };
 
-/// User listing handlers for the injected account service.
+/// User listing handlers for the injected directory action.
 #[derive(Debug)]
 pub struct Users<S>(PhantomData<S>);
 
-impl<R: UsersRepository, I: InvitationRepository> Users<Service<R, I>> {
+impl<R: UsersRepository> Users<ListUsersAction<R>> {
     /// `GET /api/users` lists active accounts for a signed-in user with `users.list`.
     ///
     /// Use `?page=2` to request the second page. A missing, invalid or
@@ -55,10 +53,10 @@ impl<R: UsersRepository, I: InvitationRepository> Users<Service<R, I>> {
     /// A storage or row decoding error fails the entire response.
     pub async fn index(
         reader: Authorized<User, ListUsers>,
-        service: Inject<Service<R, I>>,
+        list_users: Inject<ListUsersAction<R>>,
     ) -> laravel::Result<UserListPageResponse> {
         db::transaction(async |tx| {
-            let page = service.list_users(reader.permit(), tx).await?;
+            let page = list_users.execute(reader.permit(), tx).await?;
 
             UserListPageResponse::from_page(page).await
         })
@@ -89,12 +87,11 @@ mod tests {
 
     use crate::{
         User, UserData, UsersPage,
-        service::Service,
-        testing::{MockAccounts, assign_reader, mock_accounts_app},
+        testing::{MockListUsers, assign_reader, mock_accounts_app},
     };
 
     /// The user handler registered by the mock account provider.
-    type Users = super::Users<MockAccounts>;
+    type Users = super::Users<MockListUsers>;
 
     /// Checks the JSON field selection and page boundaries for the final two accounts.
     #[laravel::test(app = mock_accounts_app)]
@@ -116,7 +113,7 @@ mod tests {
             }),
         ];
 
-        app.swap(Service::with_page(UsersPage {
+        app.swap(MockListUsers::with_page(UsersPage {
             rows: iter(users).boxed(),
             current_page: 2,
             per_page: 15,
@@ -156,7 +153,7 @@ mod tests {
             Err(laravel::Error::msg("row read failed")),
         ];
 
-        app.swap(Service::with_page(UsersPage {
+        app.swap(MockListUsers::with_page(UsersPage {
             rows: iter(rows).boxed(),
             current_page: 1,
             per_page: 15,

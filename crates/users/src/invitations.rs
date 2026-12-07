@@ -6,6 +6,7 @@ mod issue;
 
 use std::future;
 
+pub use crate::actions::issue_invitation::InviteUsers;
 pub(crate) use acceptance::InvitationAcceptance;
 pub(crate) use delivery::Delivery;
 pub(crate) use issue::InvitationIssue;
@@ -15,49 +16,6 @@ use roles::{Permission, Policy, UserPermissions};
 use sha2::{Digest, Sha256};
 
 use crate::UsersService;
-
-/// Authorizes an authenticated account to invite a new user.
-///
-/// The policy takes `()` because the invitee has no account yet. It checks
-/// `users.invite` and retains the signed-in inviter's ID. Supply the name
-/// and email to the service, which validates them under the inviter's grant.
-///
-/// ```no_run
-/// use roles::ActingUser;
-/// use users::{InviteUsers, User, UserData, UserEmail, UserName, UsersService};
-///
-/// async fn invite(
-///     actor: &ActingUser<User>,
-///     users: &UsersService,
-///     name: UserName,
-///     email: UserEmail,
-/// ) -> laravel::Result<UserData> {
-///     let permit = actor.permit::<InviteUsers>(()).await?;
-///     users.invite(&permit, name, email).await
-/// }
-/// ```
-///
-/// A handler taking `Authorized<User, InviteUsers>` can pass its borrowed
-/// `permit()` directly. On acceptance the service uses the stored inviter
-/// ID to check and lock the inviter's current grant again.
-#[derive(Debug)]
-pub struct InviteUsers;
-
-impl InviteUsers {
-    /// The original inviter must hold this permission at issue and again at acceptance.
-    pub const PERMISSION: Permission = <Self as Policy>::PERMISSION;
-}
-
-impl Policy for InviteUsers {
-    const PERMISSION: Permission = Permission::new("users.invite");
-
-    type Input = ();
-    type Target = Ulid;
-
-    fn authorize_target(actor: &UserPermissions, (): ()) -> impl Future<Output = laravel::Result<Ulid>> + Send {
-        future::ready(Ok(actor.id()))
-    }
-}
 
 /// Authorizes a request to withdraw a particular pending invitation.
 ///
@@ -212,7 +170,7 @@ mod tests {
     use laravel::{db, http::StatusCode, testing::prelude::*};
 
     use crate::{
-        User, UsersService,
+        IssueInvitation, User,
         testing::{assign_reader, users_app, with_actor},
     };
 
@@ -234,9 +192,9 @@ mod tests {
         .await
     }
 
-    /// Direct service callers must supply a valid name and email before storage or delivery is created.
+    /// Direct action callers must supply a valid name and email before storage or delivery is created.
     #[laravel::test(app = users_app)]
-    async fn the_invitation_service_rejects_invalid_account_details(app: Application) -> laravel::Result<()> {
+    async fn the_invitation_action_rejects_invalid_account_details(app: Application) -> laravel::Result<()> {
         let inviter = User::factory().create().await?;
 
         assign_reader(&inviter).await?;
@@ -247,10 +205,10 @@ mod tests {
 
         with_actor(&app, &inviter, async move |app, actor| {
             let permit = actor.permit::<InviteUsers>(()).await?;
-            let accounts = app.resolve::<UsersService>().await;
+            let issue = app.resolve::<IssueInvitation>().await;
 
             for (name, email) in [("   ", "recipient@example.test"), ("Recipient", "invalid email")] {
-                let result = accounts.invite(&permit, name.into(), email.into()).await;
+                let result = issue.execute(&permit, None, Ok((name.into(), email.into()))).await;
 
                 assert_eq!(
                     result.err().map(|error| error.status()),
@@ -287,9 +245,9 @@ mod tests {
                 .await?;
 
             let result = app
-                .resolve::<UsersService>()
+                .resolve::<IssueInvitation>()
                 .await
-                .invite(&permit, "Invitee".into(), "invitee@example.test".into())
+                .execute(&permit, None, Ok(("Invitee".into(), "invitee@example.test".into())))
                 .await;
 
             assert_eq!(result.err().map(|error| error.status()), Some(StatusCode::FORBIDDEN));

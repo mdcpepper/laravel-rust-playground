@@ -1,0 +1,447 @@
+//! Listing the account page approved for the authenticated reader.
+
+use std::future;
+
+use laravel::db::AnyTransaction;
+use roles::{Permission, Permit, Policy, ReadPermit, UserPermissions};
+
+#[cfg(test)]
+use crate::repository::MockUsersRepository;
+use crate::{UsersPage, repository::UsersRepository};
+
+/// Reads the approved directory page through the selected account repository.
+#[derive(Debug, Default)]
+pub struct Action<R> {
+    /// Storage for the account directory.
+    users: R,
+}
+
+impl<R: UsersRepository> Action<R> {
+    /// Counts active accounts and streams up to 15 in ascending ID order.
+    ///
+    /// Rechecks `users.list` in the caller's transaction before counting.
+    /// An open [page](UsersPage) can finish after revocation.
+    /// Other consumers of the account directory use this same operation.
+    /// This boundary protects calls to the action. Code with database credentials
+    /// can still issue independent SQL under its database role's privileges.
+    ///
+    /// ```no_run
+    /// # use laravel::db::AnyTransaction;
+    /// # use roles::ActingUser;
+    /// # use users::{ListUsers, ListUsersAction, User};
+    /// # async fn read(actor: &ActingUser<User>, action: &ListUsersAction, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    /// let permit = actor.permit::<ListUsers>(ListUsers { page: 2 }).await?;
+    /// let page = action.execute(&permit, tx).await?;
+    ///
+    /// assert_eq!(page.current_page(), 2);
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// Passing only the transaction omits the required first argument.
+    /// The transaction identifies where to read. The permit supplies whose
+    /// permission to recheck and which page to fetch. See the [handler
+    /// example](ListUsers) for how to pass both.
+    ///
+    /// ```compile_fail,E0061
+    /// # use laravel::db::AnyTransaction;
+    /// # use users::ListUsersAction;
+    /// # async fn read(action: &ListUsersAction, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    /// action.execute(tx).await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// This call has two arguments, but the first has the wrong policy type.
+    /// A grant permit carries a recipient for an assignment. Listing needs
+    /// the actor and page approved by [`ListUsers`]. Ask the actor to
+    /// authorize that page even if they also hold `roles.grant`.
+    ///
+    /// ```compile_fail,E0308
+    /// # use laravel::db::AnyTransaction;
+    /// # use roles::{GrantRoles, Permit};
+    /// # use users::ListUsersAction;
+    /// # async fn read(action: &ListUsersAction, grant: &Permit<GrantRoles>, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    /// action.execute(grant, tx).await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns 403 if the account has lost `users.list`, or an error if the check or count fails.
+    /// Reading a row can fail when the page is polled.
+    #[expect(
+        rustdoc::private_doc_tests,
+        reason = "The doctests use the public ListUsersAction alias."
+    )]
+    pub async fn execute<'tx>(
+        &self,
+        permit: &Permit<ListUsers>,
+        tx: &'tx mut AnyTransaction<'_>,
+    ) -> laravel::Result<UsersPage<'tx>> {
+        let read = ReadPermit::check(permit, tx).await?;
+
+        self.users.list(read).await
+    }
+}
+
+/// A request to list one page of active accounts.
+///
+/// # List the page requested by a signed-in user
+///
+/// A handler taking `Authorized<User, ListUsers>` receives the decision for
+/// the page from the query string. The policy requires `users.list` and
+/// records the actor and the clamped page number. This example handler
+/// returns the IDs on the approved page. It collects them while the
+/// transaction is open so a row error fails the whole response.
+///
+/// ```no_run
+/// use laravel::{container::Inject, db, http::Json, str::Ulid, stream::TryStreamExt};
+/// use roles::Authorized;
+/// use users::{ListUsers, ListUsersAction, User};
+///
+/// async fn page_ids(
+///     reader: Authorized<User, ListUsers>,
+///     list_users: Inject<ListUsersAction>,
+/// ) -> laravel::Result<Json<Vec<Ulid>>> {
+///     db::transaction(async |tx| {
+///         let page = list_users.execute(reader.permit(), tx).await?;
+///         let ids = page.map_ok(|user| user.id).try_collect().await?;
+///         Ok(Json(ids))
+///     }).await
+/// }
+/// ```
+///
+/// # Why the actor comes from the request
+///
+/// Loading a [`User`](crate::User) gives access to a database record. The session guard
+/// establishes who is making the request. The attempted shortcut below
+/// fails at `roles::testing` because dependent crates cannot access the
+/// internal test module. In an HTTP test, give the fixture a role with
+/// `users.list` and send the request with `acting_as(&user)`.
+///
+/// ```compile_fail
+/// # use users::{ListUsers, User};
+/// # async fn read(user: User) -> laravel::Result<()> {
+/// roles::testing::acting_user(user).permit::<ListUsers>(ListUsers { page: 1 }).await?;
+/// # Ok(())
+/// # }
+/// ```
+///
+/// Even a caller holding [`ApprovedUsersPage`] cannot wrap it in a fresh
+/// permit. The fields in the following struct literal are private to
+/// `roles`. Borrow `reader.permit()` in the handler to pass its decision on.
+///
+/// ```compile_fail,E0451
+/// # use roles::Permit;
+/// # use users::{ApprovedUsersPage, ListUsers};
+/// fn redirect(old: Permit<ListUsers>, approved: ApprovedUsersPage) -> Permit<ListUsers> {
+///     Permit { approved, ..old }
+/// }
+/// ```
+///
+/// # Why a permit stays bound to one actor and page
+///
+/// The approved page number is visible through the permit. Assigning to
+/// it would change the query after the policy ran. Rust rejects the write
+/// because the permit lends its target through a shared reference. To request
+/// another page in code, call `actor.permit::<ListUsers>(ListUsers { page: 3 })`.
+///
+/// ```compile_fail,E0594
+/// # use roles::Permit;
+/// # use users::ListUsers;
+/// async fn change_page(permit: &Permit<ListUsers>) -> laravel::Result<()> {
+///     permit.target()?.query.page = 3;
+///     Ok(())
+/// }
+/// ```
+///
+/// Changing the actor would make the action recheck someone else's
+/// permission. Rust rejects access to `actor_id` because the field is
+/// private to the roles crate. Obtain a fresh permit from the signed-in
+/// actor when handling another user's request.
+///
+/// ```compile_fail,E0616
+/// # use laravel::str::ulid;
+/// # use roles::Permit;
+/// # use users::ListUsers;
+/// fn change_actor(mut permit: Permit<ListUsers>) {
+///     permit.actor_id = ulid();
+/// }
+/// ```
+///
+/// The listing permit approves reading one page. A role grant also needs
+/// the `roles.grant` permission and an approved recipient. This call fails
+/// because `grant_role` expects `&Permit<GrantRoles>` and receives
+/// `&Permit<ListUsers>`. Request a [grant permit](../roles/struct.GrantRoles.html) for the
+/// recipient before calling the roles service.
+///
+/// ```compile_fail,E0308
+/// # use laravel::db::AnyTransaction;
+/// # use roles::{Permit, RoleKey, RolesService};
+/// # use users::ListUsers;
+/// # async fn grant(service: &RolesService, reader: &Permit<ListUsers>, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+/// service.grant_role(reader, tx, RoleKey::new("auditor")).await?;
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug)]
+pub struct ListUsers {
+    /// The requested page, clamped to `1..=u32::MAX` when the permit is issued.
+    pub page: u64,
+}
+
+impl ListUsers {
+    /// Permission checked at approval and again when opening the page.
+    pub const PERMISSION: Permission = <Self as Policy>::PERMISSION;
+
+    /// The requested page number.
+    pub fn page(&self) -> u64 {
+        self.page
+    }
+}
+
+/// The page approved for the reader recorded by the permit.
+#[derive(Debug)]
+pub struct ApprovedUsersPage {
+    /// The approved query with its page clamped to the supported range.
+    pub query: ListUsers,
+}
+
+impl Policy for ListUsers {
+    const PERMISSION: Permission = Permission::new("users.list");
+
+    type Input = Self;
+    type Target = ApprovedUsersPage;
+
+    fn authorize_target(
+        _: &UserPermissions,
+        mut query: Self,
+    ) -> impl Future<Output = laravel::Result<Self::Target>> + Send {
+        query.page = query.page.clamp(1, u64::from(u32::MAX));
+
+        future::ready(Ok(ApprovedUsersPage { query }))
+    }
+}
+
+#[cfg(test)]
+impl Action<MockUsersRepository> {
+    /// Serves the supplied page once when its page number is requested.
+    pub(crate) fn with_page(page: UsersPage<'static>) -> Self {
+        let mut repository = MockUsersRepository::new();
+
+        repository
+            .expect_page()
+            .with(mockall::predicate::eq(page.current_page()))
+            .once()
+            .return_once(move |_| Ok(page));
+
+        Self { users: repository }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use laravel::{db, stream::TryStreamExt, testing::prelude::*};
+
+    use crate::{
+        ListUsersAction, User,
+        testing::{MockListUsers, assign_reader, mock_accounts_app, users_app, with_actor},
+    };
+
+    use super::{Action, ListUsers, MockUsersRepository};
+
+    /// A revoked request permit is denied before the mock repository receives a directory read.
+    #[laravel::test(app = mock_accounts_app)]
+    async fn revoking_directory_access_prevents_a_mock_read(app: Application) -> laravel::Result<()> {
+        let reader = User::factory().create().await?;
+
+        assign_reader(&reader).await?;
+
+        let mut repository = MockUsersRepository::new();
+        repository.expect_page().never();
+
+        app.swap(Action { users: repository });
+
+        with_actor(&app, &reader, async |app, actor| {
+            let permit = actor.permit::<ListUsers>(ListUsers { page: 1 }).await?;
+            let list_users = app.resolve::<MockListUsers>().await;
+
+            db::transaction(async |tx| {
+                db::table("user_roles")
+                    .filter(db::col("user_id").eq(actor.user().id))
+                    .delete()
+                    .await?;
+
+                let error = list_users.execute(&permit, tx).await.err().map(|error| error.status());
+
+                assert_eq!(error, Some(laravel::http::StatusCode::FORBIDDEN));
+
+                Ok(())
+            })
+            .await
+        })
+        .await
+    }
+
+    /// Reads the second page directly from the action after filling the first page.
+    #[laravel::test(app = users_app)]
+    async fn list_users_returns_the_approved_page(app: Application) -> laravel::Result<()> {
+        let reader = User::factory().create().await?;
+
+        assign_reader(&reader).await?;
+
+        with_actor(&app, &reader, async move |app, actor| {
+            let permit = actor.permit::<ListUsers>(ListUsers { page: 2 }).await?;
+
+            let mut users = User::factory().count(16).create().await?;
+
+            users.push(actor.user().clone());
+            users.sort_by_key(|user| user.id);
+
+            let list_users = app.resolve::<ListUsersAction>().await;
+
+            let mut tx = db::begin().await?;
+            let mut page = list_users.execute(&permit, &mut tx).await?;
+
+            assert_eq!(page.current_page(), 2);
+            assert_eq!(page.per_page(), 15);
+            assert_eq!(page.total(), 17);
+
+            let mut accounts = Vec::new();
+
+            while let Some(user) = page.try_next().await? {
+                accounts.push((user.id, String::from(user.name), String::from(user.email)));
+            }
+
+            let expected: Vec<_> = users
+                .into_iter()
+                .skip(15)
+                .map(|user| (user.id, user.name, user.email))
+                .collect();
+
+            assert_eq!(accounts, expected);
+
+            Ok(())
+        })
+        .await
+    }
+
+    /// Reads a caller's uncommitted account, then checks it disappears on rollback.
+    #[laravel::test(app = users_app)]
+    async fn list_users_counts_and_reads_in_the_callers_transaction(app: Application) -> laravel::Result<()> {
+        let mut tx = db::default_connection()?.outside_transaction().begin().await?;
+
+        let reader = tx
+            .scope(async |_| {
+                let reader = User::factory().create().await?;
+
+                assign_reader(&reader).await?;
+
+                Ok(reader)
+            })
+            .await?;
+
+        with_actor(&app, &reader, async move |app, actor| {
+            let list_users = app.resolve::<ListUsersAction>().await;
+
+            tx.scope(async |tx| {
+                let permit = actor.permit::<ListUsers>(ListUsers { page: 1 }).await?;
+                let page = list_users.execute(&permit, tx).await?;
+
+                assert_eq!(page.total(), 1);
+
+                let ids: Vec<_> = page.map_ok(|user| user.id).try_collect().await?;
+
+                assert_eq!(ids, [actor.user().id]);
+
+                Ok(())
+            })
+            .await?;
+
+            tx.rollback().await?;
+
+            app.assert_model_missing(actor.user()).await;
+
+            Ok(())
+        })
+        .await
+    }
+
+    /// Replaces an account after opening the page and expects the stream to yield its replacement.
+    #[laravel::test(app = users_app)]
+    async fn list_users_reads_rows_when_the_page_is_polled(app: Application) -> laravel::Result<()> {
+        let reader = User::factory().create().await?;
+
+        assign_reader(&reader).await?;
+
+        let reader_id = reader.id;
+
+        with_actor(&app, &reader, async move |app, actor| {
+            let permit = actor.permit::<ListUsers>(ListUsers { page: 1 }).await?;
+
+            let original = User::factory().create().await?;
+
+            let list_users = app.resolve::<ListUsersAction>().await;
+
+            db::transaction(async |tx| {
+                let page = list_users.execute(&permit, tx).await?;
+
+                assert_eq!(page.total(), 2);
+
+                original.delete().await?;
+
+                let replacement = User::factory().create().await?;
+
+                let mut expected = [reader_id, replacement.id];
+
+                expected.sort_unstable();
+
+                let ids: Vec<_> = page.map_ok(|user| user.id).try_collect().await?;
+
+                assert_eq!(ids, expected);
+
+                Ok(())
+            })
+            .await
+        })
+        .await
+    }
+
+    /// Checks that zero selects the first page and an oversized page keeps the total user count.
+    #[laravel::test(app = users_app)]
+    async fn list_users_clamps_out_of_range_page_numbers(app: Application) -> laravel::Result<()> {
+        let user = User::factory().create().await?;
+
+        assign_reader(&user).await?;
+
+        with_actor(&app, &user, async move |app, actor| {
+            let list_users = app.resolve::<ListUsersAction>().await;
+
+            let first_page = actor.permit::<ListUsers>(ListUsers { page: 0 }).await?;
+            let past_end_permit = actor.permit::<ListUsers>(ListUsers { page: u64::MAX }).await?;
+
+            let mut tx = db::begin().await?;
+            let mut first = list_users.execute(&first_page, &mut tx).await?;
+
+            assert_eq!(first.current_page(), 1);
+            assert_eq!(first.try_next().await?.map(|row| row.id), Some(actor.user().id));
+
+            drop(first);
+
+            let mut past_end = list_users.execute(&past_end_permit, &mut tx).await?;
+
+            assert_eq!(past_end.current_page(), u64::from(u32::MAX));
+            assert_eq!(past_end.total(), 1);
+
+            assert!(
+                past_end.try_next().await?.is_none(),
+                "expected an empty page past the end"
+            );
+
+            Ok(())
+        })
+        .await
+    }
+}

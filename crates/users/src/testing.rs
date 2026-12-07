@@ -4,7 +4,9 @@ use laravel::{Application, db, foundation::ServiceProvider};
 use roles::RolesServiceProvider;
 
 use crate::{
-    ListUsers, User, UsersServiceProvider, configure_session_auth,
+    ListUsers, User, UsersServiceProvider,
+    actions::{issue_invitation, list_users},
+    configure_session_auth,
     provider::Provider,
     repository::{
         DatabaseInvitationRepository, DatabaseUsersRepository, MockInvitationRepository, MockUsersRepository,
@@ -21,6 +23,12 @@ pub(crate) type MockAccounts = Service<MockUsersRepository, DatabaseInvitationRe
 
 /// Uses real accounts and controlled invitation storage.
 pub(crate) type MockInvitations = Service<DatabaseUsersRepository, MockInvitationRepository>;
+
+/// Lists accounts through the mock directory repository.
+pub(crate) type MockListUsers = list_users::Action<MockUsersRepository>;
+
+/// Reserves real accounts and controls the invitation write.
+pub(crate) type MockIssueInvitation = issue_invitation::Action<DatabaseUsersRepository, MockInvitationRepository>;
 
 /// Builds the users application with session authentication for request tests.
 pub(crate) fn users_app() -> Application {

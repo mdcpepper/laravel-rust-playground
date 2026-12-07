@@ -13,7 +13,7 @@ pub(super) use database::{DatabaseUsersRepository, timestamp};
 pub(super) use invitations::MockDatabaseInvitationRepository as MockInvitationRepository;
 pub(super) use invitations::{DatabaseInvitationRepository, InvitationRepository};
 
-use laravel::{db::AnyTransaction, str::Ulid};
+use laravel::db::AnyTransaction;
 
 use roles::ReadPermit;
 
@@ -22,7 +22,7 @@ pub(super) use reservations::PendingInvitation;
 
 /// Creates and lists user accounts.
 pub trait UsersRepository: Send + Sync + 'static {
-    /// Inserts the account with the supplied ID.
+    /// Inserts the account with a fresh ULID.
     ///
     /// # Errors
     ///
@@ -30,7 +30,6 @@ pub trait UsersRepository: Send + Sync + 'static {
     fn create(
         &self,
         tx: &mut AnyTransaction<'_>,
-        id: Ulid,
         account: NewAccount,
     ) -> impl Future<Output = laravel::Result<UserData>> + Send;
 
@@ -63,7 +62,6 @@ impl UsersRepository for MockUsersRepository {
     fn create(
         &self,
         _: &mut AnyTransaction<'_>,
-        _: Ulid,
         account: NewAccount,
     ) -> impl Future<Output = laravel::Result<UserData>> + Send {
         future::ready(self.insert(account))

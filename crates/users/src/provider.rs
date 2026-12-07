@@ -13,6 +13,7 @@ use laravel::{
 
 use crate::{
     InviteUsers, ListUsers, UsersService,
+    actions::{issue_invitation, list_users},
     http::{
         handlers::{
             invitation_acceptances::InvitationAcceptances, invitation_resends::InvitationResends,
@@ -39,6 +40,8 @@ impl<R: UsersRepository + Default, I: InvitationRepository + Default> ServicePro
     }
 
     fn register(&self, app: &mut Registrar) {
+        app.instance(list_users::Action::<R>::default());
+        app.instance(issue_invitation::Action::<R, I>::default());
         app.instance(Service::<R, I>::default());
         app.instance(SessionUserProvider);
 
@@ -65,7 +68,7 @@ impl<R: UsersRepository + Default, I: InvitationRepository + Default> ServicePro
                 .middleware(GuestAttemptLimit::REGISTRATION);
 
             route
-                .post("/invitations", Invitations::<Service<R, I>>::store)
+                .post("/invitations", Invitations::<issue_invitation::Action<R, I>>::store)
                 .middleware(EncryptCookies::default())
                 .middleware(StartSession)
                 .middleware(PreventRequestForgery::new());
@@ -86,7 +89,7 @@ impl<R: UsersRepository + Default, I: InvitationRepository + Default> ServicePro
                 .middleware(PreventRequestForgery::new());
 
             route
-                .get("/users", Users::<Service<R, I>>::index)
+                .get("/users", Users::<list_users::Action<R>>::index)
                 .middleware(EncryptCookies::default())
                 .middleware(StartSession);
         });

@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use crate::{
     CancelInvitation, InviteUsers, User, UserEmail, UserName,
+    actions::issue_invitation::Action as IssueInvitation,
     http::resources::CreatedInvitation,
     repository::{InvitationRepository, UsersRepository},
     service::Service,
@@ -50,10 +51,10 @@ impl SubmittedRoles {
     }
 }
 
-/// Invitation actions for the injected account service.
+/// Invitation resource actions for the selected dependencies.
 pub(crate) struct Invitations<S>(PhantomData<S>);
 
-impl<R: UsersRepository, I: InvitationRepository> Invitations<Service<R, I>> {
+impl<R: UsersRepository, I: InvitationRepository> Invitations<IssueInvitation<R, I>> {
     /// `POST /api/invitations` reserves an address and queues an invitation email.
     ///
     /// Requires a signed-in account with `users.invite`. Send a nonblank
@@ -92,7 +93,7 @@ impl<R: UsersRepository, I: InvitationRepository> Invitations<Service<R, I>> {
     /// Encryption or storage failures roll back both the account and the invitation.
     pub(crate) async fn store(
         inviter: Authorized<User, InviteUsers>,
-        service: Inject<Service<R, I>>,
+        issue: Inject<IssueInvitation<R, I>>,
         request: Request,
     ) -> laravel::Result<(StatusCode, Json<CreatedInvitation>)> {
         let (requested, details) = match request.validate::<Invitation>().await {
@@ -110,9 +111,8 @@ impl<R: UsersRepository, I: InvitationRepository> Invitations<Service<R, I>> {
             Some(keys) => Some(ActingUser::permit::<InvitationRoles>(&inviter, keys).await?),
             None => None,
         };
-        let (user, requested_roles) = service
-            .issue_invitation(inviter.permit(), grants.as_ref(), details)
-            .await?;
+
+        let (user, requested_roles) = issue.execute(inviter.permit(), grants.as_ref(), details).await?;
 
         Ok((
             StatusCode::CREATED,
@@ -122,7 +122,9 @@ impl<R: UsersRepository, I: InvitationRepository> Invitations<Service<R, I>> {
             }),
         ))
     }
+}
 
+impl<R: UsersRepository, I: InvitationRepository> Invitations<Service<R, I>> {
     /// `DELETE /api/invitations/{invitation}` withdraws the pending account identified
     /// by the `id` returned at creation. Returns an empty 204 and releases the address.
     ///

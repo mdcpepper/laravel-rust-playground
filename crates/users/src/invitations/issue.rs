@@ -14,8 +14,7 @@ use roles::{InvitationRoles, Permit, RoleKey, WritePermit};
 
 use crate::{
     InviteUsers, NewAccount, UserData, UserEmail, UserName,
-    repository::{InvitationRepository, UsersRepository, timestamp},
-    service::Service,
+    repository::{UsersRepository, timestamp},
 };
 
 use super::Delivery;
@@ -54,21 +53,22 @@ pub struct InvitationIssue<'tx, 'conn> {
     deliver_at: Timestamp,
 }
 
-impl<R: UsersRepository, I: InvitationRepository> Service<R, I> {
+impl<'tx, 'conn> InvitationIssue<'tx, 'conn> {
     /// Creates the account under the locked grant and retains the transaction for issuing its invitation.
     ///
     /// # Errors
     ///
     /// Propagates a request denial, account conflict or storage failure.
-    pub(crate) async fn reserve_invitation<'tx, 'conn>(
-        &self,
+    pub(crate) async fn reserve(
+        users: &impl UsersRepository,
         tx: &'tx mut AnyTransaction<'conn>,
         permit: &Permit<InviteUsers>,
         grants: Option<&Permit<InvitationRoles>>,
         details: laravel::Result<(UserName, UserEmail)>,
-    ) -> laravel::Result<(InvitationIssue<'tx, 'conn>, UserData)> {
+    ) -> laravel::Result<(Self, UserData)> {
         let roles = match grants {
             Some(grants) => {
+                permit.require_same_actor(grants)?;
                 permit.require_in(tx).await?;
                 Some(InvitationRoles::approve(tx, grants).await?)
             }
@@ -93,12 +93,12 @@ impl<R: UsersRepository, I: InvitationRepository> Service<R, I> {
         };
 
         let (tx, inviter) = write.into_parts()?;
-        let user = self.create_account(tx, account).await?;
+        let user = users.create(tx, account).await?;
         let deliver_at = laravel::now().timestamp();
         let delivery = Delivery::new(&user.email, deliver_at.checked_add(48.hours())?)?;
 
         Ok((
-            InvitationIssue {
+            Self {
                 tx,
                 id: user.id,
                 inviter_id: *inviter,

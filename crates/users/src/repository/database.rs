@@ -3,7 +3,6 @@
 use kernel::{database::postgres_transaction, parse_ulid};
 use laravel::{
     db::{self, AnyTransaction},
-    str::Ulid,
     stream::{StreamExt, TryStreamExt, empty, try_stream},
     time::Timestamp,
     validation::InvalidInput,
@@ -24,7 +23,8 @@ const PER_PAGE: u64 = 15;
 pub struct DatabaseUsersRepository;
 
 impl UsersRepository for DatabaseUsersRepository {
-    async fn create(&self, tx: &mut AnyTransaction<'_>, id: Ulid, account: NewAccount) -> laravel::Result<UserData> {
+    async fn create(&self, tx: &mut AnyTransaction<'_>, account: NewAccount) -> laravel::Result<UserData> {
+        let id = laravel::str::ulid();
         release_expired_reservation(tx, &account.email).await?;
 
         let tx = postgres_transaction(tx)?;

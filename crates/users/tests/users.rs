@@ -8,7 +8,7 @@ use sqlx::{Connection, PgConnection, Postgres};
 use support::{assign_new_role, domain_app, revocation_app, with_actor};
 
 use users::{
-    ListUsers, User, UserFactory, UsersService,
+    ListUsers, ListUsersAction, User, UserFactory,
     http::handlers::{Users, sessions},
 };
 
@@ -144,18 +144,18 @@ async fn directory_authority_belongs_to_the_authenticated_request(app: Applicati
     assign_custom_reader(&reader, "auditor").await?;
 
     let (reader_actor, permit) = with_actor(&app, &reader, async move |app, actor| {
-        let service = app.resolve::<UsersService>().await;
+        let list_users = app.resolve::<ListUsersAction>().await;
         let permit = actor.permit::<ListUsers>(ListUsers { page: 1 }).await?;
         let mut tx = db::begin().await?;
-        assert_eq!(service.list_users(&permit, &mut tx).await?.total(), 2);
+        assert_eq!(list_users.execute(&permit, &mut tx).await?.total(), 2);
         Ok((actor, permit))
     })
     .await?;
 
     with_actor(&app, &other, async move |app, _other| {
-        let service = app.resolve::<UsersService>().await;
+        let list_users = app.resolve::<ListUsersAction>().await;
         let mut tx = db::begin().await?;
-        let result = service.list_users(&permit, &mut tx).await;
+        let result = list_users.execute(&permit, &mut tx).await;
         assert_eq!(result.err().map(|error| error.status()), Some(StatusCode::FORBIDDEN));
 
         let result = reader_actor.permit::<ListUsers>(ListUsers { page: 1 }).await;
@@ -192,11 +192,11 @@ async fn an_unknown_permission_after_issuance_fails_the_list_users_read(app: App
             .insert(db::values! { role: "auditor", permission: "unrecognized" })
             .await?;
 
-        let service = app.resolve::<UsersService>().await;
+        let list_users = app.resolve::<ListUsersAction>().await;
 
         let mut tx = db::begin().await?;
 
-        let result = service.list_users(&permit, &mut tx).await;
+        let result = list_users.execute(&permit, &mut tx).await;
 
         assert_eq!(
             result.err().map(|e| e.status()),
@@ -214,7 +214,7 @@ async fn revoking_users_list_allows_an_open_page_to_finish(app: Application) -> 
     let reader = User::query().first_or_fail().await?;
 
     with_actor(&app, &reader, async move |app, actor| {
-        let service = app.resolve::<UsersService>().await;
+        let list_users = app.resolve::<ListUsersAction>().await;
 
         let pool = db::default_connection()?.typed::<Postgres>()?.native_pool().await?;
 
@@ -241,7 +241,7 @@ async fn revoking_users_list_allows_an_open_page_to_finish(app: Application) -> 
 
             let mut read = db::begin().await?;
 
-            let page = service.list_users(&permit, &mut read).await?;
+            let page = list_users.execute(&permit, &mut read).await?;
 
             assert_eq!(page.total(), 1);
 
@@ -255,7 +255,7 @@ async fn revoking_users_list_allows_an_open_page_to_finish(app: Application) -> 
 
             let mut later_read = db::begin().await?;
 
-            let denied = service.list_users(&permit, &mut later_read).await;
+            let denied = list_users.execute(&permit, &mut later_read).await;
 
             assert_eq!(denied.err().map(|e| e.status()), Some(StatusCode::FORBIDDEN));
 
