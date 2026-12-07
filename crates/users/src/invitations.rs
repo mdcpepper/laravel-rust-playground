@@ -5,7 +5,7 @@ mod delivery;
 
 use std::future;
 
-pub use crate::actions::issue_invitation::InviteUsers;
+pub use crate::actions::InviteUsers;
 pub(crate) use acceptance::InvitationAcceptance;
 pub(crate) use delivery::Delivery;
 
@@ -171,7 +171,7 @@ mod tests {
     use laravel::{db, http::StatusCode, testing::prelude::*};
 
     use crate::{
-        IssueInvitation, User,
+        IssueInvitationAction, User,
         testing::{assign_reader, users_app, with_actor},
     };
 
@@ -206,7 +206,7 @@ mod tests {
 
         with_actor(&app, &inviter, async move |app, actor| {
             let permit = actor.permit::<InviteUsers>(()).await?;
-            let issue = app.resolve::<IssueInvitation>().await;
+            let issue = app.resolve::<IssueInvitationAction>().await;
 
             for (name, email) in [("   ", "recipient@example.test"), ("Recipient", "invalid email")] {
                 let result =
@@ -247,7 +247,7 @@ mod tests {
                 .delete()
                 .await?;
 
-            let issue = app.resolve::<IssueInvitation>().await;
+            let issue = app.resolve::<IssueInvitationAction>().await;
             let result = db::transaction(async |tx| {
                 issue
                     .execute(&permit, tx, None, Ok(("Invitee".into(), "invitee@example.test".into())))

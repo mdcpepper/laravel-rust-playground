@@ -4,9 +4,7 @@ use std::marker::PhantomData;
 
 use laravel::{db, prelude::*};
 
-use crate::{
-    AccountPassword, actions::accept_invitation::Action as AcceptInvitation, repository::InvitationRepository,
-};
+use crate::{AcceptInvitationAction, AccountPassword, repository::InvitationRepository};
 
 /// Credentials supplied by the recipient of the invitation.
 #[laravel::input]
@@ -23,7 +21,7 @@ pub(crate) struct Acceptance {
 /// Invitation acceptance through the injected action.
 pub(crate) struct InvitationAcceptances<S>(PhantomData<S>);
 
-impl<I: InvitationRepository> InvitationAcceptances<AcceptInvitation<I>> {
+impl<I: InvitationRepository> InvitationAcceptances<AcceptInvitationAction<I>> {
     /// `POST /api/invitations/accept` activates an invited account for a guest.
     ///
     /// Send only `token` (the emailed code) and `password` (15–128 characters,
@@ -53,7 +51,7 @@ impl<I: InvitationRepository> InvitationAcceptances<AcceptInvitation<I>> {
     /// has lost invitation or direct grant authority, or the requested roles now confer additional
     /// permissions or delegation powers. Hashing or storage errors roll back the activation.
     pub(crate) async fn store(
-        accept: Inject<AcceptInvitation<I>>,
+        accept: Inject<AcceptInvitationAction<I>>,
         Valid(input): Valid<Acceptance>,
     ) -> laravel::Result<StatusCode> {
         let password = input.password.hash().await?;

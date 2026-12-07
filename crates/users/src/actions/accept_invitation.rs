@@ -5,17 +5,17 @@ use laravel::db::AnyTransaction;
 use crate::{
     HashedAccountPassword,
     invitations::{InvitationAcceptance, token_hash},
-    repository::InvitationRepository,
+    repository::{DatabaseInvitationRepository, InvitationRepository},
 };
 
 /// Accepts an invitation through the selected invitation repository.
 #[derive(Debug, Default)]
-pub struct Action<I> {
+pub struct AcceptInvitationAction<I = DatabaseInvitationRepository> {
     /// Storage for pending invitations.
     invitations: I,
 }
 
-impl<I: InvitationRepository> Action<I> {
+impl<I: InvitationRepository> AcceptInvitationAction<I> {
     /// Locks the invitation and the original inviter's current grants in the caller's transaction.
     /// Assigns the approved roles, verifies the address, sets the password and consumes the code.
     ///
@@ -39,13 +39,13 @@ mod tests {
     use laravel::{db, prelude::route, testing::prelude::*};
 
     use crate::{
-        InviteUsers, IssueInvitation, User, UserFactory,
+        InviteUsers, IssueInvitationAction, User, UserFactory,
         http::handlers::invitation_acceptances::InvitationAcceptances,
         repository::MockInvitationRepository,
         testing::{assign_reader, mock_invitations_app, with_actor},
     };
 
-    use super::Action;
+    use super::AcceptInvitationAction;
 
     /// A storage failure during acceptance propagates to the guest.
     #[laravel::test(app = mock_invitations_app)]
@@ -60,9 +60,8 @@ mod tests {
 
         with_actor(&app, &inviter, async |_, actor| {
             let permit = actor.permit::<InviteUsers>(()).await?;
-
             db::transaction(async |tx| {
-                IssueInvitation::default()
+                <IssueInvitationAction>::default()
                     .execute(
                         &permit,
                         tx,
@@ -93,10 +92,10 @@ mod tests {
             .once()
             .return_once(move |_, _| Err(laravel::Error::msg(failure)));
 
-        app.swap(Action { invitations });
+        app.swap(AcceptInvitationAction { invitations });
 
         app.post(route!(
-            InvitationAcceptances::<Action<MockInvitationRepository>>::store
+            InvitationAcceptances::<AcceptInvitationAction<MockInvitationRepository>>::store
         )?)
         .json(json!({ "token": token, "password": UserFactory::PASSWORD }))
         .await

@@ -8,7 +8,7 @@
 //! to use the account's permissions on subsequent requests.
 //!
 //! For a protected read, [`ListUsers`] shows how a handler passes the approved
-//! page to [the listing action](ListUsersAction). For a write, compare [issuing an invitation](IssueInvitation)
+//! page to [the listing action](ListUsersAction). For a write, compare [issuing an invitation](IssueInvitationAction)
 //! with [cancelling](CancelInvitation) or [resending](ResendInvitation) one. All require `users.invite`,
 //! and only the original inviter can cancel or resend a live invitation.
 //! See the [authorization overview](../roles/index.html) for how an account gets a permission.
@@ -31,9 +31,9 @@ mod session_auth;
 mod testing;
 mod user;
 
-pub use actions::list_users::{ApprovedUsersPage, ListUsers};
 pub use actions::{
-    AcceptInvitation, CancelInvitationAction, IssueInvitation, ListUsersAction, RegisterUser, ResendInvitationAction,
+    AcceptInvitationAction, ApprovedUsersPage, CancelInvitationAction, IssueInvitationAction, ListUsers,
+    ListUsersAction, RegisterUserAction, ResendInvitationAction,
 };
 pub use data::{NewAccount, UserData, UserEmail, UserName, UsersPage};
 pub use invitations::{CancelInvitation, InviteUsers, ResendInvitation};

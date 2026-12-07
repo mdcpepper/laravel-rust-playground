@@ -10,10 +10,7 @@ use laravel::{
 };
 use roles::Authorized;
 
-use crate::{
-    ResendInvitation, User, actions::resend_invitation::Action as ResendInvitationAction,
-    repository::InvitationRepository,
-};
+use crate::{ResendInvitation, ResendInvitationAction, User, repository::InvitationRepository};
 
 /// Resend requests for the injected invitation action.
 pub(crate) struct InvitationResends<S>(PhantomData<S>);

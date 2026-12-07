@@ -17,7 +17,7 @@ use laravel::{
     testing::{TestResponse, prelude::*},
 };
 use users::{
-    AcceptInvitation, AccountPassword, RegisterUser, User, UserFactory,
+    AcceptInvitationAction, AccountPassword, RegisterUserAction, User, UserFactory,
     http::handlers::{Users, sessions},
     invitations::deliver_pending,
 };
@@ -93,9 +93,8 @@ async fn accept(app: &Application, token: &str, password: &str) -> TestResponse 
 async fn registration_and_acceptance_roll_back_with_the_callers_transaction(app: Application) -> laravel::Result<()> {
     let code = invite(&app).await?;
 
-    let register = app.resolve::<RegisterUser>().await;
-
-    let accept_invitation = app.resolve::<AcceptInvitation>().await;
+    let register = app.resolve::<RegisterUserAction>().await;
+    let accept_invitation = app.resolve::<AcceptInvitationAction>().await;
 
     let registration_password = AccountPassword::from(UserFactory::PASSWORD).hash().await?;
     let invitee_password = AccountPassword::from(UserFactory::PASSWORD).hash().await?;

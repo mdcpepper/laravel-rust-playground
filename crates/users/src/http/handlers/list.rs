@@ -10,10 +10,7 @@ use laravel::{
 
 use roles::Authorized;
 
-use crate::{
-    ListUsers, User, actions::list_users::Action as ListUsersAction, http::responses::UserListPageResponse,
-    repository::UsersRepository,
-};
+use crate::{ListUsers, ListUsersAction, User, http::responses::UserListPageResponse, repository::UsersRepository};
 
 /// User listing handlers for the injected directory action.
 #[derive(Debug)]

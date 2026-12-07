@@ -16,7 +16,7 @@ use crate::{
 /// a `UserProvider<User = User>`. It fails the trait bound because the
 /// account service only exposes domain operations. Configure the guard
 /// through [`configure_session_auth`](crate::configure_session_auth) and
-/// inject [`RegisterUser`](crate::RegisterUser) for account registration.
+/// inject [`RegisterUserAction`](crate::RegisterUserAction) for account registration.
 ///
 /// ```compile_fail,E0277
 /// use laravel::auth::UserProvider;

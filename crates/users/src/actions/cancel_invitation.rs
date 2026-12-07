@@ -3,16 +3,19 @@
 use laravel::db::AnyTransaction;
 use roles::{Permit, WritePermit};
 
-use crate::{CancelInvitation, repository::InvitationRepository};
+use crate::{
+    CancelInvitation,
+    repository::{DatabaseInvitationRepository, InvitationRepository},
+};
 
 /// Releases an invitation through the selected repository.
 #[derive(Debug, Default)]
-pub struct Action<I> {
+pub struct CancelInvitationAction<I = DatabaseInvitationRepository> {
     /// Storage for pending invitations.
     invitations: I,
 }
 
-impl<I: InvitationRepository> Action<I> {
+impl<I: InvitationRepository> CancelInvitationAction<I> {
     /// Locks the inviter's grant and releases the pending account in the caller's transaction.
     ///
     /// # Errors

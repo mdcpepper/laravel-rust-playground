@@ -5,8 +5,8 @@ use std::marker::PhantomData;
 use laravel::{db, prelude::*};
 
 use crate::{
-    AccountPassword, UserEmail, UserName, actions::register_user::Action as RegisterUser,
-    http::resources::CreatedAccount, repository::UsersRepository,
+    AccountPassword, RegisterUserAction, UserEmail, UserName, http::resources::CreatedAccount,
+    repository::UsersRepository,
 };
 
 /// Public registration fields.
@@ -29,7 +29,7 @@ pub(crate) struct Registration {
 /// Guest registration through the injected action.
 pub(crate) struct Registrations<S>(PhantomData<S>);
 
-impl<R: UsersRepository> Registrations<RegisterUser<R>> {
+impl<R: UsersRepository> Registrations<RegisterUserAction<R>> {
     /// `POST /api/register` creates an unverified account for a guest.
     ///
     /// Send exactly these three fields.
@@ -71,7 +71,7 @@ impl<R: UsersRepository> Registrations<RegisterUser<R>> {
     ///
     /// Hashing or storage failures leave no new account.
     pub(crate) async fn store(
-        register: Inject<RegisterUser<R>>,
+        register: Inject<RegisterUserAction<R>>,
         Valid(input): Valid<Registration>,
     ) -> laravel::Result<(StatusCode, Json<CreatedAccount>)> {
         let password = input.password.hash().await?;

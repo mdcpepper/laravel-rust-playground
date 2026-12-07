@@ -6,12 +6,14 @@ use std::future;
 
 use crate::{
     UserData, UserEmail, UserName,
-    repository::{InvitationIssue, InvitationRepository, UsersRepository},
+    repository::{
+        DatabaseInvitationRepository, DatabaseUsersRepository, InvitationIssue, InvitationRepository, UsersRepository,
+    },
 };
 
 /// Issues invitations through the selected account and invitation repositories.
 #[derive(Debug, Default)]
-pub struct Action<R, I> {
+pub struct IssueInvitationAction<R = DatabaseUsersRepository, I = DatabaseInvitationRepository> {
     /// Reserves the pending account.
     users: R,
 
@@ -19,15 +21,15 @@ pub struct Action<R, I> {
     invitations: I,
 }
 
-impl<R: UsersRepository, I: InvitationRepository> Action<R, I> {
+impl<R: UsersRepository, I: InvitationRepository> IssueInvitationAction<R, I> {
     /// Locks the inviter's grant, reserves the pending account and queues delivery in the caller's transaction.
     /// When the invitation includes roles, pass the permit for those requested assignments.
     /// Field errors are deferred until after authorization.
     ///
     /// ```no_run
     /// # use roles::Authorized;
-    /// # use users::{InviteUsers, IssueInvitation, User, UserData, UserEmail, UserName};
-    /// # async fn invite(inviter: Authorized<User, InviteUsers>, issue: &IssueInvitation, tx: &mut laravel::db::AnyTransaction<'_>, name: UserName, email: UserEmail) -> laravel::Result<UserData> {
+    /// # use users::{InviteUsers, IssueInvitationAction, User, UserData, UserEmail, UserName};
+    /// # async fn invite(inviter: Authorized<User, InviteUsers>, issue: &IssueInvitationAction, tx: &mut laravel::db::AnyTransaction<'_>, name: UserName, email: UserEmail) -> laravel::Result<UserData> {
     /// let (user, _) = issue.execute(inviter.permit(), tx, None, Ok((name, email))).await?;
     /// Ok(user)
     /// # }
@@ -37,8 +39,8 @@ impl<R: UsersRepository, I: InvitationRepository> Action<R, I> {
     ///
     /// ```compile_fail,E0308
     /// # use roles::{GrantRoles, Permit};
-    /// # use users::IssueInvitation;
-    /// # async fn invite(issue: &IssueInvitation, grant: &Permit<GrantRoles>, tx: &mut laravel::db::AnyTransaction<'_>) -> laravel::Result<()> {
+    /// # use users::IssueInvitationAction;
+    /// # async fn invite(issue: &IssueInvitationAction, grant: &Permit<GrantRoles>, tx: &mut laravel::db::AnyTransaction<'_>) -> laravel::Result<()> {
     /// issue.execute(grant, tx, None, Ok(("Recipient".into(), "invitee@example.test".into()))).await?;
     /// # Ok(())
     /// # }
@@ -49,10 +51,6 @@ impl<R: UsersRepository, I: InvitationRepository> Action<R, I> {
     /// Returns a denial for lost authority, validation errors for invalid details or roles,
     /// or a storage or encryption error. Propagate the error to the transaction owner
     /// so it can roll back the reservation and any preceding work.
-    #[expect(
-        rustdoc::private_doc_tests,
-        reason = "The doctests use the public IssueInvitation alias."
-    )]
     pub async fn execute(
         &self,
         permit: &Permit<InviteUsers>,
@@ -74,11 +72,11 @@ impl<R: UsersRepository, I: InvitationRepository> Action<R, I> {
 ///
 /// ```no_run
 /// use roles::ActingUser;
-/// use users::{InviteUsers, IssueInvitation, User, UserData, UserEmail, UserName};
+/// use users::{InviteUsers, IssueInvitationAction, User, UserData, UserEmail, UserName};
 ///
 /// async fn invite(
 ///     actor: &ActingUser<User>,
-///     issue: &IssueInvitation,
+///     issue: &IssueInvitationAction,
 ///     name: UserName,
 ///     email: UserEmail,
 /// ) -> laravel::Result<UserData> {
@@ -118,9 +116,9 @@ impl Policy for InviteUsers {
 mod tests {
     use laravel::{db, prelude::route, testing::prelude::*};
 
-    use super::{Action, InviteUsers};
+    use super::{InviteUsers, IssueInvitationAction};
     use crate::{
-        IssueInvitation, User,
+        User,
         http::handlers::invitations::Invitations,
         repository::{DatabaseUsersRepository, MockInvitationRepository},
         testing::{MockIssueInvitation, assign_reader, mock_invitations_app, with_actor},
@@ -143,7 +141,7 @@ mod tests {
             let permit = actor.permit::<InviteUsers>(()).await?;
 
             let (original, _) = db::transaction(async |tx| {
-                IssueInvitation::default()
+                <IssueInvitationAction>::default()
                     .execute(
                         &permit,
                         tx,
@@ -165,7 +163,7 @@ mod tests {
                 .once()
                 .return_once(move |_| Err(laravel::Error::msg(failure)));
 
-            app.swap(Action {
+            app.swap(IssueInvitationAction {
                 users: DatabaseUsersRepository,
                 invitations,
             });

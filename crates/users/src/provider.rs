@@ -12,8 +12,8 @@ use laravel::{
 };
 
 use crate::{
-    InviteUsers, ListUsers, UsersService,
-    actions::{accept_invitation, cancel_invitation, issue_invitation, list_users, register_user, resend_invitation},
+    AcceptInvitationAction, CancelInvitationAction, InviteUsers, IssueInvitationAction, ListUsers, ListUsersAction,
+    RegisterUserAction, ResendInvitationAction, UsersService,
     http::{
         handlers::{
             invitation_acceptances::InvitationAcceptances, invitation_resends::InvitationResends,
@@ -40,12 +40,12 @@ impl<R: UsersRepository + Default, I: InvitationRepository + Default> ServicePro
     }
 
     fn register(&self, app: &mut Registrar) {
-        app.instance(register_user::Action::<R>::default());
-        app.instance(accept_invitation::Action::<I>::default());
-        app.instance(list_users::Action::<R>::default());
-        app.instance(issue_invitation::Action::<R, I>::default());
-        app.instance(cancel_invitation::Action::<I>::default());
-        app.instance(resend_invitation::Action::<I>::default());
+        app.instance(RegisterUserAction::<R>::default());
+        app.instance(AcceptInvitationAction::<I>::default());
+        app.instance(ListUsersAction::<R>::default());
+        app.instance(IssueInvitationAction::<R, I>::default());
+        app.instance(CancelInvitationAction::<I>::default());
+        app.instance(ResendInvitationAction::<I>::default());
         app.instance(Service::<R, I>::default());
         app.instance(SessionUserProvider);
 
@@ -62,20 +62,20 @@ impl<R: UsersRepository + Default, I: InvitationRepository + Default> ServicePro
             route
                 .post(
                     "/invitations/accept",
-                    InvitationAcceptances::<accept_invitation::Action<I>>::store,
+                    InvitationAcceptances::<AcceptInvitationAction<I>>::store,
                 )
                 .middleware(EncryptCookies::default())
                 .middleware(StartSession)
                 .middleware(GuestAttemptLimit::INVITATION_ACCEPTANCE);
 
             route
-                .post("/register", Registrations::<register_user::Action<R>>::store)
+                .post("/register", Registrations::<RegisterUserAction<R>>::store)
                 .middleware(EncryptCookies::default())
                 .middleware(StartSession)
                 .middleware(GuestAttemptLimit::REGISTRATION);
 
             route
-                .post("/invitations", Invitations::<issue_invitation::Action<R, I>>::store)
+                .post("/invitations", Invitations::<IssueInvitationAction<R, I>>::store)
                 .middleware(EncryptCookies::default())
                 .middleware(StartSession)
                 .middleware(PreventRequestForgery::new());
@@ -83,7 +83,7 @@ impl<R: UsersRepository + Default, I: InvitationRepository + Default> ServicePro
             route
                 .post(
                     "/invitations/{invitation}/resend",
-                    InvitationResends::<resend_invitation::Action<I>>::store,
+                    InvitationResends::<ResendInvitationAction<I>>::store,
                 )
                 .middleware(EncryptCookies::default())
                 .middleware(StartSession)
@@ -92,14 +92,14 @@ impl<R: UsersRepository + Default, I: InvitationRepository + Default> ServicePro
             route
                 .delete(
                     "/invitations/{invitation}",
-                    Invitations::<cancel_invitation::Action<I>>::destroy,
+                    Invitations::<CancelInvitationAction<I>>::destroy,
                 )
                 .middleware(EncryptCookies::default())
                 .middleware(StartSession)
                 .middleware(PreventRequestForgery::new());
 
             route
-                .get("/users", Users::<list_users::Action<R>>::index)
+                .get("/users", Users::<ListUsersAction<R>>::index)
                 .middleware(EncryptCookies::default())
                 .middleware(StartSession);
         });

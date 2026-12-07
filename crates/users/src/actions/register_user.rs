@@ -2,16 +2,19 @@
 
 use laravel::db::AnyTransaction;
 
-use crate::{HashedAccountPassword, NewAccount, UserData, UserEmail, UserName, repository::UsersRepository};
+use crate::{
+    HashedAccountPassword, NewAccount, UserData, UserEmail, UserName,
+    repository::{DatabaseUsersRepository, UsersRepository},
+};
 
 /// Creates a roleless account through the selected users repository.
 #[derive(Debug, Default)]
-pub struct Action<R> {
+pub struct RegisterUserAction<R = DatabaseUsersRepository> {
     /// Storage for user accounts.
     users: R,
 }
 
-impl<R: UsersRepository> Action<R> {
+impl<R: UsersRepository> RegisterUserAction<R> {
     /// Inserts the validated account details in the caller's transaction.
     ///
     /// # Errors
@@ -37,7 +40,7 @@ impl<R: UsersRepository> Action<R> {
 mod tests {
     use laravel::{prelude::route, testing::prelude::*};
 
-    use super::Action;
+    use super::RegisterUserAction;
     use crate::{
         UserFactory, http::handlers::registrations::Registrations, repository::MockUsersRepository,
         testing::mock_accounts_app,
@@ -55,9 +58,9 @@ mod tests {
             .once()
             .return_once(move |_| Err(laravel::Error::msg(failure)));
 
-        app.swap(Action { users: repository });
+        app.swap(RegisterUserAction { users: repository });
 
-        app.post(route!(Registrations::<Action<MockUsersRepository>>::store)?)
+        app.post(route!(Registrations::<RegisterUserAction<MockUsersRepository>>::store)?)
             .json(json!({ "name": "Guest", "email": "guest@example.test", "password": UserFactory::PASSWORD }))
             .await
             .assert_status(500)

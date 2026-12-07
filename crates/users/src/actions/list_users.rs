@@ -7,16 +7,19 @@ use roles::{Permission, Permit, Policy, ReadPermit, UserPermissions};
 
 #[cfg(test)]
 use crate::repository::MockUsersRepository;
-use crate::{UsersPage, repository::UsersRepository};
+use crate::{
+    UsersPage,
+    repository::{DatabaseUsersRepository, UsersRepository},
+};
 
 /// Reads the approved directory page through the selected account repository.
 #[derive(Debug, Default)]
-pub struct Action<R> {
+pub struct ListUsersAction<R = DatabaseUsersRepository> {
     /// Storage for the account directory.
     users: R,
 }
 
-impl<R: UsersRepository> Action<R> {
+impl<R: UsersRepository> ListUsersAction<R> {
     /// Counts active accounts and streams up to 15 in ascending ID order.
     ///
     /// Rechecks `users.list` in the caller's transaction before counting.
@@ -71,10 +74,6 @@ impl<R: UsersRepository> Action<R> {
     ///
     /// Returns 403 if the account has lost `users.list`, or an error if the check or count fails.
     /// Reading a row can fail when the page is polled.
-    #[expect(
-        rustdoc::private_doc_tests,
-        reason = "The doctests use the public ListUsersAction alias."
-    )]
     pub async fn execute<'tx>(
         &self,
         permit: &Permit<ListUsers>,
@@ -226,7 +225,7 @@ impl Policy for ListUsers {
 }
 
 #[cfg(test)]
-impl Action<MockUsersRepository> {
+impl ListUsersAction<MockUsersRepository> {
     /// Serves the supplied page once when its page number is requested.
     pub(crate) fn with_page(page: UsersPage<'static>) -> Self {
         let mut repository = MockUsersRepository::new();
@@ -246,11 +245,11 @@ mod tests {
     use laravel::{db, stream::TryStreamExt, testing::prelude::*};
 
     use crate::{
-        InviteUsers, IssueInvitation, ListUsersAction, User,
+        InviteUsers, IssueInvitationAction, User,
         testing::{MockListUsers, assign_reader, mock_accounts_app, users_app, with_actor},
     };
 
-    use super::{Action, ListUsers, MockUsersRepository};
+    use super::{ListUsers, ListUsersAction, MockUsersRepository};
 
     /// A revoked request permit is denied before the mock repository receives a directory read.
     #[laravel::test(app = mock_accounts_app)]
@@ -262,7 +261,7 @@ mod tests {
         let mut repository = MockUsersRepository::new();
         repository.expect_page().never();
 
-        app.swap(Action { users: repository });
+        app.swap(ListUsersAction { users: repository });
 
         with_actor(&app, &reader, async |app, actor| {
             let permit = actor.permit::<ListUsers>(ListUsers { page: 1 }).await?;
@@ -347,7 +346,7 @@ mod tests {
             .await?;
 
         with_actor(&app, &reader, async move |app, actor| {
-            let issue = app.resolve::<IssueInvitation>().await;
+            let issue = app.resolve::<IssueInvitationAction>().await;
             let list_users = app.resolve::<ListUsersAction>().await;
             let (invite, list) = tx
                 .scope(async |_| {

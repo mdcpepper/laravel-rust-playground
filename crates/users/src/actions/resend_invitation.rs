@@ -5,17 +5,17 @@ use roles::Permit;
 
 use crate::{
     ResendInvitation,
-    repository::{InvitationRepository, PendingInvitation},
+    repository::{DatabaseInvitationRepository, InvitationRepository, PendingInvitation},
 };
 
 /// Resends an invitation through the selected repository.
 #[derive(Debug, Default)]
-pub struct Action<I> {
+pub struct ResendInvitationAction<I = DatabaseInvitationRepository> {
     /// Storage for pending invitations.
     invitations: I,
 }
 
-impl<I: InvitationRepository> Action<I> {
+impl<I: InvitationRepository> ResendInvitationAction<I> {
     /// Rechecks ownership, grant authority and original powers in the caller's transaction.
     /// Pass the result of checking that the request supplied no fields. Authorization takes precedence.
     ///
