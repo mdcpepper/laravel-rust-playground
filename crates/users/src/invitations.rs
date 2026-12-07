@@ -2,10 +2,12 @@
 
 mod delivery;
 
+use std::future;
+
 pub(crate) use delivery::Delivery;
 
-use laravel::{auth::Authorizable, routing::Params, str::Ulid, validation::InvalidInput};
-use roles::{Permission, Policy, RolePolicy, UserPermissions};
+use laravel::{routing::Params, str::Ulid, validation::InvalidInput};
+use roles::{Permission, Policy, UserPermissions};
 use sha2::{Digest, Sha256};
 
 use crate::UsersService;
@@ -39,31 +41,62 @@ pub struct InviteUsers;
 
 impl InviteUsers {
     /// The original inviter must hold this permission at issue and again at acceptance.
-    pub const PERMISSION: Permission = Permission::new("users.invite");
+    pub const PERMISSION: Permission = <Self as Policy>::PERMISSION;
 }
 
 impl Policy for InviteUsers {
+    const PERMISSION: Permission = Permission::new("users.invite");
+
     type Input = ();
     type Target = Ulid;
 
-    async fn authorize(actor: &UserPermissions, (): ()) -> laravel::Result<Ulid> {
-        actor.authorize(RolePolicy::has_permission, Self::PERMISSION).await?;
-
-        Ok(actor.id())
+    fn authorize_target(actor: &UserPermissions, (): ()) -> impl Future<Output = laravel::Result<Ulid>> + Send {
+        future::ready(Ok(actor.id()))
     }
 }
 
-/// Permission to withdraw a particular pending invitation as its original inviter.
-/// The service checks ownership under lock before releasing the account.
+/// Authorizes a request to withdraw a particular pending invitation.
 ///
-/// A creation permit cannot authorize withdrawal.
+/// Suppose Alice and Ben can both invite users. Alice sends an invitation.
+/// When Ben asks to cancel it, the request policy checks his `users.invite`
+/// permission and pairs **Ben's account ID** from the session with the
+/// **invitation ID** from the URL. Ben can pass this check. The service
+/// still has to decide whether that invitation belongs to him.
+///
+/// A handler can pass those two facts to the service in one argument.
+/// There is no second invitation ID for the caller to accidentally change.
+///
+/// ```no_run
+/// use roles::Authorized;
+/// use users::{CancelInvitation, User, UsersService};
+///
+/// async fn cancel(
+///     inviter: Authorized<User, CancelInvitation>,
+///     users: &UsersService,
+/// ) -> laravel::Result<()> {
+///     users.cancel_invitation(inviter.permit()).await
+/// }
+/// ```
+///
+/// Inside the transaction, the service locks one of Ben's role assignments
+/// and the entry that gives that role `users.invite`. It then locks the
+/// pending invitation and checks its original sender. Because Alice sent
+/// this one, Ben gets `403` and the invitation stays pending. If Alice makes
+/// the request while the invitation is live and she still holds the grant,
+/// the database writer can release it. That writer holds the checked
+/// transaction and invitation ID, so its final `cancel()` takes no arguments.
+///
+/// [Creating an invitation](InviteUsers) uses the same permission key, but its permit
+/// carries only the inviter's ID. Rust rejects an attempt to pass that
+/// permit to the cancellation service. Both the successful call above and
+/// the type error below are checked by `cargo test --doc -p users`.
 ///
 /// ```compile_fail,E0308
 /// # use roles::Permit;
 /// # use users::{InviteUsers, UsersService};
-/// # async fn cancel(service: &UsersService, permit: &Permit<InviteUsers>) -> laravel::Result<()> {
-/// service.cancel_invitation(permit).await
-/// # }
+/// async fn cancel(service: &UsersService, permit: &Permit<InviteUsers>) -> laravel::Result<()> {
+///     service.cancel_invitation(permit).await
+/// }
 /// ```
 #[derive(Debug)]
 pub struct CancelInvitation {
@@ -75,18 +108,23 @@ pub struct CancelInvitation {
 }
 
 impl Policy for CancelInvitation {
+    const PERMISSION: Permission = InviteUsers::PERMISSION;
+
     type Input = laravel::Result<Params<String>>;
     type Target = Self;
 
-    async fn authorize(actor: &UserPermissions, input: Self::Input) -> laravel::Result<Self> {
-        let inviter_id = InviteUsers::authorize(actor, ()).await?;
-        let Params(id) = input?;
-        let invitation_id = kernel::parse_ulid(&id).map_err(|_invalid_ulid| laravel::abort(404))?;
+    fn authorize_target(
+        actor: &UserPermissions,
+        input: Self::Input,
+    ) -> impl Future<Output = laravel::Result<Self>> + Send {
+        future::ready(input.and_then(|Params(id)| {
+            let invitation_id = kernel::parse_ulid(&id).map_err(|_invalid_ulid| laravel::abort(404))?;
 
-        Ok(Self {
-            inviter_id,
-            invitation_id,
-        })
+            Ok(Self {
+                inviter_id: actor.id(),
+                invitation_id,
+            })
+        }))
     }
 }
 
@@ -130,10 +168,26 @@ mod tests {
 
     use crate::{
         User, UsersService,
-        testing::{acting_user, assign_reader, users_app},
+        testing::{assign_reader, users_app, with_actor},
     };
 
     use super::InviteUsers;
+
+    /// Directory access alone cannot authorize an invitation, even before field validation.
+    #[laravel::test(app = users_app)]
+    async fn directory_readers_cannot_issue_invitation_permits(app: Application) -> laravel::Result<()> {
+        let reader = User::factory().create().await?;
+        assign_reader(&reader).await?;
+
+        with_actor(&app, &reader, async move |_app, actor| {
+            let result = actor.permit::<InviteUsers>(()).await;
+
+            assert_eq!(result.err().map(|error| error.status()), Some(StatusCode::FORBIDDEN));
+
+            Ok(())
+        })
+        .await
+    }
 
     /// Direct service callers must supply a valid name and email before storage or delivery is created.
     #[laravel::test(app = users_app)]
@@ -146,22 +200,25 @@ mod tests {
             .insert(db::values! { role: "reader", permission: InviteUsers::PERMISSION.key() })
             .await?;
 
-        let permit = acting_user(&app, &inviter).await?.permit::<InviteUsers>(()).await?;
-        let accounts = app.resolve::<UsersService>().await;
+        with_actor(&app, &inviter, async move |app, actor| {
+            let permit = actor.permit::<InviteUsers>(()).await?;
+            let accounts = app.resolve::<UsersService>().await;
 
-        for (name, email) in [("   ", "recipient@example.test"), ("Recipient", "invalid email")] {
-            let result = accounts.invite(&permit, name.into(), email.into()).await;
+            for (name, email) in [("   ", "recipient@example.test"), ("Recipient", "invalid email")] {
+                let result = accounts.invite(&permit, name.into(), email.into()).await;
 
-            assert_eq!(
-                result.err().map(|error| error.status()),
-                Some(StatusCode::UNPROCESSABLE_ENTITY)
-            );
-        }
+                assert_eq!(
+                    result.err().map(|error| error.status()),
+                    Some(StatusCode::UNPROCESSABLE_ENTITY)
+                );
+            }
 
-        app.assert_database_count("users", 1).await;
-        app.assert_database_empty("invitations").await;
+            app.assert_database_count("users", 1).await;
+            app.assert_database_empty("invitations").await;
 
-        Ok(())
+            Ok(())
+        })
+        .await
     }
 
     /// Revoking the creator's permission after permit issuance stops all creation writes.
@@ -175,26 +232,29 @@ mod tests {
             .insert(db::values! { role: "reader", permission: InviteUsers::PERMISSION.key() })
             .await?;
 
-        let permit = acting_user(&app, &creator).await?.permit::<InviteUsers>(()).await?;
+        with_actor(&app, &creator, async move |app, actor| {
+            let permit = actor.permit::<InviteUsers>(()).await?;
 
-        db::table("role_permissions")
-            .filter(db::col("role").eq("reader"))
-            .filter(db::col("permission").eq(InviteUsers::PERMISSION.key()))
-            .delete()
-            .await?;
+            db::table("role_permissions")
+                .filter(db::col("role").eq("reader"))
+                .filter(db::col("permission").eq(InviteUsers::PERMISSION.key()))
+                .delete()
+                .await?;
 
-        let result = app
-            .resolve::<UsersService>()
-            .await
-            .invite(&permit, "Invitee".into(), "invitee@example.test".into())
-            .await;
+            let result = app
+                .resolve::<UsersService>()
+                .await
+                .invite(&permit, "Invitee".into(), "invitee@example.test".into())
+                .await;
 
-        assert_eq!(result.err().map(|error| error.status()), Some(StatusCode::FORBIDDEN));
+            assert_eq!(result.err().map(|error| error.status()), Some(StatusCode::FORBIDDEN));
 
-        app.assert_database_count("users", 1).await;
-        app.assert_database_count("user_roles", 1).await;
-        app.assert_database_count("invitations", 0).await;
+            app.assert_database_count("users", 1).await;
+            app.assert_database_count("user_roles", 1).await;
+            app.assert_database_count("invitations", 0).await;
 
-        Ok(())
+            Ok(())
+        })
+        .await
     }
 }

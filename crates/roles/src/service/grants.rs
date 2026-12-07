@@ -115,8 +115,9 @@ impl<R: RolesRepository> Service<R> {
         tx: &mut AnyTransaction<'_>,
         role: RoleKey,
     ) -> laravel::Result<RoleGrantData> {
+        let target = permit.target()?;
         self.repository
-            .authorize_and_grant(tx, permit.actor_id, Ok(permit.recipient_id), Ok(role))
+            .authorize_and_grant(tx, target.actor_id, Ok(target.recipient_id), Ok(role))
             .await
     }
 }
@@ -129,236 +130,255 @@ mod tests {
 
     use crate::{
         ActingUser, GrantRoles, RoleKey, RolesService,
-        testing::{TestAccount, allow_role_grants, roles_app, roles_app_with_manager},
+        permit::RequestScope,
+        testing::{TestAccount, allow_role_grants, roles_app, roles_app_with_grantor},
     };
 
-    /// Removing the manager role invalidates a previously issued grant permit for future writes.
+    /// Removing the assignment that supplied `roles.grant` invalidates a previously issued permit.
     #[laravel::test(app = roles_app)]
-    async fn a_revoked_manager_permit_cannot_grant_roles(app: Application) -> laravel::Result<()> {
-        let manager = TestAccount::persist().await?;
-        let target = TestAccount::persist().await?;
+    async fn removing_the_grantors_assignment_invalidates_an_existing_permit(app: Application) -> laravel::Result<()> {
+        RequestScope::run(async {
+            let grantor = TestAccount::persist().await?;
+            let target = TestAccount::persist().await?;
 
-        allow_role_grants("manager").await?;
+            allow_role_grants("coordinators").await?;
 
-        db::table("role_grant_rules")
-            .insert(db::values! {source: "manager", target: "manager"})
-            .await?;
-
-        let service = app.resolve::<RolesService>().await;
-
-        for role in ["manager", "reviewers"] {
-            db::table("user_roles")
-                .insert(db::values! { user_id: manager.id, role: role })
+            db::table("role_grant_rules")
+                .insert(db::values! {source: "coordinators", target: "coordinators"})
                 .await?;
-        }
 
-        let permit = ActingUser::new(manager.clone())
-            .permit::<GrantRoles>(Ok(Params(target.id)))
-            .await?;
+            let service = app.resolve::<RolesService>().await;
 
-        db::table("user_roles")
-            .filter(db::col("user_id").eq(manager.id))
-            .filter(db::col("role").eq("manager"))
-            .delete()
-            .await?;
+            for role in ["coordinators", "reviewers"] {
+                db::table("user_roles")
+                    .insert(db::values! { user_id: grantor.id, role: role })
+                    .await?;
+            }
 
-        let result = db::transaction(async |tx| service.grant_role(&permit, tx, RoleKey::new("manager")).await).await;
+            let permit = ActingUser::new(grantor.clone())?
+                .permit::<GrantRoles>(Ok(Params(target.id)))
+                .await?;
 
-        assert_eq!(result.err().map(|error| error.status()), Some(StatusCode::FORBIDDEN));
+            db::table("user_roles")
+                .filter(db::col("user_id").eq(grantor.id))
+                .filter(db::col("role").eq("coordinators"))
+                .delete()
+                .await?;
 
-        app.assert_database_missing("user_roles", json!({ "user_id": target.id }))
-            .await;
+            let result =
+                db::transaction(async |tx| service.grant_role(&permit, tx, RoleKey::new("coordinators")).await).await;
 
-        Ok(())
+            assert_eq!(result.err().map(|error| error.status()), Some(StatusCode::FORBIDDEN));
+
+            app.assert_database_missing("user_roles", json!({ "user_id": target.id }))
+                .await;
+
+            Ok(())
+        })
+        .await
     }
 
     /// Revoking a rule invalidates an issued permit unless another assigned role still authorizes the key.
-    #[laravel::test(app = roles_app_with_manager)]
+    #[laravel::test(app = roles_app_with_grantor)]
     async fn grants_recheck_remaining_roles_after_concurrent_revocation(app: Application) -> laravel::Result<()> {
-        let delegate = TestAccount::persist().await?;
-        let manager = TestAccount::persist().await?;
-        let target = TestAccount::persist().await?;
+        RequestScope::run(async {
+            let single_source_grantor = TestAccount::persist().await?;
+            let two_source_grantor = TestAccount::persist().await?;
+            let target = TestAccount::persist().await?;
 
-        for (id, role) in [
-            (delegate.id, "delegates"),
-            (manager.id, "delegates"),
-            (manager.id, "manager"),
-        ] {
-            db::table("user_roles")
-                .insert(db::values! { user_id: id, role: role })
+            for (id, role) in [
+                (single_source_grantor.id, "delegates"),
+                (two_source_grantor.id, "delegates"),
+                (two_source_grantor.id, "coordinators"),
+            ] {
+                db::table("user_roles")
+                    .insert(db::values! { user_id: id, role: role })
+                    .await?;
+            }
+
+            // Commit the revocation independently of Laravel's per-test rollback.
+            let pool = db::default_connection()?.typed::<Postgres>()?.native_pool().await?;
+
+            let mut writer = PgConnection::connect_with(&pool.connect_options()).await?;
+
+            sqlx::query("INSERT INTO role_grant_rules (source, target) VALUES ('delegates', 'reviewers')")
+                .execute(&mut writer)
                 .await?;
-        }
 
-        // Commit the revocation independently of Laravel's per-test rollback.
-        let pool = db::default_connection()?.typed::<Postgres>()?.native_pool().await?;
+            let single_source_permit = ActingUser::new(single_source_grantor)?
+                .permit::<GrantRoles>(Ok(Params(target.id)))
+                .await?;
 
-        let mut writer = PgConnection::connect_with(&pool.connect_options()).await?;
+            let two_source_permit = ActingUser::new(two_source_grantor)?
+                .permit::<GrantRoles>(Ok(Params(target.id)))
+                .await?;
 
-        sqlx::query("INSERT INTO role_grant_rules (source, target) VALUES ('delegates', 'reviewers')")
-            .execute(&mut writer)
-            .await?;
+            let service = app.resolve::<RolesService>().await;
 
-        let delegate_permit = ActingUser::new(delegate)
-            .permit::<GrantRoles>(Ok(Params(target.id)))
-            .await?;
+            let mut grant = db::begin().await?;
 
-        let manager_permit = ActingUser::new(manager)
-            .permit::<GrantRoles>(Ok(Params(target.id)))
-            .await?;
+            let removed =
+                sqlx::query("DELETE FROM role_grant_rules WHERE source = 'delegates' AND target = 'reviewers'")
+                    .execute(&mut writer)
+                    .await?;
 
-        let service = app.resolve::<RolesService>().await;
+            assert_eq!(removed.rows_affected(), 1);
 
-        let mut grant = db::begin().await?;
+            let denied = service
+                .grant_role(&single_source_permit, &mut grant, RoleKey::new("reviewers"))
+                .await;
 
-        let removed = sqlx::query("DELETE FROM role_grant_rules WHERE source = 'delegates' AND target = 'reviewers'")
-            .execute(&mut writer)
-            .await?;
+            assert_eq!(denied.err().map(|error| error.status()), Some(StatusCode::FORBIDDEN));
 
-        assert_eq!(removed.rows_affected(), 1);
+            grant
+                .scope(async |_| {
+                    app.assert_database_missing("user_roles", json!({"user_id": target.id}))
+                        .await;
+                    Ok(())
+                })
+                .await?;
 
-        let denied = service
-            .grant_role(&delegate_permit, &mut grant, RoleKey::new("reviewers"))
-            .await;
+            let assignment = service
+                .grant_role(&two_source_permit, &mut grant, RoleKey::new("reviewers"))
+                .await?;
 
-        assert_eq!(denied.err().map(|error| error.status()), Some(StatusCode::FORBIDDEN));
+            assert!(
+                assignment.created,
+                "the coordinators role still allows granting reviewers"
+            );
+            assert_eq!(assignment.user_id, target.id);
 
-        grant
-            .scope(async |_| {
-                app.assert_database_missing("user_roles", json!({"user_id": target.id}))
-                    .await;
-                Ok(())
-            })
-            .await?;
-
-        let assignment = service
-            .grant_role(&manager_permit, &mut grant, RoleKey::new("reviewers"))
-            .await?;
-
-        assert!(assignment.created, "manager still supplies roles.grant");
-        assert_eq!(assignment.user_id, target.id);
-
-        grant.rollback().await
+            grant.rollback().await
+        })
+        .await
     }
 
-    /// A manager assignment cannot keep a grant permit valid after its permission mapping is removed.
+    /// Removing the `roles.grant` mapping invalidates the permit even while the role stays assigned.
     #[laravel::test(app = roles_app)]
     async fn revoking_roles_grant_invalidates_an_existing_permit(app: Application) -> laravel::Result<()> {
-        let actor = TestAccount::persist().await?;
-        let target = TestAccount::persist().await?;
+        RequestScope::run(async {
+            let actor = TestAccount::persist().await?;
+            let target = TestAccount::persist().await?;
 
-        allow_role_grants("manager").await?;
+            allow_role_grants("coordinators").await?;
 
-        db::table("role_grant_rules")
-            .insert(db::values! {source: "manager", target: "reviewers"})
-            .await?;
+            db::table("role_grant_rules")
+                .insert(db::values! {source: "coordinators", target: "reviewers"})
+                .await?;
 
-        db::table("user_roles")
-            .insert(db::values! { user_id: actor.id, role: "manager" })
-            .await?;
+            db::table("user_roles")
+                .insert(db::values! { user_id: actor.id, role: "coordinators" })
+                .await?;
 
-        let permit = ActingUser::new(actor.clone())
-            .permit::<GrantRoles>(Ok(Params(target.id)))
-            .await?;
+            let permit = ActingUser::new(actor.clone())?
+                .permit::<GrantRoles>(Ok(Params(target.id)))
+                .await?;
 
-        db::table("role_permissions")
-            .filter(db::col("role").eq("manager"))
-            .filter(db::col("permission").eq(GrantRoles::PERMISSION.key()))
-            .delete()
-            .await?;
+            db::table("role_permissions")
+                .filter(db::col("role").eq("coordinators"))
+                .filter(db::col("permission").eq(GrantRoles::PERMISSION.key()))
+                .delete()
+                .await?;
 
-        let service = app.resolve::<RolesService>().await;
-        let result = db::transaction(async |tx| service.grant_role(&permit, tx, RoleKey::new("reviewers")).await).await;
+            let service = app.resolve::<RolesService>().await;
+            let result =
+                db::transaction(async |tx| service.grant_role(&permit, tx, RoleKey::new("reviewers")).await).await;
 
-        assert_eq!(result.err().map(|e| e.status()), Some(StatusCode::FORBIDDEN));
+            assert_eq!(result.err().map(|e| e.status()), Some(StatusCode::FORBIDDEN));
 
-        app.post(format!("/api/users/{}/roles", target.id))
-            .acting_as(&actor)
-            .json(json!({ "role": "reviewers" }))
-            .await
-            .assert_forbidden();
+            app.post(format!("/api/users/{}/roles", target.id))
+                .acting_as(&actor)
+                .json(json!({ "role": "reviewers" }))
+                .await
+                .assert_forbidden();
 
-        app.assert_database_missing("user_roles", json!({ "user_id": target.id }))
-            .await;
+            app.assert_database_missing("user_roles", json!({ "user_id": target.id }))
+                .await;
 
-        Ok(())
+            Ok(())
+        })
+        .await
     }
 
     /// Revocation needs an exclusive lock on the assignments used to authorize the grant.
-    #[laravel::test(app = roles_app_with_manager)]
+    #[laravel::test(app = roles_app_with_grantor)]
     async fn grant_holds_its_supporting_assignment_and_mapping_until_the_transaction_ends(
         app: Application,
     ) -> laravel::Result<()> {
-        let manager = TestAccount {
-            id: db::table("users")
-                .value("id")
-                .await?
-                .ok_or_else(|| laravel::Error::msg("missing seeded manager"))?,
-        };
+        RequestScope::run(async {
+            let grantor = TestAccount {
+                id: db::table("users")
+                    .value("id")
+                    .await?
+                    .ok_or_else(|| laravel::Error::msg("missing seeded grantor"))?,
+            };
 
-        let manager_id = manager.id;
+            let grantor_id = grantor.id;
 
-        let recipient = TestAccount::persist().await?;
+            let recipient = TestAccount::persist().await?;
 
-        let service = app.resolve::<RolesService>().await;
+            let service = app.resolve::<RolesService>().await;
 
-        let permit = ActingUser::new(manager)
-            .permit::<GrantRoles>(Ok(Params(recipient.id)))
-            .await?;
+            let permit = ActingUser::new(grantor)?
+                .permit::<GrantRoles>(Ok(Params(recipient.id)))
+                .await?;
 
-        let mut grant = db::begin().await?;
+            let mut grant = db::begin().await?;
 
-        service
-            .grant_role(&permit, &mut grant, RoleKey::new("reviewers"))
-            .await?;
+            service
+                .grant_role(&permit, &mut grant, RoleKey::new("reviewers"))
+                .await?;
 
-        let revocable = db::default_connection()?
-            .outside_transaction()
-            .table("user_roles")
-            .filter(db::col("user_id").eq(manager_id))
-            .lock_for_update()
-            .skip_locked();
+            let revocable = db::default_connection()?
+                .outside_transaction()
+                .table("user_roles")
+                .filter(db::col("user_id").eq(grantor_id))
+                .lock_for_update()
+                .skip_locked();
 
-        let mapping = db::default_connection()?
-            .outside_transaction()
-            .table("role_permissions")
-            .filter(db::col("role").eq("manager"))
-            .filter(db::col("permission").eq(GrantRoles::PERMISSION.key()))
-            .lock_for_update()
-            .skip_locked();
+            let mapping = db::default_connection()?
+                .outside_transaction()
+                .table("role_permissions")
+                .filter(db::col("role").eq("coordinators"))
+                .filter(db::col("permission").eq(GrantRoles::PERMISSION.key()))
+                .lock_for_update()
+                .skip_locked();
 
-        let rule = db::default_connection()?
-            .outside_transaction()
-            .table("role_grant_rules")
-            .filter(db::col("source").eq("manager"))
-            .lock_for_update()
-            .skip_locked();
+            let rule = db::default_connection()?
+                .outside_transaction()
+                .table("role_grant_rules")
+                .filter(db::col("source").eq("coordinators"))
+                .lock_for_update()
+                .skip_locked();
 
-        assert!(
-            rule.clone().pluck::<String>("target").await?.is_empty(),
-            "direct rule should be locked"
-        );
+            assert!(
+                rule.clone().pluck::<String>("target").await?.is_empty(),
+                "direct rule should be locked"
+            );
 
-        assert_eq!(revocable.clone().pluck::<String>("role").await?, ["reviewers"]);
+            assert_eq!(revocable.clone().pluck::<String>("role").await?, ["reviewers"]);
 
-        assert!(
-            mapping.clone().pluck::<String>("permission").await?.is_empty(),
-            "grant mapping should be locked"
-        );
+            assert!(
+                mapping.clone().pluck::<String>("permission").await?.is_empty(),
+                "grant mapping should be locked"
+            );
 
-        grant.rollback().await?;
+            grant.rollback().await?;
 
-        assert_eq!(rule.pluck::<String>("target").await?, ["reviewers"]);
+            assert_eq!(rule.pluck::<String>("target").await?, ["reviewers"]);
 
-        assert_eq!(
-            revocable.order_by("role").pluck::<String>("role").await?,
-            ["manager", "reviewers"]
-        );
+            assert_eq!(
+                revocable.order_by("role").pluck::<String>("role").await?,
+                ["coordinators", "reviewers"]
+            );
 
-        assert_eq!(
-            mapping.pluck::<String>("permission").await?,
-            [GrantRoles::PERMISSION.key()]
-        );
+            assert_eq!(
+                mapping.pluck::<String>("permission").await?,
+                [GrantRoles::PERMISSION.key()]
+            );
 
-        Ok(())
+            Ok(())
+        })
+        .await
     }
 }

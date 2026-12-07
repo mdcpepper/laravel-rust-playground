@@ -94,10 +94,10 @@ mod tests {
             .scope(async |_| {
                 let account = TestAccount::persist().await?;
 
-                allow_role_grants("manager").await?;
+                allow_role_grants("coordinators").await?;
 
                 db::table("user_roles")
-                    .insert(db::values! { user_id: account.id, role: "manager" })
+                    .insert(db::values! { user_id: account.id, role: "coordinators" })
                     .await?;
 
                 Ok(account)

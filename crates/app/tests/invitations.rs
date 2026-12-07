@@ -126,7 +126,7 @@ async fn inviting_users_reports_invalid_fields_without_creating_accounts(app: Ap
         ("email", json!("invalid")),
         ("email", json!(format!("{}@example.test", "x".repeat(242)))),
         ("roles", json!(["auditor"])),
-        ("roles", json!("manager")),
+        ("roles", json!("auditor")),
         ("roles", json!(null)),
         ("password", json!(UserFactory::PASSWORD)),
         ("unknown", json!(null)),

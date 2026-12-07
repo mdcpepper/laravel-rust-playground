@@ -1,28 +1,55 @@
-//! Runtime roles and authorization by permission key.
+//! How the application decides who may do what.
 //!
-//! Installed packages declare the [permission catalog](PermissionCatalog).
-//! A fresh installation has no roles or assignments. An account's effective
-//! permissions are the union of the keys on its assigned roles.
+//! Suppose Alice signs in and asks to see the user directory. **Authentication**
+//! identifies Alice as the *actor*, the account making the request.
+//! **Authorization** decides whether Alice may see other people's names and
+//! email addresses. The directory returns `401` to a guest and `403` to a
+//! signed-in account that lacks `users.list`.
 //!
-//! [Managing definitions](ManageRoles) and [assigning roles](GrantRoles)
-//! require separate permissions. A role's display name has no effect on either check.
-//! Grantors can list their eligible choices at `GET /api/roles/grantable`.
-//! Managers can inspect the entire policy at `GET /api/roles` and [revoke an assignment](RevokeRole)
+//! ## From a role to a permit
+//!
+//! 1. A **[permission](Permission)** names an ability such as `users.list`.
+//!    Packages declare these keys in the [catalog](PermissionCatalog). A fresh
+//!    installation has no roles or assignments. Registering an account gives
+//!    it no permissions.
+//! 2. A **role** groups permissions. Suppose Alice is assigned a custom role
+//!    called *Directory reader* that includes `users.list`. Alice gains that
+//!    ability alongside any permissions from her other roles. Renaming the
+//!    role preserves her access. Removing her last source of `users.list`
+//!    takes effect even if she stays signed in.
+//! 3. A **[policy](Policy)** checks a proposed action. For a directory request
+//!    it checks Alice's permission and records her account ID and the requested
+//!    page. A **[permit](Permit)** carries that successful decision to the
+//!    service. The service reads the page named in the permit and checks that
+//!    Alice still has access when it opens the page. [User listing example](../users/struct.ListUsers.html).
+//!
+//! ## Who may give a role to someone else?
+//!
+//! To [give Ben a role](GrantRoles), Alice must hold one role that both grants
+//! `roles.grant` and explicitly allows assigning the requested role. If her
+//! role allows giving out *Directory reader*, that rule alone gives her no
+//! authority to assign *Night auditor*. A role may explicitly allow its holders
+//! to assign that same role to other people. The service rejects every
+//! direct self-grant. Alice can see her choices at `GET /api/roles/grantable`.
+//!
+//! [Managing role definitions](ManageRoles) requires `roles.manage`. Holders
+//! can inspect the definitions at `GET /api/roles` and [revoke an assignment](RevokeRole)
 //! at `DELETE /api/users/{user}/roles/{role}`.
 //!
-//! ## Authorizing a service call
+//! ## Where to put a new check
 //!
-//! A session identifies the actor. To decide whether that actor may assign a
-//! role, the grant policy checks both the actor's permissions and the proposed
-//! recipient. The actor must hold one role with both `roles.grant` and a
-//! direct grant rule for the requested key. An explicit self-rule allows
-//! assigning that role to another account. Direct self-grants are forbidden.
+//! The crate that owns an operation defines its policy and checks the facts
+//! that can change before the operation finishes. This crate supplies the
+//! shared permit type and looks up permissions. For example, the users crate
+//! decides [who can cancel an invitation](../users/invitations/struct.CancelInvitation.html).
+//! A handler can call that service with the permit for this request.
 //!
-//! Follow the [permit guide](Permit) to carry that decision from a request
-//! into a transaction. See [`Policy`] for how a domain package defines an
-//! action, its input and the value a successful check approves. For
-//! examples in the API, see how the users package [lists an approved
-//! page](../users/struct.ListUsers.html) and [issues an invitation](../users/invitations/struct.InviteUsers.html).
+//! When adding another way to perform an operation, reuse the protected
+//! service. A directory export that reads the accounts table directly would
+//! skip the check that protects the listing. In review, follow the new entry
+//! point to the read or write and ask where it checks the actor and target.
+//! The [permit guide](Permit) explains which mistakes Rust catches at the
+//! call site and which decisions depend on live database state.
 
 #![cfg_attr(not(test), deny(clippy::missing_errors_doc, clippy::missing_panics_doc))]
 

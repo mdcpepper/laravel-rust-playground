@@ -45,6 +45,7 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository + Default> ServiceProvide
     }
 
     fn register(&self, app: &mut Registrar) {
+        app.middleware().append(crate::http::authorized::scope_authority);
         app.instance(Service::<R>::default());
         app.migrations().add(laravel::db::migrations!("database/migrations"));
         app.routing().api(|route| {

@@ -24,7 +24,7 @@ pub(crate) fn package_app(provider: impl ServiceProvider) -> ApplicationBuilder 
 /// Creates the roles used by the assignment and revocation tests.
 #[db::seeder]
 pub(crate) async fn test_roles() -> laravel::Result<()> {
-    for key in ["reviewers", "manager"] {
+    for key in ["reviewers", "coordinators"] {
         db::table("roles").insert(db::values! { key: key, name: key }).await?;
     }
 

@@ -1,7 +1,7 @@
 //! The authenticatable user model, its policy for listing users, and its factory.
 
 use laravel::{
-    auth::{Auth, Authenticatable, Authorizable, RememberToken},
+    auth::{Auth, Authenticatable, RememberToken},
     hash::PasswordHash,
     model::{Faker, IntoCreate, create, factory, model},
     str::Ulid,
@@ -130,8 +130,8 @@ impl User {
 /// ```compile_fail,E0451
 /// # use roles::Permit;
 /// # use users::{ApprovedUsersPage, ListUsers};
-/// fn forge(approved: ApprovedUsersPage) -> Permit<ListUsers> {
-///     Permit { approved, requirement: std::marker::PhantomData }
+/// fn redirect(old: Permit<ListUsers>, approved: ApprovedUsersPage) -> Permit<ListUsers> {
+///     Permit { approved, ..old }
 /// }
 /// ```
 ///
@@ -139,20 +139,21 @@ impl User {
 ///
 /// The approved page number is visible through the permit. Assigning to
 /// it would change the query after the policy ran. Rust rejects the write
-/// because the permit only implements shared dereferencing. To request
+/// because the permit lends its target through a shared reference. To request
 /// another page in code, call `actor.permit::<ListUsers>(ListUsers { page: 3 })`.
 ///
 /// ```compile_fail,E0594
 /// # use roles::Permit;
 /// # use users::ListUsers;
-/// fn change_page(mut permit: Permit<ListUsers>) {
-///     permit.query.page = 3;
+/// async fn change_page(permit: &Permit<ListUsers>) -> laravel::Result<()> {
+///     permit.target()?.query.page = 3;
+///     Ok(())
 /// }
 /// ```
 ///
 /// Changing the actor would make the service recheck someone else's
 /// permission. Rust rejects access to `actor_id` because the field is
-/// private to the users crate. Obtain a fresh permit from the signed-in
+/// private to the roles crate. Obtain a fresh permit from the signed-in
 /// actor when handling another user's request.
 ///
 /// ```compile_fail,E0616
@@ -187,7 +188,7 @@ pub struct ListUsers {
 
 impl ListUsers {
     /// Permission checked at approval and again when opening the page.
-    pub const PERMISSION: Permission = Permission::new("users.list");
+    pub const PERMISSION: Permission = <Self as Policy>::PERMISSION;
 
     /// The requested page number.
     pub fn page(&self) -> u64 {
@@ -195,29 +196,26 @@ impl ListUsers {
     }
 }
 
-/// The account and page approved for a `ListUsers` request.
+/// The page approved for the reader recorded by the permit.
 #[derive(Debug)]
 pub struct ApprovedUsersPage {
-    /// Account whose authority must still hold in the read transaction.
-    pub(crate) actor_id: Ulid,
-
     /// The approved query with its page clamped to the supported range.
     pub query: ListUsers,
 }
 
 impl Policy for ListUsers {
+    const PERMISSION: Permission = Permission::new("users.list");
+
     type Input = Self;
     type Target = ApprovedUsersPage;
 
-    async fn authorize(actor: &UserPermissions, mut query: Self) -> laravel::Result<Self::Target> {
-        actor.authorize(UserPolicy::view_any, ()).await?;
-
+    fn authorize_target(
+        _: &UserPermissions,
+        mut query: Self,
+    ) -> impl Future<Output = laravel::Result<Self::Target>> + Send {
         query.page = query.page.clamp(1, u64::from(u32::MAX));
 
-        Ok(ApprovedUsersPage {
-            actor_id: actor.id(),
-            query,
-        })
+        std::future::ready(Ok(ApprovedUsersPage { query }))
     }
 }
 
@@ -262,7 +260,7 @@ impl UserFactory {
 mod tests {
     use laravel::{auth::Authorizable, http::StatusCode, testing::prelude::*};
 
-    use crate::testing::{acting_user, assign_reader, users_app};
+    use crate::testing::{assign_reader, users_app, with_actor};
 
     use super::{ListUsers, User, UserPolicy};
 
@@ -271,26 +269,27 @@ mod tests {
     async fn view_any_and_its_permit_require_users_list(app: Application) -> laravel::Result<()> {
         let user = User::factory().create().await?;
 
-        let actor = acting_user(&app, &user).await?;
+        with_actor(&app, &user, async move |_app, actor| {
+            assert_eq!(
+                actor
+                    .permit::<ListUsers>(ListUsers { page: 2 })
+                    .await
+                    .err()
+                    .map(|e| e.status()),
+                Some(StatusCode::FORBIDDEN)
+            );
 
-        assert_eq!(
-            actor
-                .permit::<ListUsers>(ListUsers { page: 2 })
-                .await
-                .err()
-                .map(|e| e.status()),
-            Some(StatusCode::FORBIDDEN)
-        );
+            assign_reader(actor.user()).await?;
 
-        assign_reader(actor.user()).await?;
+            actor.permissions().await?.authorize(UserPolicy::view_any, ()).await?;
 
-        actor.permissions().await?.authorize(UserPolicy::view_any, ()).await?;
+            let permit = actor.permit::<ListUsers>(ListUsers { page: 2 }).await?;
 
-        let permit = actor.permit::<ListUsers>(ListUsers { page: 2 }).await?;
+            let target = permit.target()?;
+            assert_eq!(target.query.page(), 2);
 
-        assert_eq!(permit.actor_id, actor.user().id);
-        assert_eq!(permit.query.page(), 2);
-
-        Ok(())
+            Ok(())
+        })
+        .await
     }
 }

@@ -3,16 +3,18 @@
 use kernel::parse_ulid;
 use laravel::{routing::Params, str::Ulid};
 
-use crate::{ManageRoles, Policy, RoleKey, UserPermissions};
+use crate::{ManageRoles, Permission, Policy, RoleKey, UserPermissions};
 
-/// Management authority to revoke one live assignment, including the manager's own.
+/// Authority to revoke one live assignment with `roles.manage`, including the actor's own.
 /// The service takes the actor, recipient and role from the issued permit.
 /// To remove a different assignment, authorize that recipient and role together.
 ///
 /// ```compile_fail,E0594
 /// # use roles::{Permit, RevokeRole, RoleKey};
-/// fn redirect(mut permit: Permit<RevokeRole>) {
-///     permit.role = RoleKey::new("another");
+/// async fn redirect(permit: &Permit<RevokeRole>) -> laravel::Result<()> {
+///     permit.target()?.role = RoleKey::new("another");
+///
+///     Ok(())
 /// }
 /// ```
 ///
@@ -27,7 +29,7 @@ use crate::{ManageRoles, Policy, RoleKey, UserPermissions};
 /// ```
 #[derive(Debug)]
 pub struct RevokeRole {
-    /// Manager who approved the revocation.
+    /// Account authorized to revoke the assignment.
     pub actor_id: Ulid,
 
     /// Account whose assignment may be removed.
@@ -38,24 +40,27 @@ pub struct RevokeRole {
 }
 
 impl Policy for RevokeRole {
+    const PERMISSION: Permission = ManageRoles::PERMISSION;
+
     type Input = laravel::Result<Params<(String, RoleKey)>>;
     type Target = Self;
 
-    async fn authorize(actor: &UserPermissions, input: Self::Input) -> laravel::Result<Self> {
-        let manager = ManageRoles::authorize(actor, ()).await?;
+    fn authorize_target(
+        actor: &UserPermissions,
+        input: Self::Input,
+    ) -> impl Future<Output = laravel::Result<Self>> + Send {
+        std::future::ready(input.and_then(|Params((recipient, role))| {
+            let recipient_id = parse_ulid(&recipient).map_err(|_invalid_ulid| laravel::abort(404))?;
 
-        let Params((recipient, role)) = input?;
+            if !role.is_valid() {
+                return Err(laravel::abort(404));
+            }
 
-        let recipient_id = parse_ulid(&recipient).map_err(|_invalid_ulid| laravel::abort(404))?;
-
-        if !role.is_valid() {
-            return Err(laravel::abort(404));
-        }
-
-        Ok(Self {
-            actor_id: manager.actor_id,
-            recipient_id,
-            role,
-        })
+            Ok(Self {
+                actor_id: actor.id(),
+                recipient_id,
+                role,
+            })
+        }))
     }
 }

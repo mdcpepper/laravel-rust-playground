@@ -19,8 +19,7 @@ use crate::{
 /// holds. Assigning a role to an account requires `roles.grant`.
 ///
 /// Use [`Permissions::index`](super::Permissions::index) to discover the keys
-/// available for the `permissions` array. Managers may select any declared
-/// key, including `roles.manage`.
+/// available for the `permissions` array. Any declared key can be included, even `roles.manage` itself.
 pub(crate) struct Roles<U, S>(PhantomData<(U, S)>);
 
 impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, Service<R>> {
@@ -35,10 +34,10 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, Service<R>> {
     /// Returns `401` for guests or `403` without permission.
     /// Storage and permission decoding errors propagate.
     pub(crate) async fn index(
-        manager: AuthorizedUser<U, ManageRoles, R>,
+        actor: AuthorizedUser<U, ManageRoles, R>,
         service: Inject<Service<R>>,
     ) -> laravel::Result<Json<Vec<RoleResource>>> {
-        let roles = service.definitions(manager.permit()).await?;
+        let roles = service.definitions(actor.permit()).await?;
 
         Ok(Json(roles.into_iter().map(RoleResource::from).collect()))
     }
@@ -73,12 +72,12 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, Service<R>> {
     ///
     /// A storage failure rolls back the definition, permission mappings and grant rules.
     pub(crate) async fn store(
-        manager: AuthorizedUser<U, ManageRoles, R>,
+        actor: AuthorizedUser<U, ManageRoles, R>,
         service: Inject<Service<R>>,
         input: laravel::Result<Valid<RoleDefinition>>,
     ) -> laravel::Result<(StatusCode, Json<RoleResource>)> {
         let role = service
-            .create_role(manager.permit(), input.map(|Valid(role)| role))
+            .create_role(actor.permit(), input.map(|Valid(role)| role))
             .await?;
 
         Ok((StatusCode::CREATED, Json(role.into())))

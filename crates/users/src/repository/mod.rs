@@ -3,6 +3,10 @@
 pub(super) mod authentication;
 mod database;
 mod invitations;
+mod reservations;
+
+#[cfg(test)]
+use std::future;
 
 pub(super) use database::DatabaseUsersRepository;
 #[cfg(test)]
@@ -10,9 +14,8 @@ pub(super) use invitations::MockDatabaseInvitationRepository as MockInvitationRe
 pub(super) use invitations::{DatabaseInvitationRepository, InvitationRepository};
 
 use laravel::{db::AnyTransaction, str::Ulid};
-use roles::Permit;
 
-use crate::{ListUsers, NewAccount, UserData, UsersPage};
+use crate::{NewAccount, UserData, UsersPage, service::DirectoryRead};
 
 /// Creates and lists user accounts.
 pub trait UsersRepository: Send + Sync + 'static {
@@ -33,11 +36,7 @@ pub trait UsersRepository: Send + Sync + 'static {
     /// # Errors
     ///
     /// Returns a count error immediately. Row errors are yielded by the page.
-    fn list<'tx>(
-        &self,
-        permit: &Permit<ListUsers>,
-        tx: &'tx mut AnyTransaction<'_>,
-    ) -> impl Future<Output = laravel::Result<UsersPage<'tx>>> + Send;
+    fn list<'tx>(&self, read: DirectoryRead<'tx, '_>) -> impl Future<Output = laravel::Result<UsersPage<'tx>>> + Send;
 }
 
 #[cfg(test)]
@@ -61,14 +60,12 @@ impl UsersRepository for MockUsersRepository {
         _: Ulid,
         account: NewAccount,
     ) -> impl Future<Output = laravel::Result<UserData>> + Send {
-        std::future::ready(self.insert(account))
+        future::ready(self.insert(account))
     }
 
-    fn list<'tx>(
-        &self,
-        permit: &Permit<ListUsers>,
-        _: &'tx mut AnyTransaction<'_>,
-    ) -> impl Future<Output = laravel::Result<UsersPage<'tx>>> + Send {
-        std::future::ready(self.page(permit.query.page()))
+    fn list<'tx>(&self, read: DirectoryRead<'tx, '_>) -> impl Future<Output = laravel::Result<UsersPage<'tx>>> + Send {
+        let (_, page) = read.into_parts();
+
+        future::ready(self.page(page))
     }
 }

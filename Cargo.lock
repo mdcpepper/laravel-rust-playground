@@ -2929,6 +2929,7 @@ dependencies = [
  "mockall",
  "serde",
  "sqlx",
+ "tokio",
 ]
 
 [[package]]

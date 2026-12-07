@@ -3,7 +3,6 @@
 use std::future::ready;
 
 use laravel::{
-    auth::Authorizable,
     routing::Params,
     str::Ulid,
     validation::{Field, RuleError, Sometimes, ValidationRule},
@@ -82,8 +81,8 @@ impl RoleDefinition {
 /// [`EditRole`] checks the same `roles.manage` permission and binds the
 /// decision to a particular role key.
 ///
-/// A manager may change which permissions a role supplies. Assigning it to
-/// another account checks a second permission and that specific recipient.
+/// An account with `roles.manage` can change which permissions a role supplies.
+/// Assigning that role to another account requires `roles.grant` and a rule for the target role.
 /// The call below fails because `grant_role` expects `&Permit<GrantRoles>`
 /// and receives `&Permit<ManageRoles>`. Even an actor who holds both
 /// permissions must request a [grant permit](crate::Permit) for the recipient.
@@ -102,18 +101,18 @@ pub struct ManageRoles {
 }
 
 impl ManageRoles {
-    /// Full authority over role definitions, including roles the manager holds.
-    pub const PERMISSION: Permission = Permission::new("roles.manage");
+    /// Full authority over role definitions, including those assigned to the actor.
+    pub const PERMISSION: Permission = <Self as Policy>::PERMISSION;
 }
 
 impl Policy for ManageRoles {
+    const PERMISSION: Permission = Permission::new("roles.manage");
+
     type Input = ();
     type Target = Self;
 
-    async fn authorize(actor: &UserPermissions, (): ()) -> laravel::Result<Self> {
-        actor.authorize(RolePolicy::has_permission, Self::PERMISSION).await?;
-
-        Ok(Self { actor_id: actor.id() })
+    fn authorize_target(actor: &UserPermissions, (): ()) -> impl Future<Output = laravel::Result<Self>> + Send {
+        std::future::ready(Ok(Self { actor_id: actor.id() }))
     }
 }
 
@@ -127,8 +126,10 @@ impl Policy for ManageRoles {
 ///
 /// ```compile_fail,E0594
 /// # use roles::{EditRole, Permit, RoleKey};
-/// fn redirect(mut permit: Permit<EditRole>) {
-///     permit.role = RoleKey::new("another");
+/// async fn redirect(permit: &Permit<EditRole>) -> laravel::Result<()> {
+///     permit.target()?.role = RoleKey::new("another");
+///
+///     Ok(())
 /// }
 /// ```
 #[derive(Debug)]
@@ -141,22 +142,25 @@ pub struct EditRole {
 }
 
 impl Policy for EditRole {
+    const PERMISSION: Permission = ManageRoles::PERMISSION;
+
     type Input = laravel::Result<Params<RoleKey>>;
     type Target = Self;
 
-    async fn authorize(actor: &UserPermissions, input: Self::Input) -> laravel::Result<Self> {
-        let manager = ManageRoles::authorize(actor, ()).await?;
+    fn authorize_target(
+        actor: &UserPermissions,
+        input: Self::Input,
+    ) -> impl Future<Output = laravel::Result<Self>> + Send {
+        std::future::ready(input.and_then(|Params(role)| {
+            if !role.is_valid() {
+                return Err(laravel::abort(404));
+            }
 
-        let Params(role) = input?;
-
-        if !role.is_valid() {
-            return Err(laravel::abort(404));
-        }
-
-        Ok(Self {
-            actor_id: manager.actor_id,
-            role,
-        })
+            Ok(Self {
+                actor_id: actor.id(),
+                role,
+            })
+        }))
     }
 }
 

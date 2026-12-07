@@ -79,7 +79,7 @@ impl PermissionCatalog {
         self.0.iter().copied()
     }
 
-    /// Resolves a manager's selection to a sorted set of declared keys.
+    /// Resolves the role definition's permission selection to a sorted set of declared keys.
     ///
     /// # Errors
     ///

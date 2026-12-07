@@ -10,7 +10,7 @@ use roles::RolesServiceProvider;
 use users::{AccountPassword, ListUsers, User, UserFactory, UsersServiceProvider, configure_session_auth};
 
 mod actor;
-pub(super) use actor::acting_user;
+pub(super) use actor::with_actor;
 
 /// Boots the domain providers with database sessions and a test login route.
 pub(super) fn domain_app() -> Application {

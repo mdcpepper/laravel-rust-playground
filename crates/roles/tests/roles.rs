@@ -46,7 +46,7 @@ fn management_app() -> Application {
 }
 
 /// Gives an account only management authority through a host-defined role.
-async fn policy_manager() -> laravel::Result<TestAccount> {
+async fn account_with_role_management() -> laravel::Result<TestAccount> {
     let actor = TestAccount::persist().await?;
 
     db::table("permissions")
@@ -68,16 +68,16 @@ async fn policy_manager() -> laravel::Result<TestAccount> {
 
 /// Commits the supporting grants so a second connection can test their locks.
 #[db::seeder]
-async fn committed_manager() -> laravel::Result<()> {
-    policy_manager().await?;
+async fn seed_management_assignment() -> laravel::Result<()> {
+    account_with_role_management().await?;
     Ok(())
 }
 
-/// A minimal host with a manager visible to both database sessions.
+/// A minimal host with a committed `roles.manage` grant visible to both sessions.
 fn locking_app() -> Application {
     support::package_app(RolesServiceProvider::for_user::<TestAccount>())
         .with_config(|config, _| roles::Permission::new("reports.view").register(config))
-        .seed_once(committed_manager)
+        .seed_once(seed_management_assignment)
         .create()
 }
 
@@ -85,20 +85,20 @@ fn locking_app() -> Application {
 ///
 /// # Errors
 ///
-/// Returns a storage error or an error if the seeded manager is missing.
-async fn seeded_manager() -> laravel::Result<TestAccount> {
+/// Returns a storage error or an error if the seeded account is missing.
+async fn seeded_account() -> laravel::Result<TestAccount> {
     Ok(TestAccount {
         id: db::table("users")
             .value("id")
             .await?
-            .ok_or_else(|| laravel::Error::msg("missing seeded manager"))?,
+            .ok_or_else(|| laravel::Error::msg("missing seeded account"))?,
     })
 }
 
 /// A rename locks both grants even though neither grant is being modified.
 #[laravel::test(app = locking_app)]
 async fn policy_edits_hold_the_supporting_assignment_and_permission(app: Application) -> laravel::Result<()> {
-    let actor = seeded_manager().await?;
+    let actor = seeded_account().await?;
 
     app.patch("/api/roles/curators")
         .acting_as(&actor)
@@ -139,8 +139,8 @@ async fn assert_management_grant_locked() -> laravel::Result<()> {
 
 /// Discovery reflects provider declarations even if there are unrelated keys in storage.
 #[laravel::test(app = management_app)]
-async fn managers_discover_the_hosts_permissions(app: Application) -> laravel::Result<()> {
-    let actor = policy_manager().await?;
+async fn role_management_exposes_the_hosts_declared_permissions(app: Application) -> laravel::Result<()> {
+    let actor = account_with_role_management().await?;
 
     db::table("permissions")
         .insert(db::values! { key: "unregistered" })
@@ -164,29 +164,29 @@ async fn assign_role(account: &TestAccount, role: &str) -> laravel::Result<()> {
     Ok(())
 }
 
-/// Managers need grant authority to see choices, even when they can inspect the full catalog.
+/// Listing grantable roles requires `roles.grant` even when the account has `roles.manage`.
 #[laravel::test(app = management_app)]
-async fn grantable_roles_require_grant_permission_even_for_managers(app: Application) -> laravel::Result<()> {
-    let manager = policy_manager().await?;
+async fn grantable_roles_require_grant_permission_even_with_role_management(app: Application) -> laravel::Result<()> {
+    let actor = account_with_role_management().await?;
     let choices = "/api/roles/grantable";
 
-    app.get(choices).acting_as(&manager).await.assert_forbidden();
+    app.get(choices).acting_as(&actor).await.assert_forbidden();
 
     allow_role_grants("curators").await?;
 
     app.get(choices)
-        .acting_as(&manager)
+        .acting_as(&actor)
         .await
         .assert_ok()
         .assert_exact_json(json!([]));
 
     app.get("/api/roles")
-        .acting_as(&manager)
+        .acting_as(&actor)
         .await
         .assert_ok()
         .assert_json_count(1);
 
-    app.get("/api/permissions").acting_as(&manager).await.assert_ok();
+    app.get("/api/permissions").acting_as(&actor).await.assert_ok();
 
     Ok(())
 }
@@ -194,7 +194,7 @@ async fn grantable_roles_require_grant_permission_even_for_managers(app: Applica
 /// Overlapping assignments expose each direct choice once and only its effective onward grants.
 #[laravel::test(app = management_app)]
 async fn grantable_roles_show_direct_choices_and_their_current_powers(app: Application) -> laravel::Result<()> {
-    let manager = policy_manager().await?;
+    let actor = account_with_role_management().await?;
     let grantor = TestAccount::persist().await?;
     let choices = "/api/roles/grantable";
 
@@ -207,7 +207,7 @@ async fn grantable_roles_show_direct_choices_and_their_current_powers(app: Appli
         ("trainees", vec![], vec!["readers"]),
     ] {
         app.post("/api/roles")
-            .acting_as(&manager)
+            .acting_as(&actor)
             .json(json!({"key": key, "name": key, "permissions": permissions, "grantable_roles": targets}))
             .await
             .assert_status(201);
@@ -228,7 +228,7 @@ async fn grantable_roles_show_direct_choices_and_their_current_powers(app: Appli
     assign_role(&grantor, "agents").await?;
 
     app.patch("/api/roles/leads")
-        .acting_as(&manager)
+        .acting_as(&actor)
         .json(json!({"name":"Team leads", "permissions":["roles.grant","reports.view"], "grantable_roles":["readers","agents"]}))
         .await
         .assert_ok();
@@ -240,7 +240,7 @@ async fn grantable_roles_show_direct_choices_and_their_current_powers(app: Appli
     ]));
 
     app.patch("/api/roles/agents")
-        .acting_as(&manager)
+        .acting_as(&actor)
         .json(json!({"grantable_roles":[]}))
         .await
         .assert_ok();
@@ -265,17 +265,17 @@ async fn grantable_roles_show_direct_choices_and_their_current_powers(app: Appli
 
 /// The discovery URL is also a valid role's management URL for PATCH.
 #[laravel::test(app = management_app)]
-async fn managers_can_edit_a_role_keyed_grantable(app: Application) -> laravel::Result<()> {
-    let manager = policy_manager().await?;
+async fn a_role_keyed_grantable_can_be_edited(app: Application) -> laravel::Result<()> {
+    let actor = account_with_role_management().await?;
 
     app.post("/api/roles")
-        .acting_as(&manager)
+        .acting_as(&actor)
         .json(json!({"key":"grantable", "name":"Original", "permissions":[]}))
         .await
         .assert_status(201);
 
     app.patch("/api/roles/grantable")
-        .acting_as(&manager)
+        .acting_as(&actor)
         .json(json!({"name":"Renamed"}))
         .await
         .assert_ok()
@@ -284,10 +284,10 @@ async fn managers_can_edit_a_role_keyed_grantable(app: Application) -> laravel::
     Ok(())
 }
 
-/// Managers can delegate management in a new role without gaining assignment authority.
+/// A new role can include `roles.manage` even if its creator lacks `roles.grant`.
 #[laravel::test(app = management_app)]
-async fn managers_create_and_list_runtime_roles(app: Application) -> laravel::Result<()> {
-    let actor = policy_manager().await?;
+async fn role_management_allows_creating_and_listing_runtime_roles(app: Application) -> laravel::Result<()> {
+    let actor = account_with_role_management().await?;
 
     let definition = json!({
         "key": "Audit.team_7-west", "name": "Équipe d’audit",
@@ -339,8 +339,8 @@ async fn managers_create_and_list_runtime_roles(app: Application) -> laravel::Re
 
 /// Partial edits preserve omitted fields and can remove even the actor's own authority.
 #[laravel::test(app = management_app)]
-async fn managers_edit_their_own_role_without_changing_its_key(app: Application) -> laravel::Result<()> {
-    let actor = policy_manager().await?;
+async fn editing_an_assigned_role_preserves_its_key(app: Application) -> laravel::Result<()> {
+    let actor = account_with_role_management().await?;
 
     let url = "/api/roles/curators";
 
@@ -380,7 +380,7 @@ async fn managers_edit_their_own_role_without_changing_its_key(app: Application)
 /// Invalid patches leave both the role definition and its assignments intact.
 #[laravel::test(app = management_app)]
 async fn rejected_edits_preserve_the_original_policy(app: Application) -> laravel::Result<()> {
-    let actor = policy_manager().await?;
+    let actor = account_with_role_management().await?;
 
     app.patch("/api/roles/curators")
         .acting_as(&actor)
@@ -440,17 +440,17 @@ async fn rejected_edits_preserve_the_original_policy(app: Application) -> larave
 /// Role edits check management authority, then the route key, before validating the patch.
 #[laravel::test(app = management_app)]
 async fn malformed_role_edits_check_permission_before_the_key_and_body(app: Application) -> laravel::Result<()> {
-    let manager = policy_manager().await?;
+    let actor = account_with_role_management().await?;
     let member = TestAccount::persist().await?;
 
     let url = "/api/roles/-invalid";
     let patch = json!({"name": null});
 
     app.patch(url).acting_as(&member).json(&patch).await.assert_forbidden();
-    app.patch(url).acting_as(&manager).json(&patch).await.assert_not_found();
+    app.patch(url).acting_as(&actor).json(&patch).await.assert_not_found();
 
     app.get("/api/roles")
-        .acting_as(&manager)
+        .acting_as(&actor)
         .await
         .assert_ok()
         .assert_exact_json(json!([
@@ -463,7 +463,7 @@ async fn malformed_role_edits_check_permission_before_the_key_and_body(app: Appl
 /// A missing host migration causes a foreign key failure after the role write.
 #[laravel::test(app = management_app)]
 async fn failed_permission_writes_roll_back_the_whole_definition(app: Application) -> laravel::Result<()> {
-    let actor = policy_manager().await?;
+    let actor = account_with_role_management().await?;
 
     db::table("permissions")
         .filter(db::col("key").eq("reports.view"))
@@ -496,13 +496,13 @@ async fn failed_permission_writes_roll_back_the_whole_definition(app: Applicatio
     Ok(())
 }
 
-/// All management actions deny non-managers before disclosing field or target errors.
+/// All management actions require `roles.manage` before disclosing field or target errors.
 #[laravel::test(app = roles_app)]
 async fn management_requires_its_own_permission(app: Application) -> laravel::Result<()> {
     let actor = TestAccount::persist().await?;
 
-    assign_role(&actor, "manager").await?;
-    allow_role_grants("manager").await?;
+    assign_role(&actor, "coordinators").await?;
+    allow_role_grants("coordinators").await?;
 
     for url in ["/api/roles", "/api/permissions"] {
         app.get(url).acting_as(&actor).await.assert_forbidden();
@@ -514,7 +514,7 @@ async fn management_requires_its_own_permission(app: Application) -> laravel::Re
         .await
         .assert_forbidden();
 
-    for url in ["/api/roles/manager", "/api/roles/missing", "/api/roles/grantable"] {
+    for url in ["/api/roles/coordinators", "/api/roles/missing", "/api/roles/grantable"] {
         app.patch(url)
             .acting_as(&actor)
             .json(json!({"permissions":["*"]}))
@@ -531,7 +531,7 @@ async fn management_requires_its_own_permission(app: Application) -> laravel::Re
 /// Invalid definitions cannot reserve a key or introduce a new permission.
 #[laravel::test(app = management_app)]
 async fn invalid_role_definitions_report_field_errors(app: Application) -> laravel::Result<()> {
-    let actor = policy_manager().await?;
+    let actor = account_with_role_management().await?;
 
     db::table("permissions")
         .insert(db::values! { key: "undeclared" })
@@ -598,7 +598,7 @@ async fn granting_roles_requires_the_grant_permission(app: Application) -> larav
 
     let url = format!("/api/users/{}/roles", target.id);
 
-    let body = json!({ "role": "manager" });
+    let body = json!({ "role": "coordinators" });
 
     let actor = TestAccount::persist().await?;
 
@@ -614,7 +614,7 @@ async fn granting_roles_requires_the_grant_permission(app: Application) -> larav
 
     app.post(&url).acting_as(&actor).json(&body).await.assert_forbidden();
 
-    assign_role(&actor, "manager").await?;
+    assign_role(&actor, "coordinators").await?;
 
     app.post(&url).acting_as(&actor).json(&body).await.assert_forbidden();
 
@@ -647,7 +647,7 @@ async fn a_custom_role_with_grant_permission_can_assign_roles(app: Application) 
         .insert(db::values! { key: "night-auditor", name: "night-auditor" })
         .await?;
 
-    for role in ["reviewers", "manager", "night-auditor"] {
+    for role in ["reviewers", "coordinators", "night-auditor"] {
         db::table("role_grant_rules")
             .insert(db::values! {source: "delegates", target: role})
             .await?;
@@ -684,7 +684,7 @@ async fn a_custom_role_with_grant_permission_can_assign_roles(app: Application) 
 /// A grantor needs a direct edge from the same role that supplies assignment authority.
 #[laravel::test(app = management_app)]
 async fn only_direct_rules_on_an_authorizing_role_allow_assignments(app: Application) -> laravel::Result<()> {
-    let manager = policy_manager().await?;
+    let actor = account_with_role_management().await?;
     let grantor = TestAccount::persist().await?;
     let first = TestAccount::persist().await?;
     let second = TestAccount::persist().await?;
@@ -696,7 +696,7 @@ async fn only_direct_rules_on_an_authorizing_role_allow_assignments(app: Applica
         ("trainees", vec![], vec!["readers"]),
     ] {
         app.post("/api/roles")
-            .acting_as(&manager)
+            .acting_as(&actor)
             .json(json!({"key":key,"name":key,"permissions":permissions,"grantable_roles":targets}))
             .await
             .assert_status(201);
@@ -716,7 +716,7 @@ async fn only_direct_rules_on_an_authorizing_role_allow_assignments(app: Applica
         .await;
 
     app.patch("/api/roles/leads")
-        .acting_as(&manager)
+        .acting_as(&actor)
         .json(json!({"name":"Team leads","grantable_roles":["agents","leads","readers"]}))
         .await
         .assert_ok();
@@ -737,7 +737,7 @@ async fn only_direct_rules_on_an_authorizing_role_allow_assignments(app: Applica
         .assert_forbidden();
 
     app.patch("/api/roles/agents")
-        .acting_as(&manager)
+        .acting_as(&actor)
         .json(json!({"grantable_roles":[]}))
         .await
         .assert_ok();
@@ -753,30 +753,30 @@ async fn only_direct_rules_on_an_authorizing_role_allow_assignments(app: Applica
     Ok(())
 }
 
-/// Manager authority is scoped to accounts other than the actor.
+/// A grantor can only assign roles to another account.
 #[laravel::test(app = roles_app)]
-async fn managers_cannot_grant_roles_to_themselves(app: Application) -> laravel::Result<()> {
-    let manager = TestAccount::persist().await?;
+async fn grantors_cannot_grant_roles_to_themselves(app: Application) -> laravel::Result<()> {
+    let grantor = TestAccount::persist().await?;
 
-    allow_role_grants("manager").await?;
+    allow_role_grants("coordinators").await?;
 
-    assign_role(&manager, "manager").await?;
+    assign_role(&grantor, "coordinators").await?;
 
-    let url = format!("/api/users/{}/roles", manager.id);
+    let url = format!("/api/users/{}/roles", grantor.id);
 
     app.post(&url)
-        .acting_as(&manager)
+        .acting_as(&grantor)
         .json(json!({}))
         .await
         .assert_forbidden();
 
     app.post(&url)
-        .acting_as(&manager)
+        .acting_as(&grantor)
         .json(json!({ "role": "reviewers" }))
         .await
         .assert_forbidden();
 
-    app.assert_database_missing("user_roles", json!({ "user_id": manager.id, "role": "reviewers" }))
+    app.assert_database_missing("user_roles", json!({ "user_id": grantor.id, "role": "reviewers" }))
         .await;
 
     Ok(())
@@ -785,11 +785,11 @@ async fn managers_cannot_grant_roles_to_themselves(app: Application) -> laravel:
 /// Invalid grants report the offending field or the missing recipient without storing a role.
 #[laravel::test(app = roles_app)]
 async fn grants_require_a_known_role_and_existing_recipient(app: Application) -> laravel::Result<()> {
-    let manager = TestAccount::persist().await?;
+    let grantor = TestAccount::persist().await?;
 
-    allow_role_grants("manager").await?;
+    allow_role_grants("coordinators").await?;
 
-    assign_role(&manager, "manager").await?;
+    assign_role(&grantor, "coordinators").await?;
 
     let target = TestAccount::persist().await?;
 
@@ -801,7 +801,7 @@ async fn grants_require_a_known_role_and_existing_recipient(app: Application) ->
         json!({}),
     ] {
         app.post(&url)
-            .acting_as(&manager)
+            .acting_as(&grantor)
             .json(invalid)
             .await
             .assert_status(422)
@@ -812,7 +812,7 @@ async fn grants_require_a_known_role_and_existing_recipient(app: Application) ->
 
     for missing_recipient in [url.as_str(), "/api/users/42/roles"] {
         app.post(missing_recipient)
-            .acting_as(&manager)
+            .acting_as(&grantor)
             .json(json!({ "role": "reviewers" }))
             .await
             .assert_not_found();

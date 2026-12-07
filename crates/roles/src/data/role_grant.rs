@@ -11,7 +11,7 @@ use laravel::{
 
 use kernel::parse_ulid;
 
-use crate::{Permission, Permit, Policy, RoleKey, RolePolicy, UserPermissions};
+use crate::{Permission, Policy, RoleKey, RolePolicy, UserPermissions};
 
 /// The assignment returned after granting a role to an account.
 #[derive(Debug)]
@@ -51,26 +51,28 @@ pub struct RoleGrantData {
 ///
 /// A `GrantRoles` value holds two IDs. Wrapping those IDs in a permit by
 /// hand would skip the permission and self-grant checks. Rust rejects the
-/// struct literal because [`Permit`]'s fields are private.
+/// struct literal because [`Permit`](crate::Permit)'s fields are private.
 /// Call `actor.permit::<GrantRoles>(Ok(Params(recipient))).await?` to have
 /// the policy check both accounts.
 ///
 /// ```compile_fail,E0451
 /// # use roles::{GrantRoles, Permit};
-/// fn forge(approved: GrantRoles) -> Permit<GrantRoles> {
-///     Permit { approved, requirement: std::marker::PhantomData }
+/// fn redirect(old: Permit<GrantRoles>, approved: GrantRoles) -> Permit<GrantRoles> {
+///     Permit { approved, ..old }
 /// }
 /// ```
 ///
 /// The following assignment would redirect a grant to the actor after the
 /// policy had approved a different recipient. Even a `mut` permit gives
-/// only a shared reference to the target through `Deref`. To grant to a
+/// only a shared reference through its request-checked `target()` method. To grant to a
 /// different account, request a permit for that recipient.
 ///
 /// ```compile_fail,E0594
 /// # use roles::{GrantRoles, Permit};
-/// fn redirect(mut permit: Permit<GrantRoles>) {
-///     permit.recipient_id = permit.actor_id;
+/// async fn redirect(permit: &Permit<GrantRoles>) -> laravel::Result<()> {
+///     let target = permit.target()?;
+///     target.recipient_id = target.actor_id;
+///     Ok(())
 /// }
 /// ```
 #[derive(Debug)]
@@ -84,7 +86,7 @@ pub struct GrantRoles {
 
 impl GrantRoles {
     /// The permission required to assign roles to another account.
-    pub const PERMISSION: Permission = Permission::new("roles.grant");
+    pub const PERMISSION: Permission = <Self as Policy>::PERMISSION;
 }
 
 /// The requested recipient or a route error to report after checking grant permission.
@@ -110,16 +112,12 @@ impl<S: Send + Sync> FromRequestParts<S> for GrantRecipient {
 }
 
 impl Policy for GrantRoles {
+    const PERMISSION: Permission = Permission::new("roles.grant");
+
     type Input = GrantRecipient;
     type Target = Self;
 
-    async fn authorize(actor: &UserPermissions, GrantRecipient(input): Self::Input) -> laravel::Result<Self> {
-        if input.is_err() {
-            actor
-                .authorize(RolePolicy::has_permission, GrantRoles::PERMISSION)
-                .await?;
-        }
-
+    async fn authorize_target(actor: &UserPermissions, GrantRecipient(input): Self::Input) -> laravel::Result<Self> {
         let recipient_id = input?;
 
         actor.authorize(RolePolicy::grant, recipient_id).await?;
@@ -131,26 +129,12 @@ impl Policy for GrantRoles {
     }
 }
 
-impl Permit<GrantRoles> {
-    /// Issues a grant permit after checking the domain recipient or its deferred input error.
-    ///
-    /// # Errors
-    ///
-    /// Returns a policy denial or invalid recipient error.
-    pub(crate) async fn for_recipient(
-        actor: &UserPermissions,
-        recipient: laravel::Result<Ulid>,
-    ) -> laravel::Result<Self> {
-        Self::issue(actor, GrantRecipient(recipient)).await
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use laravel::{http::StatusCode, routing::Params, testing::prelude::*};
 
     use crate::{
-        permit::Actor,
+        permit::{Actor, RequestScope},
         repository::MockRolesRepository,
         service::Service,
         testing::{TestAccount, VIEW_REPORTS, mock_roles_app},
@@ -163,37 +147,41 @@ mod tests {
     async fn grant_permits_require_current_permission_and_a_different_recipient(
         app: Application,
     ) -> laravel::Result<()> {
-        let actor = Actor::<_, MockRolesRepository>::new(TestAccount::new());
-        let actor_id = actor.user().id;
+        RequestScope::run(async {
+            let actor = Actor::<_, MockRolesRepository>::new(TestAccount::new())?;
+            let actor_id = actor.user().id;
 
-        let recipient = TestAccount::new().id;
+            let recipient = TestAccount::new().id;
 
-        let mut repository = MockRolesRepository::new();
+            let mut repository = MockRolesRepository::new();
 
-        repository
-            .expect_permissions()
-            .withf(move |_, id| *id == actor_id)
-            .times(2)
-            .returning(|_, _| Ok(vec![GrantRoles::PERMISSION]));
+            repository
+                .expect_permissions()
+                .withf(move |_, id| *id == actor_id)
+                .times(2)
+                .returning(|_, _| Ok(vec![GrantRoles::PERMISSION]));
 
-        repository
-            .expect_permissions()
-            .withf(move |_, id| *id == actor_id)
-            .once()
-            .returning(|_, _| Ok(vec![VIEW_REPORTS]));
+            repository
+                .expect_permissions()
+                .withf(move |_, id| *id == actor_id)
+                .once()
+                .returning(|_, _| Ok(vec![VIEW_REPORTS]));
 
-        app.swap(Service { repository });
+            app.swap(Service { repository });
 
-        let permit = actor.permit::<GrantRoles>(Ok(Params(recipient))).await?;
+            let permit = actor.permit::<GrantRoles>(Ok(Params(recipient))).await?;
 
-        assert_eq!((permit.actor_id, permit.recipient_id), (actor_id, recipient));
+            let target = permit.target()?;
+            assert_eq!((target.actor_id, target.recipient_id), (actor_id, recipient));
 
-        for target in [actor_id, recipient] {
-            let denied = actor.permit::<GrantRoles>(Ok(Params(target))).await;
+            for target in [actor_id, recipient] {
+                let denied = actor.permit::<GrantRoles>(Ok(Params(target))).await;
 
-            assert_eq!(denied.err().map(|e| e.status()), Some(StatusCode::FORBIDDEN));
-        }
+                assert_eq!(denied.err().map(|e| e.status()), Some(StatusCode::FORBIDDEN));
+            }
 
-        Ok(())
+            Ok(())
+        })
+        .await
     }
 }

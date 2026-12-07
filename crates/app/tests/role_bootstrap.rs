@@ -116,9 +116,9 @@ async fn bootstrap_rejects_malformed_account_ids(app: Application) -> laravel::R
     Ok(())
 }
 
-/// A manager can deliberately change their own policy, lose management and recover with a fresh key.
+/// An account that removes its own `roles.manage` permission can recover access through bootstrap.
 #[laravel::test]
-async fn recovery_preserves_the_former_managers_policy_and_assignment(app: Application) -> laravel::Result<()> {
+async fn recovery_preserves_the_original_role_and_assignment(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
 
     let id = user.id.to_string();

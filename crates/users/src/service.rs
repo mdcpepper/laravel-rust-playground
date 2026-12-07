@@ -48,6 +48,23 @@ pub struct Service<R, I> {
     invitations: I,
 }
 
+/// Approved directory page and the transaction that rechecked its reader's permission.
+#[derive(Debug)]
+pub struct DirectoryRead<'tx, 'conn> {
+    /// Transaction that opened the read.
+    tx: &'tx mut AnyTransaction<'conn>,
+
+    /// Approved page number after clamping.
+    page: u64,
+}
+
+impl<'tx, 'conn> DirectoryRead<'tx, 'conn> {
+    /// Gives storage the approved query and its transaction.
+    pub(crate) fn into_parts(self) -> (&'tx mut AnyTransaction<'conn>, u64) {
+        (self.tx, self.page)
+    }
+}
+
 /// Fields required to reserve a new account for an invitation.
 #[derive(Validate)]
 struct InvitationDetails {
@@ -140,12 +157,8 @@ impl<R: UsersRepository, I: InvitationRepository> Service<R, I> {
         name: UserName,
         email: UserEmail,
     ) -> laravel::Result<UserData> {
-        let inviter_id = **permit;
-
         db::transaction(async |tx| {
-            if !InviteUsers::PERMISSION.lock_in(tx, inviter_id).await? {
-                return Err(laravel::abort(403));
-            }
+            let inviter_id = *permit.lock_in(tx).await?;
 
             let details = InvitationDetails {
                 name: name.as_str().trim().into(),
@@ -179,14 +192,7 @@ impl<R: UsersRepository, I: InvitationRepository> Service<R, I> {
     /// Returns 403 if the actor has lost invitation authority or another inviter owns the
     /// reservation, 404 if it is no longer pending and live, or a storage error.
     pub async fn cancel_invitation(&self, permit: &Permit<CancelInvitation>) -> laravel::Result<()> {
-        db::transaction(async |tx| {
-            if !InviteUsers::PERMISSION.lock_in(tx, permit.inviter_id).await? {
-                return Err(laravel::abort(403));
-            }
-
-            self.invitations.cancel(tx, permit).await
-        })
-        .await
+        db::transaction(async |tx| self.invitations.cancel(tx, permit).await).await
     }
 
     /// Activates the pending account using the code sent to its original email.
@@ -253,6 +259,9 @@ impl<R: UsersRepository, I: InvitationRepository> Service<R, I> {
     ///
     /// Rechecks `users.list` in the caller's transaction before counting.
     /// An open [page](UsersPage) can finish after revocation.
+    /// Other consumers of the account directory use this same operation.
+    /// This boundary protects Rust service calls. Code with database credentials
+    /// can still issue independent SQL under its database role's privileges.
     ///
     /// ```no_run
     /// # use laravel::db::AnyTransaction;
@@ -308,9 +317,9 @@ impl<R: UsersRepository, I: InvitationRepository> Service<R, I> {
         permit: &Permit<ListUsers>,
         tx: &'tx mut AnyTransaction<'_>,
     ) -> laravel::Result<UsersPage<'tx>> {
-        ListUsers::PERMISSION.require_in(tx, permit.actor_id).await?;
+        let page = permit.require_in(tx).await?.query.page();
 
-        self.repository.list(permit, tx).await
+        self.repository.list(DirectoryRead { tx, page }).await
     }
 }
 
@@ -348,8 +357,8 @@ mod tests {
             DatabaseInvitationRepository, DatabaseUsersRepository, MockInvitationRepository, MockUsersRepository,
         },
         testing::{
-            MockAccounts, MockInvitations, acting_user, assign_reader, mock_accounts_app, mock_invitations_app,
-            users_app,
+            MockAccounts, MockInvitations, assign_reader, mock_accounts_app, mock_invitations_app, users_app,
+            with_actor,
         },
     };
 
@@ -421,50 +430,53 @@ mod tests {
 
         app.freeze_second();
 
-        let permit = acting_user(&app, &inviter).await?.permit::<InviteUsers>(()).await?;
+        with_actor(&app, &inviter, async move |app, actor| {
+            let permit = actor.permit::<InviteUsers>(()).await?;
 
-        let original = UsersService::default()
-            .invite(&permit, "Original".into(), "blocked@example.test".into())
-            .await?;
+            let original = UsersService::default()
+                .invite(&permit, "Original".into(), "blocked@example.test".into())
+                .await?;
 
-        app.travel(48.hours());
+            app.travel(48.hours());
 
-        let failure = "Invitation storage unavailable";
+            let failure = "Invitation storage unavailable";
 
-        let mut invitations = MockInvitationRepository::new();
+            let mut invitations = MockInvitationRepository::new();
 
-        invitations
-            .expect_issue()
-            .once()
-            .return_once(move |_, _, _, _, _| Err(laravel::Error::msg(failure)));
+            invitations
+                .expect_issue()
+                .once()
+                .return_once(move |_, _, _, _, _| Err(laravel::Error::msg(failure)));
 
-        app.swap(Service {
-            repository: DatabaseUsersRepository,
-            invitations,
-        });
+            app.swap(Service {
+                repository: DatabaseUsersRepository,
+                invitations,
+            });
 
-        app.post(route!(Invitations::<MockInvitations>::store)?)
-            .acting_as(&inviter)
-            .json(json!({ "name": "Blocked", "email": "blocked@example.test" }))
-            .await
-            .assert_status(500)
-            .assert_json_path("message", failure);
+            app.post(route!(Invitations::<MockInvitations>::store)?)
+                .acting_as(actor.user())
+                .json(json!({ "name": "Blocked", "email": "blocked@example.test" }))
+                .await
+                .assert_status(500)
+                .assert_json_path("message", failure);
 
-        app.assert_database_count("users", 2).await;
+            app.assert_database_count("users", 2).await;
 
-        app.assert_database_has("users", json!({"id": original.id, "name": "Original"}))
+            app.assert_database_has("users", json!({"id": original.id, "name": "Original"}))
+                .await;
+
+            app.assert_database_count("user_roles", 1).await;
+            app.assert_database_count("invitations", 1).await;
+
+            app.assert_database_has(
+                "invitations",
+                json!({"user_id": original.id, "email": "blocked@example.test"}),
+            )
             .await;
 
-        app.assert_database_count("user_roles", 1).await;
-        app.assert_database_count("invitations", 1).await;
-
-        app.assert_database_has(
-            "invitations",
-            json!({"user_id": original.id, "email": "blocked@example.test"}),
-        )
-        .await;
-
-        Ok(())
+            Ok(())
+        })
+        .await
     }
 
     /// A storage failure during acceptance propagates to the guest.
@@ -503,75 +515,81 @@ mod tests {
 
         assign_reader(&reader).await?;
 
-        let permit = acting_user(&app, &reader)
-            .await?
-            .permit::<ListUsers>(ListUsers { page: 2 })
-            .await?;
+        with_actor(&app, &reader, async move |app, actor| {
+            let permit = actor.permit::<ListUsers>(ListUsers { page: 2 }).await?;
 
-        let mut users = User::factory().count(16).create().await?;
+            let mut users = User::factory().count(16).create().await?;
 
-        users.push(reader);
-        users.sort_by_key(|user| user.id);
+            users.push(actor.user().clone());
+            users.sort_by_key(|user| user.id);
 
-        let service = app.resolve::<UsersService>().await;
+            let service = app.resolve::<UsersService>().await;
 
-        let mut tx = db::begin().await?;
-        let mut page = service.list_users(&permit, &mut tx).await?;
+            let mut tx = db::begin().await?;
+            let mut page = service.list_users(&permit, &mut tx).await?;
 
-        assert_eq!(page.current_page(), 2);
-        assert_eq!(page.per_page(), 15);
-        assert_eq!(page.total(), 17);
+            assert_eq!(page.current_page(), 2);
+            assert_eq!(page.per_page(), 15);
+            assert_eq!(page.total(), 17);
 
-        let mut accounts = Vec::new();
+            let mut accounts = Vec::new();
 
-        while let Some(user) = page.try_next().await? {
-            accounts.push((user.id, String::from(user.name), String::from(user.email)));
-        }
+            while let Some(user) = page.try_next().await? {
+                accounts.push((user.id, String::from(user.name), String::from(user.email)));
+            }
 
-        let expected: Vec<_> = users
-            .into_iter()
-            .skip(15)
-            .map(|user| (user.id, user.name, user.email))
-            .collect();
+            let expected: Vec<_> = users
+                .into_iter()
+                .skip(15)
+                .map(|user| (user.id, user.name, user.email))
+                .collect();
 
-        assert_eq!(accounts, expected);
+            assert_eq!(accounts, expected);
 
-        Ok(())
+            Ok(())
+        })
+        .await
     }
 
     /// Reads a caller's uncommitted account, then checks it disappears on rollback.
     #[laravel::test(app = users_app)]
     async fn list_users_counts_and_reads_in_the_callers_transaction(app: Application) -> laravel::Result<()> {
-        let service = app.resolve::<UsersService>().await;
-
         let mut tx = db::default_connection()?.outside_transaction().begin().await?;
 
-        let (user, permit) = tx
+        let reader = tx
             .scope(async |_| {
-                let user = User::factory().create().await?;
+                let reader = User::factory().create().await?;
 
-                assign_reader(&user).await?;
+                assign_reader(&reader).await?;
 
-                let permit = acting_user(&app, &user)
-                    .await?
-                    .permit::<ListUsers>(ListUsers { page: 1 })
-                    .await?;
-
-                Ok((user, permit))
+                Ok(reader)
             })
             .await?;
 
-        let page = service.list_users(&permit, &mut tx).await?;
-        assert_eq!(page.total(), 1);
+        with_actor(&app, &reader, async move |app, actor| {
+            let service = app.resolve::<UsersService>().await;
 
-        let ids: Vec<_> = page.map_ok(|user| user.id).try_collect().await?;
-        assert_eq!(ids, [user.id]);
+            tx.scope(async |tx| {
+                let permit = actor.permit::<ListUsers>(ListUsers { page: 1 }).await?;
+                let page = service.list_users(&permit, tx).await?;
 
-        tx.rollback().await?;
+                assert_eq!(page.total(), 1);
 
-        app.assert_model_missing(&user).await;
+                let ids: Vec<_> = page.map_ok(|user| user.id).try_collect().await?;
 
-        Ok(())
+                assert_eq!(ids, [actor.user().id]);
+
+                Ok(())
+            })
+            .await?;
+
+            tx.rollback().await?;
+
+            app.assert_model_missing(actor.user()).await;
+
+            Ok(())
+        })
+        .await
     }
 
     /// Replaces an account after opening the page and expects the stream to yield its replacement.
@@ -583,33 +601,33 @@ mod tests {
 
         let reader_id = reader.id;
 
-        let permit = acting_user(&app, &reader)
-            .await?
-            .permit::<ListUsers>(ListUsers { page: 1 })
-            .await?;
+        with_actor(&app, &reader, async move |app, actor| {
+            let permit = actor.permit::<ListUsers>(ListUsers { page: 1 }).await?;
 
-        let original = User::factory().create().await?;
+            let original = User::factory().create().await?;
 
-        let service = app.resolve::<UsersService>().await;
+            let service = app.resolve::<UsersService>().await;
 
-        db::transaction(async |tx| {
-            let page = service.list_users(&permit, tx).await?;
+            db::transaction(async |tx| {
+                let page = service.list_users(&permit, tx).await?;
 
-            assert_eq!(page.total(), 2);
+                assert_eq!(page.total(), 2);
 
-            original.delete().await?;
+                original.delete().await?;
 
-            let replacement = User::factory().create().await?;
+                let replacement = User::factory().create().await?;
 
-            let mut expected = [reader_id, replacement.id];
+                let mut expected = [reader_id, replacement.id];
 
-            expected.sort_unstable();
+                expected.sort_unstable();
 
-            let ids: Vec<_> = page.map_ok(|user| user.id).try_collect().await?;
+                let ids: Vec<_> = page.map_ok(|user| user.id).try_collect().await?;
 
-            assert_eq!(ids, expected);
+                assert_eq!(ids, expected);
 
-            Ok(())
+                Ok(())
+            })
+            .await
         })
         .await
     }
@@ -621,30 +639,32 @@ mod tests {
 
         assign_reader(&user).await?;
 
-        let actor = acting_user(&app, &user).await?;
-        let service = app.resolve::<UsersService>().await;
+        with_actor(&app, &user, async move |app, actor| {
+            let service = app.resolve::<UsersService>().await;
 
-        let first_page = actor.permit::<ListUsers>(ListUsers { page: 0 }).await?;
-        let past_end_permit = actor.permit::<ListUsers>(ListUsers { page: u64::MAX }).await?;
+            let first_page = actor.permit::<ListUsers>(ListUsers { page: 0 }).await?;
+            let past_end_permit = actor.permit::<ListUsers>(ListUsers { page: u64::MAX }).await?;
 
-        let mut tx = db::begin().await?;
-        let mut first = service.list_users(&first_page, &mut tx).await?;
+            let mut tx = db::begin().await?;
+            let mut first = service.list_users(&first_page, &mut tx).await?;
 
-        assert_eq!(first.current_page(), 1);
-        assert_eq!(first.try_next().await?.map(|row| row.id), Some(user.id));
+            assert_eq!(first.current_page(), 1);
+            assert_eq!(first.try_next().await?.map(|row| row.id), Some(actor.user().id));
 
-        drop(first);
+            drop(first);
 
-        let mut past_end = service.list_users(&past_end_permit, &mut tx).await?;
+            let mut past_end = service.list_users(&past_end_permit, &mut tx).await?;
 
-        assert_eq!(past_end.current_page(), u64::from(u32::MAX));
-        assert_eq!(past_end.total(), 1);
+            assert_eq!(past_end.current_page(), u64::from(u32::MAX));
+            assert_eq!(past_end.total(), 1);
 
-        assert!(
-            past_end.try_next().await?.is_none(),
-            "expected an empty page past the end"
-        );
+            assert!(
+                past_end.try_next().await?.is_none(),
+                "expected an empty page past the end"
+            );
 
-        Ok(())
+            Ok(())
+        })
+        .await
     }
 }

@@ -4,7 +4,7 @@ use laravel::{db::Transaction, str::Ulid};
 use sqlx::Postgres;
 
 use super::super::permissions;
-use crate::{GrantRoles, Permit, RoleGrantData, RoleKey, UserPermissions, data::RoleDefinition};
+use crate::{GrantRecipient, GrantRoles, RoleGrantData, RoleKey, UserPermissions, data::RoleDefinition};
 
 /// Returns the direct targets the actor can grant and each target's effective powers.
 ///
@@ -55,20 +55,26 @@ async fn authorize_grant<'tx, 'conn>(
         permissions: permissions::for_account(tx, actor_id).await?,
     };
 
-    let permit = Permit::<GrantRoles>::for_recipient(&actor, recipient).await?;
+    let target = actor.authorize_target::<GrantRoles>(GrantRecipient(recipient)).await?;
 
-    if !super::lock_recipient(tx, permit.recipient_id).await? {
+    if !super::lock_recipient(tx, target.recipient_id).await? {
         return Err(laravel::abort(404));
     }
 
     Ok(LockedGrant {
         tx,
         actor_id,
-        recipient_id: permit.recipient_id,
+        recipient_id: target.recipient_id,
     })
 }
 
 /// A grant for a locked recipient, awaiting authorization for the specific role.
+///
+/// Once the recipient is locked, the only choice left for the caller is
+/// which role to assign. [`insert_role`](Self::insert_role) takes that key
+/// and uses the transaction and recipient held here. This prevents a caller
+/// from checking one recipient and writing to another, or opening a second
+/// transaction that lacks the lock.
 struct LockedGrant<'tx, 'conn> {
     /// Transaction holding the recipient lock.
     tx: &'tx mut Transaction<'conn, Postgres>,
@@ -143,6 +149,7 @@ async fn lock_grant_path(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Permit;
     use laravel::db::AnyTransaction;
 
     /// A second matching implementation makes type inference fail if the function accepts these arguments.

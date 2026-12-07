@@ -14,9 +14,10 @@ use laravel::{
 };
 use sqlx::types::time::PrimitiveDateTime;
 
-use super::database::{release_pending_reservation, timestamp};
+use super::{database::timestamp, reservations::LockedCancellation};
 
 use crate::{CancelInvitation, invitations::Delivery};
+use roles::Permit;
 
 /// Storage for invitation acceptance and delivery.
 pub trait InvitationRepository: Send + Sync + 'static {
@@ -43,7 +44,7 @@ pub trait InvitationRepository: Send + Sync + 'static {
     fn cancel(
         &self,
         tx: &mut AnyTransaction<'_>,
-        target: &CancelInvitation,
+        permit: &Permit<CancelInvitation>,
     ) -> impl Future<Output = laravel::Result<()>> + Send;
 
     /// Finds the original inviter for a live code, if still present.
@@ -131,25 +132,12 @@ impl InvitationRepository for DatabaseInvitationRepository {
         Ok(())
     }
 
-    async fn cancel<'conn>(&self, tx: &mut AnyTransaction<'conn>, target: &CancelInvitation) -> laravel::Result<()> {
-        let id = target.invitation_id.to_string();
-
-        let mut connection = postgres_transaction(tx)?.native().await?;
-
-        let invitation = sqlx::query_file!("database/queries/lock_invitation_for_cancellation.sql", &id)
-            .fetch_optional(&mut *connection)
-            .await?
-            .ok_or_else(|| laravel::abort(404))?;
-
-        if invitation.expires_at <= timestamp(laravel::now().timestamp())? {
-            return Err(laravel::abort(404));
-        }
-
-        if invitation.inviter_id.as_deref() != Some(target.inviter_id.to_string().as_str()) {
-            return Err(laravel::abort(403));
-        }
-
-        release_pending_reservation(&mut connection, &id).await
+    async fn cancel<'conn>(
+        &self,
+        tx: &mut AnyTransaction<'conn>,
+        permit: &Permit<CancelInvitation>,
+    ) -> laravel::Result<()> {
+        LockedCancellation::authorize(tx, permit).await?.cancel().await
     }
 
     async fn find_inviter<'conn>(

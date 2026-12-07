@@ -50,7 +50,7 @@ impl RolesRepository for DatabaseRolesRepository {
         permit: &Permit<ManageRoles>,
         role: laravel::Result<RoleDefinition>,
     ) -> laravel::Result<RoleDefinition> {
-        definitions::create_as_manager(postgres_transaction(tx)?, permit, role).await
+        definitions::create_with_permit(postgres_transaction(tx)?, permit, role).await
     }
 
     async fn edit<'conn>(

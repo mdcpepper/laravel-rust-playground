@@ -11,7 +11,7 @@ use crate::{
     ManageRoles, PermissionCatalog, http::authorized::AuthorizedUser, repository::RolesRepository, service::Service,
 };
 
-/// The host's permission catalog, visible to role managers.
+/// The host's permission catalog, visible to accounts with `roles.manage`.
 pub(crate) struct Permissions<U, S>(PhantomData<(U, S)>);
 
 impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Permissions<U, Service<R>> {

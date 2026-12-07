@@ -12,22 +12,23 @@ mod login;
 use invite_fixtures::{assign_role, inviter};
 use login::app_with_login;
 
-/// A manager's session keeps its remaining sources of permission and loses access after the last removal.
+/// The session retains `roles.manage` until the account revokes its last supporting assignment.
 #[laravel::test(app = app_with_login)]
 async fn self_revocation_updates_the_existing_session(app: Application) -> laravel::Result<()> {
-    let manager = User::factory().create().email("manager@example.com").await?;
+    let actor = User::factory().create().await?;
 
-    assign_role(&manager, "first", &[ManageRoles::PERMISSION]).await?;
-    assign_role(&manager, "second", &[ManageRoles::PERMISSION]).await?;
+    assign_role(&actor, "first", &[ManageRoles::PERMISSION]).await?;
+    assign_role(&actor, "second", &[ManageRoles::PERMISSION]).await?;
 
     let login = app
         .post("/test/login")
-        .json(json!({"email":manager.email, "password":UserFactory::PASSWORD}))
+        .json(json!({"email":actor.email, "password":UserFactory::PASSWORD}))
         .await;
+
     login.assert_ok();
 
-    let first = format!("/api/users/{}/roles/first", manager.id);
-    let second = format!("/api/users/{}/roles/second", manager.id);
+    let first = format!("/api/users/{}/roles/first", actor.id);
+    let second = format!("/api/users/{}/roles/second", actor.id);
 
     app.delete(&first).await.assert_unauthorized();
 
@@ -37,7 +38,7 @@ async fn self_revocation_updates_the_existing_session(app: Application) -> larav
         .await
         .assert_status(419);
 
-    app.assert_database_has("user_roles", json!({"user_id":manager.id, "role":"first"}))
+    app.assert_database_has("user_roles", json!({"user_id":actor.id, "role":"first"}))
         .await;
 
     app.delete(&first).with_cookies_from(&login).await.assert_no_content();
@@ -51,7 +52,7 @@ async fn self_revocation_updates_the_existing_session(app: Application) -> larav
         .with_cookies_from(&login)
         .await
         .assert_forbidden()
-        .assert_authenticated_as(&manager);
+        .assert_authenticated_as(&actor);
 
     app.assert_database_empty("user_roles").await;
 
@@ -62,9 +63,9 @@ async fn self_revocation_updates_the_existing_session(app: Application) -> larav
 #[laravel::test]
 async fn revocation_preserves_a_pending_invitation(app: Application) -> laravel::Result<()> {
     let inviter = inviter().await?;
-    let manager = User::factory().create().await?;
+    let actor = User::factory().create().await?;
 
-    assign_role(&manager, "curators", &[ManageRoles::PERMISSION]).await?;
+    assign_role(&actor, "curators", &[ManageRoles::PERMISSION]).await?;
 
     let email = "pending@example.test";
 
@@ -77,7 +78,7 @@ async fn revocation_preserves_a_pending_invitation(app: Application) -> laravel:
     let pending = User::query().filter(User::email.eq(email)).first_or_fail().await?;
 
     app.delete(format!("/api/users/{}/roles/recruiters", pending.id))
-        .acting_as(&manager)
+        .acting_as(&actor)
         .await
         .assert_no_content();
 

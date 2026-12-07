@@ -10,11 +10,11 @@ use laravel::{
 };
 use sqlx::types::time::{OffsetDateTime, PrimitiveDateTime};
 
-use roles::Permit;
+use crate::service::DirectoryRead;
 
-use crate::{ListUsers, NewAccount, UserData, UserEmail, UsersPage};
+use crate::{NewAccount, UserData, UsersPage};
 
-use super::UsersRepository;
+use super::{UsersRepository, reservations::release_expired_reservation};
 
 /// Number of users requested per page.
 const PER_PAGE: u64 = 15;
@@ -64,11 +64,8 @@ impl UsersRepository for DatabaseUsersRepository {
         }
     }
 
-    async fn list<'tx>(
-        &self,
-        permit: &Permit<ListUsers>,
-        tx: &'tx mut AnyTransaction<'_>,
-    ) -> laravel::Result<UsersPage<'tx>> {
+    async fn list<'tx>(&self, read: DirectoryRead<'tx, '_>) -> laravel::Result<UsersPage<'tx>> {
+        let (tx, current_page) = read.into_parts();
         let tx = postgres_transaction(tx)?;
 
         let count = sqlx::query_file_scalar!("database/queries/count_users.sql")
@@ -76,7 +73,6 @@ impl UsersRepository for DatabaseUsersRepository {
             .await?;
 
         let total = u64::try_from(count)?;
-        let current_page = permit.query.page();
         let offset = (current_page - 1) * PER_PAGE;
 
         let rows = if offset < total {
@@ -109,47 +105,6 @@ impl UsersRepository for DatabaseUsersRepository {
             total,
         })
     }
-}
-
-/// Locks a matching pending account and its invitation before reading the clock.
-/// Deleting the account cascades to its invitation, delivery lease and role assignments.
-/// The caller keeps the locks until the replacement commits or rolls back.
-///
-/// # Errors
-///
-/// Returns an error if the reservation cannot be locked or released.
-async fn release_expired_reservation(tx: &mut AnyTransaction<'_>, email: &UserEmail) -> laravel::Result<()> {
-    let mut connection = postgres_transaction(tx)?.native().await?;
-
-    let reservation = sqlx::query_file!("database/queries/lock_pending_reservation.sql", email.as_str())
-        .fetch_optional(&mut *connection)
-        .await?;
-
-    if let Some(reservation) = reservation
-        && reservation.expires_at <= timestamp(laravel::now().timestamp())?
-    {
-        release_pending_reservation(&mut connection, &reservation.id).await?;
-    }
-
-    Ok(())
-}
-
-/// Deletes a locked pending account and cascades to its invitation, queued mail and grants.
-/// The caller checks the reason for release while holding both row locks.
-///
-/// # Errors
-///
-/// Returns a storage error or 404 if the matching account could not be removed.
-pub(super) async fn release_pending_reservation(connection: &mut sqlx::PgConnection, id: &str) -> laravel::Result<()> {
-    let released = sqlx::query_file!("database/queries/release_pending_reservation.sql", id)
-        .execute(connection)
-        .await?;
-
-    if released.rows_affected() == 0 {
-        return Err(laravel::abort(404));
-    }
-
-    Ok(())
 }
 
 /// Encodes UTC at the connection's configured precision, matching Laravel's timestamp bindings.

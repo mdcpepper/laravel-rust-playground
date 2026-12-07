@@ -3,7 +3,7 @@
 use laravel::{db::Transaction, str::Ulid};
 use sqlx::Postgres;
 
-use crate::{ManageRoles, Permission, PermissionCatalog};
+use crate::{Permission, PermissionCatalog, Permit, Policy};
 
 /// Loads the union of permissions supplied by the account's assigned roles.
 ///
@@ -42,13 +42,16 @@ pub(super) async fn lock(
     Ok(grant.is_some())
 }
 
-/// Requires and locks the actor's current management authority.
+/// Locks the declared permission of the action before writing in the current transaction.
 ///
 /// # Errors
 ///
 /// Returns 403 for lost authority or a storage error.
-pub(super) async fn lock_manager(tx: &mut Transaction<'_, Postgres>, actor_id: Ulid) -> laravel::Result<()> {
-    if !lock(tx, actor_id, ManageRoles::PERMISSION).await? {
+pub(super) async fn lock_permit<P: Policy>(
+    tx: &mut Transaction<'_, Postgres>,
+    permit: &Permit<P>,
+) -> laravel::Result<()> {
+    if !lock(tx, permit.actor_id()?, P::PERMISSION).await? {
         return Err(laravel::abort(403));
     }
 

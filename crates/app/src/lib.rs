@@ -1,5 +1,9 @@
 //! Laravel application for the JSON API.
 //!
+//! Start with [how authorization works](../roles/index.html) to see how an
+//! account gets permission. Then follow [an invitation cancellation](../users/invitations/struct.CancelInvitation.html)
+//! from the signed-in user to the database write.
+//!
 //! Browse the [role and permission handlers](../roles/http/handlers/index.html)
 //! and [account and invitation handlers](../users/http/handlers/index.html)
 //! in the workspace documentation.

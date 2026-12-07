@@ -24,35 +24,39 @@ mod tests {
 
     use crate::{
         ActingUser, RevokeRole, RoleKey, RolesService,
+        permit::RequestScope,
         testing::{management_account, roles_app},
     };
 
     /// Losing management authority invalidates an issued permit for an existing assignment.
     #[laravel::test(app = roles_app)]
     async fn stale_revocation_permit_cannot_remove_an_assignment(app: Application) -> laravel::Result<()> {
-        let manager = management_account().await?;
+        RequestScope::run(async {
+            let account = management_account().await?;
 
-        let actor = ActingUser::new(manager.clone());
+            let actor = ActingUser::new(account.clone())?;
 
-        let revoke = actor
-            .permit::<RevokeRole>(Ok(Params((manager.id.to_string(), RoleKey::new("manager")))))
-            .await?;
+            let revoke = actor
+                .permit::<RevokeRole>(Ok(Params((account.id.to_string(), RoleKey::new("reviewers")))))
+                .await?;
 
-        app.patch("/api/roles/manager")
-            .acting_as(&manager)
-            .json(json!({"name":"Former managers","permissions":["roles.grant"]}))
-            .await
-            .assert_ok();
+            app.patch("/api/roles/reviewers")
+                .acting_as(&account)
+                .json(json!({"name":"Review team","permissions":["roles.grant"]}))
+                .await
+                .assert_ok();
 
-        let service = app.resolve::<RolesService>().await;
+            let service = app.resolve::<RolesService>().await;
 
-        let denied = db::transaction(async |tx| service.revoke_role(&revoke, tx).await).await;
+            let denied = db::transaction(async |tx| service.revoke_role(&revoke, tx).await).await;
 
-        assert_eq!(denied.err().map(|e| e.status()), Some(StatusCode::FORBIDDEN));
+            assert_eq!(denied.err().map(|e| e.status()), Some(StatusCode::FORBIDDEN));
 
-        app.assert_database_has("user_roles", json!({"user_id":manager.id,"role":"manager"}))
-            .await;
+            app.assert_database_has("user_roles", json!({"user_id":account.id,"role":"reviewers"}))
+                .await;
 
-        Ok(())
+            Ok(())
+        })
+        .await
     }
 }

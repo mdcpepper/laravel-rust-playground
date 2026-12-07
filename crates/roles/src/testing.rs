@@ -24,23 +24,23 @@ pub(crate) fn roles_app() -> Application {
     configure().seed_once(support::test_roles).create()
 }
 
-/// Creates an account holding the seeded manager role with current management authority.
+/// Gives the account `roles.manage` through the reviewers role.
 ///
 /// # Errors
 ///
 /// Returns a storage error if the account, assignment or permission mapping cannot be inserted.
 pub(crate) async fn management_account() -> laravel::Result<TestAccount> {
-    let manager = TestAccount::persist().await?;
+    let account = TestAccount::persist().await?;
 
     db::table("user_roles")
-        .insert(db::values! { user_id: manager.id, role: "manager" })
+        .insert(db::values! { user_id: account.id, role: "reviewers" })
         .await?;
 
     db::table("role_permissions")
-        .insert(db::values! { role: "manager", permission: ManageRoles::PERMISSION.key() })
+        .insert(db::values! { role: "reviewers", permission: ManageRoles::PERMISSION.key() })
         .await?;
 
-    Ok(manager)
+    Ok(account)
 }
 
 /// Registers the mock service for role grant and authorization tests.
@@ -59,32 +59,32 @@ pub(crate) fn mock_roles_app() -> Application {
 }
 
 /// Seeds committed assignments so two database sessions can access the same roles.
-pub(crate) fn roles_app_with_manager() -> Application {
-    configure().seed_once(manager_roles).create()
+pub(crate) fn roles_app_with_grantor() -> Application {
+    configure().seed_once(seed_grantor).create()
 }
 
-/// A manager whose assignments are visible to both sides of a concurrent grant.
+/// Commits a grantor whose coordinators role can assign reviewers.
 #[db::seeder]
-async fn manager_roles() -> laravel::Result<()> {
+async fn seed_grantor() -> laravel::Result<()> {
     support::test_roles().await?;
 
-    let manager = TestAccount::persist().await?;
+    let grantor = TestAccount::persist().await?;
 
-    allow_role_grants("manager").await?;
+    allow_role_grants("coordinators").await?;
 
     db::table("roles")
         .insert(db::values! { key: "delegates", name: "delegates" })
         .await?;
 
     db::table("role_grant_rules")
-        .insert(db::values! {source: "manager", target: "reviewers"})
+        .insert(db::values! {source: "coordinators", target: "reviewers"})
         .await?;
 
     allow_role_grants("delegates").await?;
 
-    for role in ["reviewers", "manager"] {
+    for role in ["reviewers", "coordinators"] {
         db::table("user_roles")
-            .insert(db::values! { user_id: manager.id, role: role })
+            .insert(db::values! { user_id: grantor.id, role: role })
             .await?;
     }
 
@@ -104,7 +104,7 @@ fn configure() -> ApplicationBuilder {
 
 /// Exercises a typed permission check for the signed-in account.
 async fn permission_check(Authenticated(user): Authenticated<TestAccount>) -> laravel::Result<()> {
-    ActingUser::new(user)
+    ActingUser::new(user)?
         .permissions()
         .await?
         .authorize(RolePolicy::has_permission, VIEW_REPORTS)

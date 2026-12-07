@@ -7,6 +7,7 @@ use laravel::{
     container::Registrar,
     cookie::EncryptCookies,
     foundation::ServiceProvider,
+    http::middleware::PreventRequestForgery,
     session::StartSession,
 };
 
@@ -60,13 +61,13 @@ impl<R: UsersRepository + Default, I: InvitationRepository + Default> ServicePro
                 .post("/invitations", Invitations::<Service<R, I>>::store)
                 .middleware(EncryptCookies::default())
                 .middleware(StartSession)
-                .middleware(laravel::http::middleware::PreventRequestForgery::new());
+                .middleware(PreventRequestForgery::new());
 
             route
                 .delete("/invitations/{invitation}", Invitations::<Service<R, I>>::destroy)
                 .middleware(EncryptCookies::default())
                 .middleware(StartSession)
-                .middleware(laravel::http::middleware::PreventRequestForgery::new());
+                .middleware(PreventRequestForgery::new());
 
             route
                 .get("/users", Users::<Service<R, I>>::index)

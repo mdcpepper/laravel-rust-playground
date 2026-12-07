@@ -4,10 +4,11 @@
 //! roles. An invitation keeps the [account](User) pending until the recipient
 //! verifies the address and chooses a password.
 //!
-//! See [`ListUsers`] for a protected HTTP handler and [`InviteUsers`] for
-//! requesting an invitation permit from an authenticated actor. The
-//! [permit guide](../roles/struct.Permit.html) explains what each service
-//! rechecks.
+//! For a protected read, [`ListUsers`] shows how a handler passes the approved
+//! page to the service. For a write, compare [issuing an invitation](InviteUsers)
+//! with [cancelling one](CancelInvitation). Both require `users.invite`,
+//! but cancellation also depends on who sent that particular invitation.
+//! See the [authorization overview](../roles/index.html) for how an account gets a permission.
 
 #![cfg_attr(not(test), deny(clippy::missing_errors_doc, clippy::missing_panics_doc))]
 

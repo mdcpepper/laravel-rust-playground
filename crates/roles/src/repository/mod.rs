@@ -36,7 +36,7 @@ pub trait RolesRepository: Send + Sync + 'static {
         actor_id: Ulid,
     ) -> impl Future<Output = laravel::Result<Vec<RoleDefinition>>> + Send;
 
-    /// Locks the manager's current authority before validating and creating a definition.
+    /// Locks the actor's `roles.manage` grant before validating and creating a definition.
     ///
     /// # Errors
     ///
@@ -60,7 +60,7 @@ pub trait RolesRepository: Send + Sync + 'static {
         changes: laravel::Result<RoleChanges>,
     ) -> impl Future<Output = laravel::Result<RoleDefinition>> + Send;
 
-    /// Rechecks the manager's authority and removes the approved assignment atomically.
+    /// Rechecks the actor's `roles.manage` permission and removes the approved assignment atomically.
     ///
     /// # Errors
     ///

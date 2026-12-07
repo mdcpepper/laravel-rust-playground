@@ -14,7 +14,7 @@ use crate::{
 
 #[path = "../tests/support/actor.rs"]
 mod actor;
-pub(crate) use actor::acting_user;
+pub(crate) use actor::with_actor;
 
 /// Uses controlled account results and real invitation storage.
 pub(crate) type MockAccounts = Service<MockUsersRepository, DatabaseInvitationRepository>;

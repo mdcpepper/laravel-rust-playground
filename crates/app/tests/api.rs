@@ -1,15 +1,18 @@
 //! Feature coverage for application API routing.
 
-use laravel::{auth::Auth, db, prelude::route, testing::prelude::*};
+use laravel::{db, prelude::route, testing::prelude::*};
 use roles::{GrantRoles, ManageRoles, PermissionCatalog};
-use users::{AccountPassword, InviteUsers, ListUsers, User, UserFactory, http::handlers::Users};
+use users::{InviteUsers, ListUsers, User, UserFactory, http::handlers::Users};
 
 #[path = "support/locks.rs"]
 mod locks;
+#[path = "support/login.rs"]
+mod login;
 #[path = "support/postgres.rs"]
 mod postgres;
 #[path = "support/roles.rs"]
 mod role_fixtures;
+use login::app_with_login;
 use role_fixtures::assign_role;
 
 /// A fresh install has the declared permissions and no role definitions, permissions granted to roles, or assignments.
@@ -54,10 +57,10 @@ async fn the_api_host_exposes_its_health_check(app: Application) {
     app.post("/api/invitations").json(json!({})).await.assert_unauthorized();
 }
 
-/// A signed-in manager can list accounts and grant a role using the recipient's listed ID.
+/// A grantor with `users.list` can look up the recipient before assigning a role.
 #[laravel::test(app = app_with_login)]
-async fn a_manager_grants_a_role_using_the_listed_account_id(app: Application) -> laravel::Result<()> {
-    let manager = User::factory().create().email("manager@example.com").await?;
+async fn a_grantor_can_assign_a_role_using_the_listed_account_id(app: Application) -> laravel::Result<()> {
+    let grantor = User::factory().create().await?;
 
     let recipient = User::factory()
         .unverified()
@@ -66,7 +69,7 @@ async fn a_manager_grants_a_role_using_the_listed_account_id(app: Application) -
         .await?;
 
     assign_role(
-        &manager,
+        &grantor,
         "coordinators",
         &[ListUsers::PERMISSION, GrantRoles::PERMISSION],
     )
@@ -84,7 +87,11 @@ async fn a_manager_grants_a_role_using_the_listed_account_id(app: Application) -
         .insert(db::values! { source: "coordinators", target: "readers" })
         .await?;
 
-    let login = app.post("/test/login").await;
+    let login = app
+        .post("/test/login")
+        .json(json!({"email": grantor.email, "password": UserFactory::PASSWORD}))
+        .await;
+
     login.assert_ok();
 
     let response = app.get(route!(Users::index)?).with_cookies_from(&login).await;
@@ -144,11 +151,15 @@ async fn management_requires_a_session_and_rejects_forged_writes(app: Applicatio
         .await
         .assert_unauthorized();
 
-    let manager = User::factory().create().email("manager@example.com").await?;
+    let editor = User::factory().create().await?;
 
-    assign_role(&manager, "editors", &[ManageRoles::PERMISSION]).await?;
+    assign_role(&editor, "editors", &[ManageRoles::PERMISSION]).await?;
 
-    let login = app.post("/test/login").await;
+    let login = app
+        .post("/test/login")
+        .json(json!({"email": editor.email, "password": UserFactory::PASSWORD}))
+        .await;
+
     login.assert_ok();
 
     app.get("/api/permissions")
@@ -185,14 +196,14 @@ async fn management_requires_a_session_and_rejects_forged_writes(app: Applicatio
 /// The same session sees newly granted powers, display name changes and individual revocations.
 #[laravel::test(app = app_with_login)]
 async fn granted_permissions_follow_a_role_through_rename_and_revocation(app: Application) -> laravel::Result<()> {
-    let manager = User::factory().create().await?;
-    let delegate = User::factory().create().email("manager@example.com").await?;
+    let delegator = User::factory().create().await?;
+    let delegate = User::factory().create().await?;
     let target = User::factory().create().await?;
 
     let grant = format!("/api/users/{}/roles", target.id);
 
     assign_role(
-        &manager,
+        &delegator,
         "delegates",
         &[GrantRoles::PERMISSION, ManageRoles::PERMISSION],
     )
@@ -203,22 +214,26 @@ async fn granted_permissions_follow_a_role_through_rename_and_revocation(app: Ap
         .await?;
 
     app.post("/api/roles")
-        .acting_as(&manager)
+        .acting_as(&delegator)
         .json(json!({"key":"operators","name":"Operators","permissions":["roles.grant"],"grantable_roles":["readers"]}))
         .await
         .assert_status(201);
 
-    let login = app.post("/test/login").await;
+    let login = app
+        .post("/test/login")
+        .json(json!({"email": delegate.email, "password": UserFactory::PASSWORD}))
+        .await;
+
     login.assert_ok();
 
     app.patch("/api/roles/delegates")
-        .acting_as(&manager)
+        .acting_as(&delegator)
         .json(json!({"grantable_roles":["operators"]}))
         .await
         .assert_ok();
 
     app.post(format!("/api/users/{}/roles", delegate.id))
-        .acting_as(&manager)
+        .acting_as(&delegator)
         .json(json!({ "role": "operators" }))
         .await
         .assert_status(201);
@@ -231,7 +246,7 @@ async fn granted_permissions_follow_a_role_through_rename_and_revocation(app: Ap
         .assert_forbidden();
 
     app.patch(url)
-        .acting_as(&manager)
+        .acting_as(&delegator)
         .json(json!({"permissions":["roles.grant","users.list"]}))
         .await
         .assert_ok();
@@ -242,7 +257,7 @@ async fn granted_permissions_follow_a_role_through_rename_and_revocation(app: Ap
         .assert_ok();
 
     app.patch(url)
-        .acting_as(&manager)
+        .acting_as(&delegator)
         .json(json!({"name":"Coordinators"}))
         .await
         .assert_ok();
@@ -256,7 +271,7 @@ async fn granted_permissions_follow_a_role_through_rename_and_revocation(app: Ap
         .await;
 
     app.patch(url)
-        .acting_as(&manager)
+        .acting_as(&delegator)
         .json(json!({"permissions":["roles.grant"]}))
         .await
         .assert_ok();
@@ -274,7 +289,7 @@ async fn granted_permissions_follow_a_role_through_rename_and_revocation(app: Ap
         .assert_status(201);
 
     app.patch(url)
-        .acting_as(&manager)
+        .acting_as(&delegator)
         .json(json!({"permissions":[]}))
         .await
         .assert_ok();
@@ -359,23 +374,4 @@ async fn concurrent_rule_transfer_rechecks_each_grantors_paths(_fixture: Applica
         Ok(())
     })
     .await
-}
-
-/// Adds a login route to exercise the session guard registered by the application.
-fn app_with_login() -> Application {
-    app::testing::configure()
-        .with_env("SESSION_DRIVER", "database")
-        .with_routing(|routing, _| {
-            routing.web(|route| {
-                route.post("/test/login", async |auth: Auth<User>| -> laravel::Result<()> {
-                    User::sign_in(
-                        &auth,
-                        "manager@example.com",
-                        AccountPassword::from(UserFactory::PASSWORD),
-                    )
-                    .await
-                });
-            });
-        })
-        .create()
 }

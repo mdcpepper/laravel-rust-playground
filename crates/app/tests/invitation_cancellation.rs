@@ -58,7 +58,7 @@ async fn only_the_original_inviter_with_current_authority_can_cancel(app: Applic
         .delete()
         .await?;
 
-    invite_fixtures::assign_role(&inviter, "managers", &[ManageRoles::PERMISSION]).await?;
+    invite_fixtures::assign_role(&inviter, "policy-editors", &[ManageRoles::PERMISSION]).await?;
 
     for target in [&path[..], "/api/invitations/invalid"] {
         app.delete(target).acting_as(&inviter).await.assert_forbidden();

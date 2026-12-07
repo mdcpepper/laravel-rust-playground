@@ -5,20 +5,37 @@ use std::{ops::Deref, sync::Arc};
 use laravel::{
     auth::{Authenticatable, Authenticated},
     axum::{extract::FromRequestParts, http::request::Parts},
+    http::{Next, Request, Response, middleware},
     str::Ulid,
 };
 
 use crate::{
     Permit, Policy, UserPermissions,
-    permit::Actor,
+    permit::{Actor, RequestScope},
     repository::{DatabaseRolesRepository, RolesRepository},
 };
 
+/// Keeps authenticated authority within the task polling this request's middleware and handler.
+#[middleware]
+pub(crate) async fn scope_authority(request: Request, next: Next) -> Response {
+    RequestScope::run(next.run(request)).await
+}
+
 /// Extracts the signed-in account and a [permit](Permit) for the handler's policy.
+///
+/// In a handler parameter, `Authorized<User, P>` asks the framework to
+/// identify the signed-in user and run policy `P` before calling the
+/// handler. Pass `actor.permit()` to the service to borrow that decision.
 ///
 /// Extractors in the same request can reuse the account's permission snapshot.
 /// Each policy still checks its own input. A new request resolves permissions
 /// anew, even when the session is unchanged.
+///
+/// Keep that decision with the request that obtained it. Calling
+/// `permit::<P>(input)` on an [`ActingUser`](crate::ActingUser) yields an
+/// owned permit, which can outlive the request.
+/// The service rejects Alice's permit in Ben's request, even while Alice
+/// retains permission. Obtain Ben's permit from his authenticated request.
 pub type Authorized<U, P> = AuthorizedUser<U, P, DatabaseRolesRepository>;
 
 /// Extracts the actor and policy proof using the selected role store.
@@ -71,7 +88,7 @@ where
             }
         };
 
-        let permit = Permit::<P>::issue(&permissions, input).await?;
+        let permit = Permit::<P>::issue(&actor.scope, &permissions, input).await?;
 
         Ok(Self { actor, permit })
     }
@@ -83,7 +100,7 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository, S: Send + Sync> FromRequ
     async fn from_request_parts(parts: &mut Parts, state: &S) -> laravel::Result<Self> {
         let Authenticated(user) = Authenticated::<U>::from_request_parts(parts, state).await?;
 
-        Ok(Self::new(user))
+        Self::new(user)
     }
 }
 

@@ -4,8 +4,8 @@
 //!
 //! Registration grants no roles, even to the first account. **Restrict access
 //! to `roles:bootstrap` and its database credentials to trusted operators.**
-//! The command bypasses the API's assignment checks. A role manager can
-//! edit any role, including their own. There is no HTTP bootstrap endpoint.
+//! The command bypasses the API's assignment checks. An account with `roles.manage`
+//! can edit any role, including one it holds. There is no HTTP bootstrap endpoint.
 //!
 //! ## Verify the account
 //!
@@ -56,10 +56,10 @@
 //!
 //! The new role has only `roles.manage` and no grant rules. Other assignments
 //! and policy remain intact. Listing users, inviting users and granting roles
-//! require separate permissions. A manager can deliberately select these
+//! require separate permissions. The recipient can add these permissions to a role
 //! through `PATCH /api/roles/{role}`.
 //!
-//! If the last manager loses access, repeat the command with a fresh key.
+//! If no account retains `roles.manage`, repeat the command with a fresh key.
 //! The command never modifies or reuses an existing role.
 //!
 //! # Schedule invitation email delivery

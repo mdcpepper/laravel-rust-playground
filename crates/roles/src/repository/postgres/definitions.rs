@@ -22,22 +22,22 @@ pub(super) async fn list(tx: &mut Transaction<'_, Postgres>) -> laravel::Result<
     )
 }
 
-/// Locks the manager's supporting grant before reporting input errors or inserting the role.
+/// Locks the actor's `roles.manage` grant before reporting input errors or inserting the role.
 ///
 /// # Errors
 ///
 /// Returns 403 for lost authority, a field error or a storage error.
-pub(super) async fn create_as_manager(
+pub(super) async fn create_with_permit(
     tx: &mut Transaction<'_, Postgres>,
     permit: &Permit<ManageRoles>,
     role: laravel::Result<RoleDefinition>,
 ) -> laravel::Result<RoleDefinition> {
-    permissions::lock_manager(tx, permit.actor_id).await?;
+    permissions::lock_permit(tx, permit).await?;
 
     create(tx, role?).await
 }
 
-/// Creates an unassigned definition for a manager or the trusted bootstrap command.
+/// Inserts an unassigned role with its permissions and grant rules.
 ///
 /// # Errors
 ///
@@ -73,7 +73,7 @@ pub(super) async fn create(
     Ok(role)
 }
 
-/// Locks the definition before the manager's grant because the edit may remove that very grant.
+/// Locks the definition before the actor's `roles.manage` grant because the edit may remove that very grant.
 ///
 /// # Errors
 ///
@@ -84,13 +84,14 @@ pub(super) async fn edit(
     permit: &Permit<EditRole>,
     changes: laravel::Result<RoleChanges>,
 ) -> laravel::Result<RoleDefinition> {
-    let key = &permit.role;
+    let approved = permit.target()?;
+    let key = &approved.role;
 
     let target = sqlx::query_file_scalar!("database/queries/lock_role.sql", key.as_str())
         .fetch_optional(&mut *tx.native().await?)
         .await?;
 
-    permissions::lock_manager(tx, permit.actor_id).await?;
+    permissions::lock_permit(tx, permit).await?;
 
     if target.is_none() {
         return Err(laravel::abort(404));
