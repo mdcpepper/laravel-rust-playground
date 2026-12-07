@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT user_id::text AS \"recipient!\", inviter_id::text AS \"inviter!\", role_policy AS \"policy?: Json<InvitationRoles>\"\nFROM activating_role_invitations\nWHERE token_hash = $1 AND inviter_id IS NOT NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "recipient!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "inviter!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "policy?: Json<InvitationRoles>",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "activating_role_invitations",
+            "name": "role_policy"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      true
+    ]
+  },
+  "hash": "59013f03fbb02b3a248146926a75c1693e4e1edba68d0a3b4631bcd88dcf442c"
+}

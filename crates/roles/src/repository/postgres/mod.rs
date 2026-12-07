@@ -9,7 +9,7 @@
     expect(clippy::unused_async_trait_impl, reason = "Mockall generates ready futures")
 )]
 
-mod assignments;
+pub(crate) mod assignments;
 mod definitions;
 mod permissions;
 

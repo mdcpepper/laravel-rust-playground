@@ -1,0 +1,439 @@
+//! Staged access through the public invitation endpoints.
+
+use laravel::{
+    db::{
+        self,
+        sqlx::{self, Postgres},
+    },
+    testing::prelude::*,
+};
+
+use roles::GrantRoles;
+use users::{User, UserFactory};
+
+use super::{
+    EMAIL, accept, app_with_committed_invitation, invitation_app, invite_fixtures, invite_with_roles,
+    wait_for_blocked_sessions,
+};
+
+/// Builds a graph with a two-hop grant, a cycle, a self-edge and a disabled outgoing rule.
+pub(super) async fn sponsor() -> laravel::Result<User> {
+    let inviter = invite_fixtures::inviter().await?;
+
+    invite_fixtures::assign_role(&inviter, "sponsors", &[GrantRoles::PERMISSION]).await?;
+
+    for key in ["alpha", "beta", "gamma", "extra"] {
+        db::table("roles").insert(db::values! {key:key,name:key}).await?;
+    }
+
+    for (role, permission) in [
+        ("alpha", "roles.grant"),
+        ("beta", "roles.grant"),
+        ("gamma", "users.list"),
+    ] {
+        db::table("role_permissions")
+            .insert(db::values! {role:role, permission:permission})
+            .await?;
+    }
+
+    for (source, target) in [
+        ("sponsors", "alpha"),
+        ("sponsors", "extra"),
+        ("alpha", "alpha"),
+        ("alpha", "beta"),
+        ("beta", "alpha"),
+        ("beta", "gamma"),
+        ("gamma", "extra"),
+    ] {
+        db::table("role_grant_rules")
+            .insert(db::values! {source:source,target:target})
+            .await?;
+    }
+
+    Ok(inviter)
+}
+
+/// Verifies that neither credentials, verification, nor an earlier assignment escaped rollback.
+async fn assert_pending(app: &Application) -> laravel::Result<()> {
+    let user = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?;
+
+    assert!(user.email_verified_at.is_none());
+    assert!(user.invitation_accepted_at.is_none());
+
+    app.assert_database_has("users", json!({"id":user.id,"password":"!"}))
+        .await;
+
+    app.assert_database_missing("user_roles", json!({"user_id":user.id}))
+        .await;
+
+    app.assert_database_has("invitations", json!({"user_id":user.id})).await;
+
+    Ok(())
+}
+
+/// Applies one policy edit, compares the denial with an unknown code and checks the reservation.
+async fn assert_expansion_blocked(app: &Application, edit: &'static str) -> laravel::Result<()> {
+    let code = invite_with_roles(app, &sponsor().await?, &["alpha"]).await?;
+
+    db::default_connection()?.query(edit).unprepared().await?;
+
+    let unknown = accept(app, "unknown", UserFactory::PASSWORD).await;
+    unknown.assert_unprocessable().assert_invalid(&["token"]);
+
+    accept(app, &code, UserFactory::PASSWORD)
+        .await
+        .assert_exact_json(unknown.json())
+        .assert_unprocessable();
+
+    assert_pending(app).await
+}
+
+/// A new sensitive permission two edges away expands the approved role.
+#[laravel::test(app = invitation_app)]
+async fn two_hop_expansion_blocks_activation(app: Application) -> laravel::Result<()> {
+    assert_expansion_blocked(&app, "INSERT INTO role_permissions VALUES ('gamma','roles.manage')").await
+}
+
+/// The union of reachable roles stays the same when a second source can grant gamma.
+#[laravel::test(app = invitation_app)]
+async fn a_new_edge_between_reachable_roles_blocks_activation(app: Application) -> laravel::Result<()> {
+    assert_expansion_blocked(&app, "INSERT INTO role_grant_rules VALUES ('alpha','gamma')").await
+}
+
+/// Moving an existing permission can expand a role even when the permission union stays the same.
+#[laravel::test(app = invitation_app)]
+async fn moving_a_permission_between_reachable_roles_blocks_activation(app: Application) -> laravel::Result<()> {
+    assert_expansion_blocked(
+        &app,
+        "UPDATE role_permissions SET role='beta' WHERE role='gamma' AND permission='users.list'",
+    )
+    .await
+}
+
+/// Grant permission enables the existing, previously ineffective gamma-to-extra rule.
+#[laravel::test(app = invitation_app)]
+async fn enabling_a_dormant_rule_blocks_activation(app: Application) -> laravel::Result<()> {
+    assert_expansion_blocked(&app, "INSERT INTO role_permissions VALUES ('gamma','roles.grant')").await
+}
+
+/// A missing requested role is never silently omitted.
+#[laravel::test(app = invitation_app)]
+async fn a_missing_requested_role_blocks_activation(app: Application) -> laravel::Result<()> {
+    assert_expansion_blocked(&app, "DELETE FROM roles WHERE key='alpha'").await
+}
+
+/// Current authority may come from a different source. Reductions and display names are safe.
+#[laravel::test(app = invitation_app)]
+async fn an_alternate_grant_path_allows_reduced_powers(app: Application) -> laravel::Result<()> {
+    let inviter = sponsor().await?;
+    let code = invite_with_roles(&app, &inviter, &["alpha", "extra"]).await?;
+
+    invite_fixtures::assign_role(&inviter, "alternate", &[GrantRoles::PERMISSION]).await?;
+
+    db::query!(
+        "INSERT INTO role_grant_rules VALUES ('alternate','alpha');
+               DELETE FROM role_grant_rules WHERE source='sponsors' AND target='alpha';
+               UPDATE roles SET name='New name' WHERE key='alpha';
+               DELETE FROM role_grant_rules WHERE source='beta' AND target='gamma';
+               INSERT INTO role_permissions VALUES ('gamma','roles.manage')"
+    )
+    .unprepared()
+    .await?;
+
+    accept(&app, &code, UserFactory::PASSWORD)
+        .await
+        .assert_no_content()
+        .assert_guest();
+
+    let user = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?;
+
+    assert_eq!(
+        db::table("user_roles")
+            .filter(db::col("user_id").eq(user.id))
+            .order_by("role")
+            .pluck::<String>("role")
+            .await?,
+        ["alpha", "extra"]
+    );
+
+    Ok(())
+}
+
+/// A database error on the second assignment undoes activation and the first assignment.
+#[laravel::test(app = invitation_app)]
+async fn failure_on_later_assignment_leaves_the_code_retryable(app: Application) -> laravel::Result<()> {
+    let code = invite_with_roles(&app, &sponsor().await?, &["alpha", "extra"]).await?;
+
+    db::query!(
+        "CREATE FUNCTION reject_extra() RETURNS trigger LANGUAGE plpgsql AS $$
+                  BEGIN RAISE EXCEPTION 'simulated assignment failure'; END $$;
+                CREATE TRIGGER reject_extra BEFORE INSERT ON user_roles FOR EACH ROW
+                  WHEN (NEW.role='extra') EXECUTE FUNCTION reject_extra()"
+    )
+    .unprepared()
+    .await?;
+
+    accept(&app, &code, UserFactory::PASSWORD)
+        .await
+        .assert_internal_server_error();
+
+    assert_pending(&app).await?;
+
+    db::query!("DROP TRIGGER reject_extra ON user_roles")
+        .unprepared()
+        .await?;
+
+    accept(&app, &code, UserFactory::PASSWORD).await.assert_no_content();
+
+    Ok(())
+}
+
+/// Waits until an acceptance actually blocks on a concurrent edit, then commits the edit.
+async fn race_edit(fixture: &Application, edit: &'static str) -> laravel::Result<()> {
+    let code = invite_with_roles(fixture, &sponsor().await?, &["alpha"]).await?;
+
+    let app = app_with_committed_invitation().await?;
+
+    app.scope(async || {
+        let pool = db::default_connection()?.typed::<Postgres>()?.native_pool().await?;
+
+        let mut tx = pool.begin().await?;
+
+        sqlx::query(edit).execute(&mut *tx).await?;
+
+        let (accepted, edited) = tokio::join!(accept(&app, &code, UserFactory::PASSWORD), async {
+            wait_for_blocked_sessions(&pool, 1).await?;
+
+            Ok::<_, laravel::Error>(tx.commit().await?)
+        });
+
+        edited?;
+
+        accepted.assert_unprocessable().assert_invalid(&["token"]);
+
+        assert_pending(&app).await
+    })
+    .await
+}
+
+/// An uncommitted new edge must be included if its writer wins the policy lock.
+#[laravel::test(app = invitation_app)]
+async fn a_concurrent_edge_insertion_blocks_activation(fixture: Application) -> laravel::Result<()> {
+    race_edit(&fixture, "INSERT INTO role_grant_rules VALUES ('alpha','gamma')").await
+}
+
+/// Removing the inviter’s only complete path while acceptance waits denies the entire operation.
+#[laravel::test(app = invitation_app)]
+async fn a_concurrent_grant_revocation_blocks_activation(fixture: Application) -> laravel::Result<()> {
+    race_edit(&fixture, "DELETE FROM user_roles WHERE role='sponsors'").await
+}
+
+/// Canceling only needs invitation authority. A fresh reservation starts with its own selected roles.
+#[laravel::test(app = invitation_app)]
+async fn a_cancelled_code_cannot_apply_staged_roles_to_the_replacement(app: Application) -> laravel::Result<()> {
+    let inviter = sponsor().await?;
+
+    let old = invite_with_roles(&app, &inviter, &["alpha"]).await?;
+
+    let original = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?;
+
+    db::table("user_roles")
+        .filter(db::col("role").eq("sponsors"))
+        .delete()
+        .await?;
+
+    app.delete(format!("/api/invitations/{}", original.id))
+        .acting_as(&inviter)
+        .await
+        .assert_no_content();
+
+    let fresh = invite_with_roles(&app, &inviter, &[]).await?;
+
+    accept(&app, &old, UserFactory::PASSWORD)
+        .await
+        .assert_unprocessable()
+        .assert_invalid(&["token"]);
+
+    assert_pending(&app).await?;
+
+    accept(&app, &fresh, UserFactory::PASSWORD).await.assert_no_content();
+
+    let replacement = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?;
+
+    assert_ne!(original.id, replacement.id);
+
+    app.assert_database_missing("user_roles", json!({"user_id":replacement.id}))
+        .await;
+
+    Ok(())
+}
+
+/// Registration after expiry releases the staged access with the retired account.
+#[laravel::test(app = invitation_app)]
+async fn expired_roles_cannot_be_claimed_by_a_new_registrant(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+
+    let code = invite_with_roles(&app, &sponsor().await?, &["alpha"]).await?;
+
+    app.travel(48.hours());
+
+    app.post("/api/register")
+        .json(json!({"name":"Registrant","email":EMAIL,"password":UserFactory::PASSWORD}))
+        .await
+        .assert_status(201)
+        .assert_json_path("roles", json!([]));
+
+    accept(&app, &code, UserFactory::PASSWORD)
+        .await
+        .assert_unprocessable()
+        .assert_invalid(&["token"]);
+
+    let replacement = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?;
+
+    app.assert_database_missing("user_roles", json!({"user_id":replacement.id}))
+        .await;
+
+    Ok(())
+}
+
+/// The recipient cannot supply any of the facts used in the policy recheck.
+#[laravel::test(app = invitation_app)]
+async fn acceptance_only_uses_stored_authority(app: Application) -> laravel::Result<()> {
+    let inviter = sponsor().await?;
+
+    let code = invite_with_roles(&app, &inviter, &["alpha"]).await?;
+
+    for (field, value) in [
+        ("inviter_id", json!(inviter.id)),
+        ("roles", json!(["extra"])),
+        ("role_policy", json!({})),
+    ] {
+        let mut body = json!({"token":code,"password":UserFactory::PASSWORD});
+
+        body[field] = value;
+
+        app.post(super::ACCEPT)
+            .json(body)
+            .await
+            .assert_unprocessable()
+            .assert_invalid(&[field]);
+    }
+
+    assert_pending(&app).await
+}
+
+/// When an invite permission moves atomically, the waiting acceptance can lock its new source.
+#[laravel::test(app = invitation_app)]
+async fn acceptance_finds_an_invite_grant_replaced_during_its_lock_wait(fixture: Application) -> laravel::Result<()> {
+    let inviter = sponsor().await?;
+
+    let code = invite_with_roles(&fixture, &inviter, &["alpha"]).await?;
+
+    db::table("roles")
+        .insert(db::values! {key:"new-inviters",name:"New inviters"})
+        .await?;
+
+    db::table("role_permissions")
+        .insert(db::values! {role:"new-inviters",permission:"users.invite"})
+        .await?;
+
+    let app = app_with_committed_invitation().await?;
+
+    app.scope(async || {
+        let pool = db::default_connection()?.typed::<Postgres>()?.native_pool().await?;
+
+        let mut replacement = pool.begin().await?;
+
+        sqlx::query("UPDATE user_roles SET role='new-inviters' WHERE user_id=$1 AND role='recruiters'")
+            .bind(inviter.id.to_string())
+            .execute(&mut *replacement)
+            .await?;
+
+        let (accepted, replaced) = tokio::join!(accept(&app, &code, UserFactory::PASSWORD), async {
+            wait_for_blocked_sessions(&pool, 1).await?;
+
+            Ok::<_, laravel::Error>(replacement.commit().await?)
+        });
+
+        replaced?;
+
+        accepted.assert_no_content();
+
+        let user = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?;
+
+        app.assert_database_has("user_roles", json!({"user_id":user.id,"role":"alpha"}))
+            .await;
+
+        Ok(())
+    })
+    .await
+}
+
+/// A dormant outgoing rule does not bring its target's permissions into an invitation.
+#[laravel::test(app = invitation_app)]
+async fn expansion_beyond_a_disabled_rule_is_safe(app: Application) -> laravel::Result<()> {
+    let code = invite_with_roles(&app, &sponsor().await?, &["alpha"]).await?;
+    db::table("role_permissions")
+        .insert(db::values! {role: "extra", permission: "roles.manage"})
+        .await?;
+    accept(&app, &code, UserFactory::PASSWORD).await.assert_no_content();
+    let recipient = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?;
+    assert_eq!(
+        db::table("user_roles")
+            .filter(db::col("user_id").eq(recipient.id))
+            .pluck::<String>("role")
+            .await?,
+        ["alpha"]
+    );
+    Ok(())
+}
+
+/// Losing a rule for one of two requested roles leaves even the still-authorized role unassigned.
+#[laravel::test(app = invitation_app)]
+async fn revoking_one_target_blocks_the_entire_invitation(app: Application) -> laravel::Result<()> {
+    let code = invite_with_roles(&app, &sponsor().await?, &["alpha", "extra"]).await?;
+    db::table("role_grant_rules")
+        .filter(db::col("source").eq("sponsors"))
+        .filter(db::col("target").eq("extra"))
+        .delete()
+        .await?;
+    accept(&app, &code, UserFactory::PASSWORD)
+        .await
+        .assert_unprocessable()
+        .assert_invalid(&["token"]);
+    assert_pending(&app).await
+}
+
+/// A new permission cannot commit between the snapshot comparison and the assignment.
+#[laravel::test(app = invitation_app)]
+async fn expansion_waits_for_an_authorized_acceptance_to_commit(fixture: Application) -> laravel::Result<()> {
+    let code = invite_with_roles(&fixture, &sponsor().await?, &["alpha"]).await?;
+    let app = app_with_committed_invitation().await?;
+    app.scope(async || {
+        let pool = db::default_connection()?.typed::<Postgres>()?.native_pool().await?;
+        let mut barrier = pool.begin().await?;
+        sqlx::query("LOCK TABLE user_roles IN SHARE MODE")
+            .execute(&mut *barrier)
+            .await?;
+
+        let (accepted, expanded) = tokio::join!(accept(&app, &code, UserFactory::PASSWORD), async {
+            wait_for_blocked_sessions(&pool, 1).await?;
+            let (inserted, released) = tokio::join!(
+                sqlx::query("INSERT INTO role_permissions VALUES ('gamma','roles.manage')").execute(&pool),
+                async {
+                    wait_for_blocked_sessions(&pool, 2).await?;
+                    Ok::<_, laravel::Error>(barrier.commit().await?)
+                }
+            );
+            released?;
+            Ok::<_, laravel::Error>(inserted?.rows_affected())
+        });
+        assert_eq!(expanded?, 1);
+        accepted.assert_no_content();
+        let user = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?;
+        app.assert_database_has("user_roles", json!({"user_id":user.id,"role":"alpha"}))
+            .await;
+        Ok(())
+    })
+    .await
+}

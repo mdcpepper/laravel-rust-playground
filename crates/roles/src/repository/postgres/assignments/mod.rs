@@ -11,6 +11,7 @@ use super::{DatabaseRolesRepository, definitions};
 use crate::{ManageRoles, RoleKey, data::RoleDefinition};
 
 pub(super) mod grants;
+pub(crate) mod invitations;
 pub(super) mod revocation;
 
 impl DatabaseRolesRepository {

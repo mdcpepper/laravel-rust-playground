@@ -7,11 +7,11 @@ use laravel::{
     validation::Validate,
 };
 
-use roles::Permit;
+use roles::{InvitationRoles, Permit, RoleKey};
 
 use crate::{
     AccountPassword, CancelInvitation, InviteUsers, ListUsers, NewAccount, UserData, UserEmail, UserName, UsersPage,
-    invitations::{Delivery, invalid_token, token_hash},
+    invitations::{Delivery, token_hash},
     repository::{DatabaseInvitationRepository, DatabaseUsersRepository, InvitationRepository, UsersRepository},
 };
 
@@ -157,8 +157,33 @@ impl<R: UsersRepository, I: InvitationRepository> Service<R, I> {
         name: UserName,
         email: UserEmail,
     ) -> laravel::Result<UserData> {
+        Ok(self.issue_invitation(permit, None, Ok((name, email))).await?.0)
+    }
+
+    /// Authorizes the requested assignments before reporting account field errors.
+    /// The pending account, approved powers, and delivery commit together.
+    ///
+    /// # Errors
+    ///
+    /// Returns permission denials, input errors or a storage or encryption failure.
+    pub(crate) async fn issue_invitation(
+        &self,
+        permit: &Permit<InviteUsers>,
+        grants: Option<&Permit<InvitationRoles>>,
+        details: laravel::Result<(UserName, UserEmail)>,
+    ) -> laravel::Result<(UserData, Vec<RoleKey>)> {
         db::transaction(async |tx| {
+            let roles = match grants {
+                Some(grants) => {
+                    permit.require_in(tx).await?;
+                    Some(InvitationRoles::approve(tx, grants).await?)
+                }
+                None => None,
+            };
+
             let inviter_id = *permit.lock_in(tx).await?;
+
+            let (name, email) = details?;
 
             let details = InvitationDetails {
                 name: name.as_str().trim().into(),
@@ -174,13 +199,16 @@ impl<R: UsersRepository, I: InvitationRepository> Service<R, I> {
             };
 
             let user = self.create_account(tx, account).await?;
+
             let delivery = Delivery::new(&user.email)?;
 
+            let requested_roles = roles.iter().flat_map(InvitationRoles::requested).cloned().collect();
+
             self.invitations
-                .issue(tx, user.id, inviter_id, &delivery, laravel::now().timestamp())
+                .issue(tx, user.id, inviter_id, &delivery, roles, laravel::now().timestamp())
                 .await?;
 
-            Ok(user)
+            Ok((user, requested_roles))
         })
         .await
     }
@@ -199,8 +227,9 @@ impl<R: UsersRepository, I: InvitationRepository> Service<R, I> {
     ///
     /// Locks the original inviter's current `users.invite` grant. After
     /// locking the account and invitation, checks expiry again and requires
-    /// the address to match. Setting the password, verifying the address
-    /// and consuming the code commit together. Only one acceptance can win.
+    /// the address to match. Each requested assignment requires a current grant path
+    /// and reachable powers within the original approval. The assignments, password,
+    /// address verification and code consumption commit together.
     ///
     /// # Errors
     ///
@@ -209,22 +238,7 @@ impl<R: UsersRepository, I: InvitationRepository> Service<R, I> {
         let password = FillValue::<PasswordHash>::fill(password).await?;
         let digest = token_hash(token);
 
-        db::transaction(async |tx| {
-            let inviter = self
-                .invitations
-                .find_inviter(tx, &digest)
-                .await?
-                .ok_or_else(invalid_token)?;
-
-            if !InviteUsers::PERMISSION.lock_in(tx, inviter).await?
-                || !self.invitations.accept(tx, &digest, inviter, &password).await?
-            {
-                return Err(invalid_token());
-            }
-
-            Ok(())
-        })
-        .await
+        db::transaction(async |tx| self.invitations.accept(tx, &digest, &password).await).await
     }
 
     /// Claims and sends up to 100 due invitations, one at a time.
@@ -446,7 +460,7 @@ mod tests {
             invitations
                 .expect_issue()
                 .once()
-                .return_once(move |_, _, _, _, _| Err(laravel::Error::msg(failure)));
+                .return_once(move |_, _, _, _, _, _| Err(laravel::Error::msg(failure)));
 
             app.swap(Service {
                 repository: DatabaseUsersRepository,
@@ -489,10 +503,10 @@ mod tests {
         let mut invitations = MockInvitationRepository::new();
 
         invitations
-            .expect_find_inviter()
-            .withf(move |_, digest| digest == token_hash(token))
+            .expect_accept()
+            .withf(move |_, digest, _| digest == token_hash(token))
             .once()
-            .return_once(move |_, _| Err(laravel::Error::msg(failure)));
+            .return_once(move |_, _, _| Err(laravel::Error::msg(failure)));
 
         app.swap(Service {
             repository: DatabaseUsersRepository,

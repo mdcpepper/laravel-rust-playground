@@ -7,7 +7,7 @@ use crate::{
     data::{RoleChanges, RoleDefinition},
 };
 
-mod postgres;
+pub(crate) mod postgres;
 
 pub(super) use postgres::DatabaseRolesRepository;
 #[cfg(test)]

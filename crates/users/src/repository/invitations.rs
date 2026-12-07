@@ -5,19 +5,24 @@
     expect(clippy::unused_async_trait_impl, reason = "Mockall generates ready futures")
 )]
 
-use kernel::{database::postgres_transaction, parse_ulid};
 use laravel::{
     db::{self, AnyTransaction},
     hash::PasswordHash,
     str::Ulid,
     time::{Timestamp, ToSpan},
 };
-use sqlx::types::time::PrimitiveDateTime;
+
+use sqlx::types::{Json, time::PrimitiveDateTime};
+
+use kernel::database::postgres_transaction;
+use roles::{InvitationGrantPermit, InvitationRoles, Permit};
+
+use crate::{
+    CancelInvitation, InviteUsers,
+    invitations::{Delivery, invalid_token},
+};
 
 use super::{database::timestamp, reservations::LockedCancellation};
-
-use crate::{CancelInvitation, invitations::Delivery};
-use roles::Permit;
 
 /// Storage for invitation acceptance and delivery.
 pub trait InvitationRepository: Send + Sync + 'static {
@@ -33,6 +38,7 @@ pub trait InvitationRepository: Send + Sync + 'static {
         id: Ulid,
         inviter_id: Ulid,
         delivery: &Delivery,
+        roles: Option<InvitationRoles>,
         now: Timestamp,
     ) -> impl Future<Output = laravel::Result<()>> + Send;
 
@@ -47,32 +53,18 @@ pub trait InvitationRepository: Send + Sync + 'static {
         permit: &Permit<CancelInvitation>,
     ) -> impl Future<Output = laravel::Result<()>> + Send;
 
-    /// Finds the original inviter for a live code, if still present.
+    /// Locks the live invitation and its recipient. Rechecks invitation and grant authority,
+    /// applies the approved assignments, then activates the account and consumes the code.
     ///
     /// # Errors
     ///
-    /// Returns a storage error or an error decoding the inviter ID.
-    fn find_inviter(
-        &self,
-        tx: &mut AnyTransaction<'_>,
-        token_hash: &[u8],
-    ) -> impl Future<Output = laravel::Result<Option<Ulid>>> + Send;
-
-    /// Locks the account and invitation before checking expiry, then activates the account and consumes the code.
-    ///
-    /// Returns `false` if the code no longer matches a live invitation for
-    /// this inviter and the pending account's current address.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error if the account or its invitation cannot be updated.
+    /// Returns a generic token error for an unusable invitation or a storage error.
     fn accept(
         &self,
         tx: &mut AnyTransaction<'_>,
         token_hash: &[u8],
-        inviter: Ulid,
         password: &PasswordHash,
-    ) -> impl Future<Output = laravel::Result<bool>> + Send;
+    ) -> impl Future<Output = laravel::Result<()>> + Send;
 
     /// Leases one due invitation for five minutes, skipping locked rows and rechecking expiry under lock.
     /// Commits before sending so no row lock is held during mail delivery.
@@ -112,6 +104,7 @@ impl InvitationRepository for DatabaseInvitationRepository {
         id: Ulid,
         inviter_id: Ulid,
         delivery: &Delivery,
+        roles: Option<InvitationRoles>,
         now: Timestamp,
     ) -> laravel::Result<()> {
         let tx = postgres_transaction(tx)?;
@@ -124,7 +117,8 @@ impl InvitationRepository for DatabaseInvitationRepository {
             &delivery.token_hash,
             timestamp(now.checked_add(48.hours())?)?,
             &delivery.encrypted_code,
-            timestamp(now)?
+            timestamp(now)?,
+            roles.map(Json) as _
         )
         .execute(&mut *tx.native().await?)
         .await?;
@@ -140,59 +134,42 @@ impl InvitationRepository for DatabaseInvitationRepository {
         LockedCancellation::authorize(tx, permit).await?.cancel().await
     }
 
-    async fn find_inviter<'conn>(
-        &self,
-        tx: &mut AnyTransaction<'conn>,
-        token_hash: &[u8],
-    ) -> laravel::Result<Option<Ulid>> {
-        let tx = postgres_transaction(tx)?;
-
-        let inviter = sqlx::query_file_scalar!(
-            "database/queries/find_inviter.sql",
-            token_hash,
-            timestamp(laravel::now().timestamp())?,
-        )
-        .fetch_optional(&mut *tx.native().await?)
-        .await?;
-
-        inviter
-            .flatten()
-            .as_deref()
-            .map(parse_ulid)
-            .transpose()
-            .map_err(laravel::Error::msg)
-    }
-
     async fn accept<'conn>(
         &self,
         tx: &mut AnyTransaction<'conn>,
         token_hash: &[u8],
-        inviter: Ulid,
         password: &PasswordHash,
-    ) -> laravel::Result<bool> {
-        let tx = postgres_transaction(tx)?;
+    ) -> laravel::Result<()> {
+        let user_id = sqlx::query_file_scalar!(
+            "database/queries/lock_invited_account.sql",
+            token_hash,
+            timestamp(laravel::now().timestamp())?
+        )
+        .fetch_optional(&mut *postgres_transaction(tx)?.native().await?)
+        .await?
+        .ok_or_else(invalid_token)?;
 
-        let Some(user_id) = sqlx::query_file_scalar!("database/queries/lock_invited_account.sql", token_hash)
-            .fetch_optional(&mut *tx.native().await?)
+        let grants = InvitationGrantPermit::lock(tx, token_hash, InviteUsers::PERMISSION)
             .await?
-        else {
-            return Ok(false);
-        };
+            .ok_or_else(invalid_token)?;
 
-        let accepted_at = timestamp(laravel::now().timestamp())?;
+        grants.assign().await?;
 
         let activated = sqlx::query_file!(
             "database/queries/accept_invitation.sql",
             token_hash,
-            accepted_at,
+            timestamp(laravel::now().timestamp())?,
             password.as_str(),
-            inviter.to_string(),
             user_id,
         )
-        .execute(&mut *tx.native().await?)
+        .execute(&mut *postgres_transaction(tx)?.native().await?)
         .await?;
 
-        Ok(activated.rows_affected() == 1)
+        if activated.rows_affected() == 0 {
+            return Err(invalid_token());
+        }
+
+        Ok(())
     }
 
     async fn claim(&self) -> laravel::Result<Option<(Delivery, PrimitiveDateTime)>> {
@@ -263,6 +240,40 @@ mod tests {
     };
 
     use super::{DatabaseInvitationRepository, InvitationRepository};
+
+    /// Even a valid code digest cannot open the role writer outside the validated activation transaction.
+    #[laravel::test(app = users_app)]
+    async fn a_pending_code_alone_cannot_authorize_an_assignment(app: Application) -> laravel::Result<()> {
+        let inviter = User::factory().create().await?;
+        assign_reader(&inviter).await?;
+        for permission in [InviteUsers::PERMISSION, roles::GrantRoles::PERMISSION] {
+            db::table("role_permissions")
+                .insert(db::values! {role: "reader", permission: permission.key()})
+                .await?;
+        }
+        db::table("role_grant_rules")
+            .insert(db::values! {source: "reader", target: "reader"})
+            .await?;
+        app.post("/api/invitations")
+            .acting_as(&inviter)
+            .json(json!({"name":"Reader","email":"reader@example.test","roles":["reader"]}))
+            .await
+            .assert_status(201);
+
+        let encrypted = db::table("invitations")
+            .value::<String>("encrypted_code")
+            .await?
+            .ok_or_else(|| laravel::Error::msg("expected a queued invitation"))?;
+        let digest = crate::invitations::token_hash(&crypt::decrypt_string(&encrypted)?);
+        db::transaction(async |tx| {
+            let grant = roles::InvitationGrantPermit::lock(tx, &digest, InviteUsers::PERMISSION).await?;
+            assert!(grant.is_none(), "a pending account has no activation permit");
+            Ok(())
+        })
+        .await?;
+        app.assert_database_count("user_roles", 1).await;
+        Ok(())
+    }
 
     /// A worker can finish an expired delivery after re-invitation.
     #[laravel::test(app = users_app)]

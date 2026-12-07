@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO invitations (user_id, inviter_id, email, token_hash, expires_at, encrypted_code, deliver_at, role_policy)\nVALUES ($1::text, $2::text, $3, $4, $5, $6, $7, $8)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Varchar",
+        "Bytea",
+        "Timestamp",
+        "Text",
+        "Timestamp",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d55464ec3c7e9cef88b855c8084bfbd8ddc2a2b790b4e04f01854b293f63b3c9"
+}

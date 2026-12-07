@@ -1,6 +1,6 @@
 //! User invitations through the application API.
 
-use laravel::{model::update, prelude::route, testing::prelude::*};
+use laravel::{db, model::update, prelude::route, testing::prelude::*};
 
 use roles::GrantRoles;
 use users::{AccountPassword, ListUsers, User, UserFactory, http::handlers::Users};
@@ -70,6 +70,48 @@ async fn inviting_users_reserves_roleless_pending_accounts(app: Application) -> 
     Ok(())
 }
 
+/// The inviter can stage targets supported by different assigned roles.
+#[laravel::test]
+async fn issuing_an_invitation_stages_only_the_requested_roles(app: Application) -> laravel::Result<()> {
+    let inviter = inviter().await?;
+
+    for role in ["west", "east"] {
+        assign_role(&inviter, role, &[GrantRoles::PERMISSION]).await?;
+
+        db::table("role_grant_rules")
+            .insert(db::values! {source: role, target: role})
+            .await?;
+    }
+
+    for malformed in [json!({}), json!({"0":"east"}), json!([123])] {
+        app.post("/api/invitations")
+            .acting_as(&inviter)
+            .json(json!({"name":"Recipient","email":"recipient@example.test","roles":malformed}))
+            .await
+            .assert_unprocessable()
+            .assert_invalid(&["roles"]);
+    }
+    let created = app
+        .post("/api/invitations")
+        .acting_as(&inviter)
+        .json(json!({"name":"Recipient", "email":"recipient@example.test", "roles":["west","east","west"]}))
+        .await;
+
+    created.assert_status(201);
+
+    let recipient = User::query()
+        .filter(User::email.eq("recipient@example.test"))
+        .first_or_fail()
+        .await?;
+
+    created.assert_exact_json(json!({"id":recipient.id,"name":"Recipient","email":"recipient@example.test","requested_roles":["east","west"]}));
+
+    app.assert_database_missing("user_roles", json!({"user_id":recipient.id}))
+        .await;
+
+    Ok(())
+}
+
 /// Creation preserves the inviter’s session and requires request-forgery protection.
 #[laravel::test(app = app_with_login)]
 async fn creation_preserves_the_inviters_session(app: Application) -> laravel::Result<()> {
@@ -114,10 +156,12 @@ async fn creation_preserves_the_inviters_session(app: Application) -> laravel::R
     Ok(())
 }
 
-/// A name, email and optional empty role list are the only accepted fields.
+/// Authorized inviters receive field errors for malformed account details and unknown roles.
 #[laravel::test]
 async fn inviting_users_reports_invalid_fields_without_creating_accounts(app: Application) -> laravel::Result<()> {
     let inviter = inviter().await?;
+
+    assign_role(&inviter, "sponsors", &[GrantRoles::PERMISSION]).await?;
 
     for (key, value) in [
         ("name", json!("   ")),
@@ -126,6 +170,7 @@ async fn inviting_users_reports_invalid_fields_without_creating_accounts(app: Ap
         ("email", json!("invalid")),
         ("email", json!(format!("{}@example.test", "x".repeat(242)))),
         ("roles", json!(["auditor"])),
+        ("roles", json!(["invalid/key"])),
         ("roles", json!("auditor")),
         ("roles", json!(null)),
         ("password", json!(UserFactory::PASSWORD)),
@@ -145,7 +190,7 @@ async fn inviting_users_reports_invalid_fields_without_creating_accounts(app: Ap
     }
 
     app.assert_database_count("users", 1).await;
-    app.assert_database_count("user_roles", 1).await;
+    app.assert_database_count("user_roles", 2).await;
     app.assert_database_count("invitations", 0).await;
 
     Ok(())
@@ -192,15 +237,15 @@ async fn pending_accounts_are_excluded_from_sign_in_listing_and_role_grants(app:
     )
     .await?;
 
-    laravel::db::table("role_grant_rules")
-        .insert(laravel::db::values! {source: "coordinators", target: "coordinators"})
+    db::table("role_grant_rules")
+        .insert(db::values! {source: "coordinators", target: "coordinators"})
         .await?;
 
     const EMAIL: &str = "pending@example.test";
 
     app.post("/api/invitations")
         .acting_as(&inviter)
-        .json(json!({ "name": "Pending invitee", "email": EMAIL }))
+        .json(json!({ "name": "Pending invitee", "email": EMAIL, "roles":["coordinators"] }))
         .await
         .assert_status(201);
 
@@ -269,6 +314,51 @@ async fn pending_accounts_are_excluded_from_sign_in_listing_and_role_grants(app:
         json!({ "user_id": registrant.id, "role": "coordinators" }),
     )
     .await;
+
+    Ok(())
+}
+
+/// A nonempty request checks grant authority and every direct target before account fields.
+#[laravel::test]
+async fn forbidden_role_selections_create_nothing(app: Application) -> laravel::Result<()> {
+    let inviter = inviter().await?;
+
+    app.post("/api/invitations")
+        .acting_as(&inviter)
+        .json(json!({"roles":["missing"]}))
+        .await
+        .assert_forbidden();
+
+    assign_role(&inviter, "source", &[GrantRoles::PERMISSION]).await?;
+
+    for key in ["first", "second"] {
+        db::table("roles").insert(db::values! {key: key, name: key}).await?;
+    }
+
+    db::table("role_permissions")
+        .insert(db::values! {role:"first", permission:"roles.grant"})
+        .await?;
+
+    for (source, target) in [("source", "first"), ("first", "second"), ("recruiters", "second")] {
+        db::table("role_grant_rules")
+            .insert(db::values! {source:source, target:target})
+            .await?;
+    }
+
+    app.post("/api/invitations")
+        .acting_as(&inviter)
+        .json(json!({"roles":["first","second"],"email":false}))
+        .await
+        .assert_forbidden();
+
+    app.post("/api/invitations")
+        .acting_as(&inviter)
+        .json(json!({"roles":[{}, "second"]}))
+        .await
+        .assert_forbidden();
+
+    app.assert_database_empty("invitations").await;
+    app.assert_database_count("users", 1).await;
 
     Ok(())
 }

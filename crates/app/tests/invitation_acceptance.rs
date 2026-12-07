@@ -1,4 +1,7 @@
-//! Guest acceptance of roleless account invitations sent by email.
+//! Guest acceptance of account invitations sent by email.
+
+#[path = "invitation_acceptance/roles.rs"]
+mod role_invitations;
 
 use laravel::{
     db::{
@@ -49,11 +52,16 @@ async fn invite(app: &Application) -> laravel::Result<String> {
 
 /// Issues an invitation using a specific inviter.
 async fn invite_as(app: &Application, inviter: &User) -> laravel::Result<String> {
+    invite_with_roles(app, inviter, &[]).await
+}
+
+/// Issues the selected roles and returns the code from the private delivery.
+async fn invite_with_roles(app: &Application, inviter: &User, roles: &[&str]) -> laravel::Result<String> {
     let mail = mail::fake();
 
     app.post("/api/invitations")
         .acting_as(inviter)
-        .json(json!({ "name": "Recipient", "email": EMAIL }))
+        .json(json!({ "name": "Recipient", "email": EMAIL, "roles":roles }))
         .await
         .assert_status(201);
 
@@ -359,7 +367,8 @@ async fn the_code_requires_both_the_original_account_and_its_email(app: Applicat
 /// Two HTTP requests waiting on the same pending account can activate its account only once.
 #[laravel::test(app = invitation_app)]
 async fn concurrent_acceptances_allow_only_the_winning_password(fixture: Application) -> laravel::Result<()> {
-    let code = invite(&fixture).await?;
+    let inviter = role_invitations::sponsor().await?;
+    let code = invite_with_roles(&fixture, &inviter, &["alpha"]).await?;
 
     let app = app_with_committed_invitation().await?;
 
@@ -413,8 +422,13 @@ async fn concurrent_acceptances_allow_only_the_winning_password(fixture: Applica
             .assert_ok()
             .assert_authenticated_as(&recipient);
 
-        app.assert_database_missing("user_roles", json!({ "user_id": recipient.id }))
-            .await;
+        assert_eq!(
+            db::table("user_roles")
+                .filter(db::col("user_id").eq(recipient.id))
+                .pluck::<String>("role")
+                .await?,
+            ["alpha"]
+        );
 
         Ok(())
     })

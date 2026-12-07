@@ -63,10 +63,11 @@ mod service;
 mod testing;
 
 pub use data::{
-    EditRole, GrantRecipient, GrantRoles, ManageRoles, Permission, PermissionCatalog, RevokeRole, RoleGrantData,
-    RoleKey, RolePolicy,
+    EditRole, GrantRecipient, GrantRoles, KeyArray, ManageRoles, Permission, PermissionCatalog, RevokeRole,
+    RoleGrantData, RoleKey, RolePolicy,
 };
 pub use http::authorized::Authorized;
 pub use permit::{ActingUser, Permit, Policy, UserPermissions};
 pub use provider::RolesServiceProvider;
+pub use repository::postgres::assignments::invitations::{InvitationGrantPermit, InvitationRoles};
 pub use service::RolesService;

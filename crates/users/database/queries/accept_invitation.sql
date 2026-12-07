@@ -4,8 +4,8 @@ WITH activated AS (
     FROM invitations
     WHERE invitations.token_hash = $1
         AND invitations.expires_at > $2
-        AND invitations.inviter_id = $4::text
-        AND users.id = $5::text
+        AND invitations.acceptance_transaction = pg_current_xact_id()
+        AND users.id = $4::text
         AND users.id = invitations.user_id
         AND users.email = invitations.email
         AND users.invitation_accepted_at IS NULL

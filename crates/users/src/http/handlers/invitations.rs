@@ -2,8 +2,9 @@
 
 use std::marker::PhantomData;
 
-use laravel::{http::NoContent, prelude::*, validation::InvalidInput};
-use roles::Authorized;
+use laravel::{http::NoContent, prelude::*};
+use roles::{ActingUser, Authorized, InvitationRoles, KeyArray, RoleKey};
+use serde_json::Value;
 
 use crate::{
     CancelInvitation, InviteUsers, User, UserEmail, UserName,
@@ -12,7 +13,7 @@ use crate::{
     service::Service,
 };
 
-/// Fields an inviter can supply for a roleless account.
+/// Fields an inviter can supply for a pending account.
 #[laravel::input]
 #[validate(authenticated)]
 #[serde(deny_unknown_fields)]
@@ -23,9 +24,29 @@ pub(crate) struct Invitation {
     /// Address to receive the invitation.
     email: UserEmail,
 
-    /// May be omitted or supplied as an empty array.
+    /// Stable keys requested for assignment on acceptance.
     #[serde(default)]
-    roles: Vec<String>,
+    #[validate(KeyArray)]
+    roles: Vec<RoleKey>,
+}
+
+/// Reads valid targets even when the full body has field errors. Only used on rejected input.
+#[laravel::input]
+struct SubmittedRoles {
+    /// All entries, including malformed values that require grant authority to submit.
+    #[serde(default)]
+    roles: Vec<Value>,
+}
+
+impl SubmittedRoles {
+    /// Preserves the grant requirement for a nonempty list while retaining each decodable target.
+    fn targets(self) -> Option<Vec<RoleKey>> {
+        if self.roles.is_empty() {
+            return None;
+        }
+
+        Some(self.roles.iter().filter_map(Value::as_str).map(RoleKey::new).collect())
+    }
 }
 
 /// Invitation actions for the injected account service.
@@ -36,10 +57,11 @@ impl<R: UsersRepository, I: InvitationRepository> Invitations<Service<R, I>> {
     ///
     /// Requires a signed-in account with `users.invite`. Send a nonblank
     /// `name` of up to 255 characters and a valid `email` of up to 254.
-    /// Both are trimmed. Omit `roles` or send an empty array.
+    /// Both are trimmed. Optional `roles` names stable keys. Each needs a direct grant path
+    /// from one of the inviter’s assigned roles with `roles.grant`. Duplicates collapse in the sorted response.
     ///
     /// ```json
-    /// {"name": "Alex Lee", "email": "alex@example.com"}
+    /// {"name": "Alex Lee", "email": "alex@example.com", "roles": ["auditor"]}
     /// ```
     ///
     /// Returns `201` once the pending account and delivery are stored.
@@ -52,7 +74,7 @@ impl<R: UsersRepository, I: InvitationRepository> Invitations<Service<R, I>> {
     ///   "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
     ///   "name": "Alex Lee",
     ///   "email": "alex@example.com",
-    ///   "requested_roles": []
+    ///   "requested_roles": ["auditor"]
     /// }
     /// ```
     ///
@@ -60,7 +82,7 @@ impl<R: UsersRepository, I: InvitationRepository> Invitations<Service<R, I>> {
     ///
     /// - `401` for guests or `403` without permission, before field errors.
     /// - `419` if the request fails the CSRF check.
-    /// - `422` for invalid fields, a nonempty role list or extra fields such as
+    /// - `422` for invalid fields, an invalid or unknown role key or extra fields such as
     ///   `password` or `inviter_id`. An address already in use is an `email` error.
     ///   [Uniqueness checks](UserEmail) ignore case and surrounding whitespace.
     ///
@@ -68,21 +90,32 @@ impl<R: UsersRepository, I: InvitationRepository> Invitations<Service<R, I>> {
     pub(crate) async fn store(
         inviter: Authorized<User, InviteUsers>,
         service: Inject<Service<R, I>>,
-        Valid(input): Valid<Invitation>,
+        request: Request,
     ) -> laravel::Result<(StatusCode, Json<CreatedInvitation>)> {
-        if !input.roles.is_empty() {
-            return Err(InvalidInput::new()
-                .with("roles", "Invitations cannot request roles yet.")
-                .into());
-        }
+        let (requested, details) = match request.validate::<Invitation>().await {
+            Ok(input) => (
+                (!input.roles.is_empty()).then_some(input.roles),
+                Ok((input.name, input.email)),
+            ),
+            Err(error) => {
+                let roles = request.parse::<SubmittedRoles>().ok().and_then(SubmittedRoles::targets);
+                (roles, Err(error.into()))
+            }
+        };
 
-        let user = service.invite(inviter.permit(), input.name, input.email).await?;
+        let grants = match requested {
+            Some(keys) => Some(ActingUser::permit::<InvitationRoles>(&inviter, keys).await?),
+            None => None,
+        };
+        let (user, requested_roles) = service
+            .issue_invitation(inviter.permit(), grants.as_ref(), details)
+            .await?;
 
         Ok((
             StatusCode::CREATED,
             Json(CreatedInvitation {
                 user: user.into(),
-                requested_roles: [],
+                requested_roles,
             }),
         ))
     }

@@ -126,7 +126,7 @@ impl LockedGrant<'_, '_> {
 /// # Errors
 ///
 /// Returns a database error if the path cannot be checked.
-async fn lock_grant_path(
+pub(super) async fn lock_grant_path(
     tx: &mut Transaction<'_, Postgres>,
     actor_id: Ulid,
     target: &RoleKey,

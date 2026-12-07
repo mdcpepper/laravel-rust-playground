@@ -183,7 +183,8 @@ pub struct RoleChanges {
 }
 
 /// Requires a supplied selection to be a JSON array of string keys, including for an empty set.
-struct KeyArray;
+#[derive(Debug)]
+pub struct KeyArray;
 
 impl ValidationRule for KeyArray {
     fn validate(&self, field: &Field<'_>) -> impl Future<Output = Result<(), RuleError>> + Send {

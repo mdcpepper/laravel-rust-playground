@@ -2,7 +2,8 @@
 //!
 //! [Registration and invitation](http::handlers) both create accounts without
 //! roles. An invitation keeps the [account](User) pending until the recipient
-//! verifies the address and chooses a password.
+//! verifies the address and chooses a password. Acceptance assigns any requested
+//! roles after rechecking the inviter's authority and their reachable powers.
 //!
 //! For a protected read, [`ListUsers`] shows how a handler passes the approved
 //! page to the service. For a write, compare [issuing an invitation](InviteUsers)

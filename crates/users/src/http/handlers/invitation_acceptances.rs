@@ -39,8 +39,7 @@ impl<R: UsersRepository, I: InvitationRepository> InvitationAcceptances<Service<
     /// ```
     ///
     /// Returns `204` with no body. Acceptance verifies the original address,
-    /// sets the password and consumes the code. The recipient has no roles
-    /// and must sign in separately.
+    /// sets the password and consumes the code. It assigns exactly the requested roles and leaves the recipient signed out.
     ///
     /// # Errors
     ///
@@ -53,7 +52,8 @@ impl<R: UsersRepository, I: InvitationRepository> InvitationAcceptances<Service<
     /// The code expires 48 hours after issue. An unknown, used or expired
     /// code yields a generic `422` error on `token`. The same error applies
     /// if the address has changed, the inviter was deleted or the inviter
-    /// has lost `users.invite`. Hashing or storage errors leave the account unchanged.
+    /// has lost invitation or direct grant authority, or the requested roles now confer additional
+    /// permissions or delegation powers. Hashing or storage errors roll back the activation.
     pub(crate) async fn store(
         service: Inject<Service<R, I>>,
         Valid(input): Valid<Acceptance>,

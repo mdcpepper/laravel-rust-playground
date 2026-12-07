@@ -53,6 +53,6 @@ pub(crate) struct CreatedInvitation {
     #[serde(flatten)]
     pub(crate) user: UserResource,
 
-    /// Always empty because invitations grant no roles.
-    pub(crate) requested_roles: [RoleKey; 0],
+    /// Approved role keys staged for acceptance, in lexical order.
+    pub(crate) requested_roles: Vec<RoleKey>,
 }
