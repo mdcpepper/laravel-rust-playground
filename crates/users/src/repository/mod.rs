@@ -1,5 +1,6 @@
 //! Storage for accounts, session credentials and invitations.
 
+mod access_tokens;
 pub(super) mod authentication;
 mod database;
 mod invitations;
@@ -8,6 +9,7 @@ mod reservations;
 #[cfg(test)]
 use std::future;
 
+pub(super) use access_tokens::{AccessTokenRepository, DatabaseAccessTokenRepository};
 pub(super) use database::{DatabaseUsersRepository, timestamp};
 #[cfg(test)]
 pub(super) use invitations::MockDatabaseInvitationRepository as MockInvitationRepository;

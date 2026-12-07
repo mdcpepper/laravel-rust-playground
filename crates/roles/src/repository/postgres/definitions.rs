@@ -45,7 +45,7 @@ pub(super) async fn create(
 
     role.permissions = laravel::config()
         .section::<PermissionCatalog>()
-        .select(role.permissions)?;
+        .select("permissions", role.permissions)?;
 
     role.grantable_roles.sort_unstable();
     role.grantable_roles.dedup();
@@ -115,7 +115,11 @@ impl<'tx, 'conn, 'request> LockedRoleEdit<'tx, 'conn, 'request> {
         }
 
         if let Sometimes::Present(keys) = changes.permissions {
-            changes.permissions = Sometimes::Present(laravel::config().section::<PermissionCatalog>().select(keys)?);
+            changes.permissions = Sometimes::Present(
+                laravel::config()
+                    .section::<PermissionCatalog>()
+                    .select("permissions", keys)?,
+            );
         }
 
         if let Some(name) = changes.name.present() {

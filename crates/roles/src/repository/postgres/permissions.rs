@@ -7,7 +7,7 @@ use laravel::{
 };
 use sqlx::Postgres;
 
-use crate::{Permission, PermissionCatalog, PermissionRequirement, PermissionRule, Permit, Policy};
+use crate::{Permission, PermissionCatalog, PermissionRequirement, PermissionRule, Permit, Policy, permit};
 
 impl Permission {
     /// Requires the account to hold this permission in the caller's transaction.
@@ -19,7 +19,7 @@ impl Permission {
     ///
     /// Returns 403 for a missing permission. Storage and catalog errors propagate.
     pub async fn require_in(self, tx: &mut AnyTransaction<'_>, actor_id: Ulid) -> laravel::Result<()> {
-        PermissionRule::Key(self).require_in(tx, actor_id).await
+        PermissionRule::Key(self).require_in(tx, actor_id, None).await
     }
 
     /// Locks one supporting assignment and permission mapping until the caller's transaction ends.
@@ -41,8 +41,15 @@ impl PermissionRule {
     /// # Errors
     ///
     /// Returns 403 if the rule fails, or propagates storage and catalog errors.
-    pub(crate) async fn require_in(self, tx: &mut AnyTransaction<'_>, actor: Ulid) -> laravel::Result<()> {
-        let held = for_account(postgres_transaction(tx)?, actor).await?;
+    pub(crate) async fn require_in(
+        self,
+        tx: &mut AnyTransaction<'_>,
+        actor: Ulid,
+        scopes: Option<&[Permission]>,
+    ) -> laravel::Result<()> {
+        let mut held = for_account(postgres_transaction(tx)?, actor).await?;
+
+        permit::restrict_to_scopes(&mut held, scopes);
 
         if self.supporting_keys(Some(&held)).is_none() {
             return Err(laravel::abort(403));
@@ -57,8 +64,13 @@ impl PermissionRule {
     /// # Errors
     ///
     /// Returns 403 if the rule fails, or propagates storage and catalog errors.
-    pub(crate) async fn require_locked(self, tx: &mut Transaction<'_, Postgres>, actor: Ulid) -> laravel::Result<()> {
-        let mut held = None;
+    pub(crate) async fn require_locked(
+        self,
+        tx: &mut Transaction<'_, Postgres>,
+        actor: Ulid,
+        scopes: Option<&[Permission]>,
+    ) -> laravel::Result<()> {
+        let mut held = scopes.map(<[_]>::to_vec);
 
         loop {
             let branch = self
@@ -87,7 +99,11 @@ impl PermissionRule {
             .await?;
 
             // A missed lock can reveal another branch or a grant that moved while the query waited.
-            held = Some(decode_permissions(&result.permissions)?);
+            let mut current = decode_permissions(&result.permissions)?;
+
+            permit::restrict_to_scopes(&mut current, scopes);
+
+            held = Some(current);
 
             if result.locked {
                 return Ok(());
@@ -175,5 +191,7 @@ pub(super) async fn lock_permit<P: Policy>(
     tx: &mut Transaction<'_, Postgres>,
     permit: &Permit<P>,
 ) -> laravel::Result<()> {
-    P::Requires::RULE.require_locked(tx, permit.actor_id()?).await
+    P::Requires::RULE
+        .require_locked(tx, permit.actor_id()?, permit.scope.scopes())
+        .await
 }

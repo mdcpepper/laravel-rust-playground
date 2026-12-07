@@ -1,16 +1,21 @@
 //! Per-IP attempt limits for guest account endpoints.
 
+use std::marker::PhantomData;
+
 use laravel::{
     http::{Middleware, Next, header},
     prelude::*,
     rate_limit::{self, Limit},
 };
 
+use crate::{access_tokens, repository::AccessTokenRepository};
+
 /// Rejects signed-in callers and limits attempts before validating the request body.
 ///
 /// Each guest attempt occupies one slot for the full window, even on a field
 /// error. When all slots are in use, `Retry-After` gives the seconds until
-/// the first slot opens, rounded up. Each endpoint has its own slots per IP.
+/// the first slot opens, rounded up. Slots are per bucket and IP. Session
+/// sign-in and password-based token issuance share the sign-in bucket.
 #[derive(Debug)]
 pub(crate) struct GuestAttemptLimit {
     /// Namespace for this endpoint's counters.
@@ -68,5 +73,39 @@ impl Middleware for GuestAttemptLimit {
             }
         }
         Err(laravel::abort(429).with_header(header::RETRY_AFTER, retry_after.to_string()))
+    }
+}
+
+/// Checks the browser identity before CSRF or input validation.
+///
+/// # Errors
+///
+/// Returns 401 for missing or invalid credentials, 403 for bearer authentication, or a lookup error.
+#[derive(Debug)]
+pub(crate) struct SessionOnly<R>(PhantomData<R>);
+
+impl<R> Default for SessionOnly<R> {
+    fn default() -> Self {
+        Self(PhantomData)
+    }
+}
+
+impl<R: AccessTokenRepository> Middleware for SessionOnly<R> {
+    async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
+        if request.headers().contains_key(header::AUTHORIZATION) {
+            let token = request.bearer_token().ok_or_else(|| laravel::abort(401))?;
+
+            if access_tokens::lookup::<R>(token.to_owned()).await?.is_some() {
+                return Err(laravel::abort(403));
+            }
+
+            return Err(laravel::abort(401));
+        }
+
+        if !request.authenticated().await? {
+            return Err(laravel::abort(401));
+        }
+
+        Ok(next.run(request).await)
     }
 }

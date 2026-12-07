@@ -66,6 +66,17 @@ impl User {
     ///
     /// Returns a credential error or propagates a lookup, hashing or session error.
     pub async fn sign_in(auth: &Auth<Self>, email: &str, password: AccountPassword) -> laravel::Result<()> {
+        let user = Self::verify_credentials(email, password).await?;
+
+        auth.login(&user).await
+    }
+
+    /// Verifies an active account using the sign-in email comparison and exact password.
+    ///
+    /// # Errors
+    ///
+    /// Returns the common credential error or propagates a lookup or hashing failure.
+    pub(crate) async fn verify_credentials(email: &str, password: AccountPassword) -> laravel::Result<Self> {
         let user = authentication::find_login_user(email).await?;
 
         let matches = password
@@ -78,7 +89,7 @@ impl User {
                 .into());
         };
 
-        auth.login(&user).await
+        Ok(user)
     }
 }
 

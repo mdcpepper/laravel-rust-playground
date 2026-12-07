@@ -159,12 +159,17 @@ fn assert_email_conflict(result: &laravel::Result<users::UserData>) {
 #[laravel::test(app = accounts_app)]
 async fn a_non_email_collision_is_a_storage_error(app: Application) -> laravel::Result<()> {
     let create = app.resolve::<CreateAccountAction>().await;
+
     let mut tx = db::begin().await?;
+
     tx.query("CREATE UNIQUE INDEX users_name_unique ON users (name)")
         .statement()
         .await?;
+
     create.execute(&mut tx, account("one@example.test")).await?;
+
     let result = create.execute(&mut tx, account("two@example.test")).await;
+
     assert_eq!(
         result
             .as_ref()
@@ -174,5 +179,6 @@ async fn a_non_email_collision_is_a_storage_error(app: Application) -> laravel::
             .and_then(|error| error.constraint()),
         Some("users_name_unique")
     );
+
     tx.rollback().await
 }

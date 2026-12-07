@@ -35,14 +35,16 @@ impl PermissionCatalog {
         self.0.iter().copied()
     }
 
-    /// Resolves the role definition's permission selection to a sorted set of declared keys.
+    /// Resolves a request field to a sorted set of declared permission keys.
     ///
     /// # Errors
     ///
-    /// Returns a permissions field error for any key the host hasn't declared.
-    pub(crate) fn select(&self, mut keys: Vec<String>) -> laravel::Result<Vec<String>> {
+    /// Returns a validation error on the supplied field for any undeclared key.
+    pub fn select(&self, field: &'static str, mut keys: Vec<String>) -> laravel::Result<Vec<String>> {
         if keys.iter().any(|key| !self.0.contains(key.as_str())) {
-            laravel::validation::invalid!(permissions => "Choose only permissions declared by the application.");
+            return Err(laravel::validation::InvalidInput::new()
+                .with(field, "Choose only permissions declared by the application.")
+                .into());
         }
 
         keys.sort_unstable();
@@ -56,7 +58,7 @@ impl PermissionCatalog {
     /// # Errors
     ///
     /// Returns an error if no installed provider declared the key.
-    pub(crate) fn decode(&self, key: &str) -> laravel::Result<Permission> {
+    pub fn decode(&self, key: &str) -> laravel::Result<Permission> {
         self.0
             .get(key)
             .copied()

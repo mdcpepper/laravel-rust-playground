@@ -14,16 +14,22 @@ use super::database::timestamp;
 ///
 /// Returns a storage or account decoding error.
 pub(crate) async fn find_session_user(id: Ulid) -> laravel::Result<Option<User>> {
-    db::transaction(async |tx| {
-        let tx = postgres_transaction(tx)?;
+    db::transaction(async |tx| find_active_user_in(tx, id).await).await
+}
 
-        sqlx::query_file_as!(AuthUserRow, "database/queries/find_session_user.sql", id.to_string())
-            .fetch_optional(&mut *tx.native().await?)
-            .await?
-            .map(User::try_from)
-            .transpose()
-    })
-    .await
+/// Loads the same eligible account for session and bearer authentication.
+///
+/// # Errors
+///
+/// Returns a storage or account decoding error.
+pub(super) async fn find_active_user_in(tx: &mut db::AnyTransaction<'_>, id: Ulid) -> laravel::Result<Option<User>> {
+    let tx = postgres_transaction(tx)?;
+
+    sqlx::query_file_as!(AuthUserRow, "database/queries/find_session_user.sql", id.to_string())
+        .fetch_optional(&mut *tx.native().await?)
+        .await?
+        .map(User::try_from)
+        .transpose()
 }
 
 /// Loads the active account with the supplied login email.

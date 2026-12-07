@@ -218,7 +218,7 @@ pub trait Policy: Sized + Send + Sync + 'static {
 #[derive(Debug)]
 pub struct Permit<P: Policy> {
     /// Request that authenticated the actor.
-    scope: RequestScope,
+    pub(crate) scope: RequestScope,
 
     /// Authenticated account whose grant must still support this operation.
     actor_id: Ulid,
@@ -282,13 +282,31 @@ impl<P: Policy> Permit<P> {
         Ok(self.actor_id)
     }
 
+    /// Checks the token scope for an additional permission required by the stored target.
+    /// The caller must also check the account grant in its transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns 403 outside the issuing request or when its token omits this permission.
+    pub fn require_scope(&self, permission: Permission) -> laravel::Result<()> {
+        self.scope.require_current()?;
+
+        if self.scope.scopes().is_some_and(|scopes| !scopes.contains(&permission)) {
+            return Err(laravel::abort(403));
+        }
+
+        Ok(())
+    }
+
     /// Rechecks the policy's permission requirement before opening a protected read.
     ///
     /// # Errors
     ///
     /// Returns 403 for another request or lost permission. Storage errors propagate.
     pub async fn require_in(&self, tx: &mut AnyTransaction<'_>) -> laravel::Result<&P::Target> {
-        P::Requires::RULE.require_in(tx, self.actor_id()?).await?;
+        P::Requires::RULE
+            .require_in(tx, self.actor_id()?, self.scope.scopes())
+            .await?;
 
         self.target()
     }
@@ -302,7 +320,7 @@ impl<P: Policy> Permit<P> {
         let actor = self.actor_id()?;
 
         P::Requires::RULE
-            .require_locked(postgres_transaction(tx)?, actor)
+            .require_locked(postgres_transaction(tx)?, actor, self.scope.scopes())
             .await?;
 
         self.target()
@@ -311,7 +329,7 @@ impl<P: Policy> Permit<P> {
 
 /// Identifies the request currently dispatching a protected operation.
 #[derive(Clone, Debug)]
-pub(crate) struct RequestScope(Arc<()>);
+pub(crate) struct RequestScope(Arc<Option<Vec<Permission>>>);
 
 tokio::task_local! {
     /// Private scope installed by the roles provider around request handling.
@@ -321,7 +339,17 @@ tokio::task_local! {
 impl RequestScope {
     /// Runs a request with fresh authority, restoring the outer scope on return.
     pub(crate) async fn run<T>(request: impl Future<Output = T>) -> T {
-        CURRENT_REQUEST.scope(Self(Arc::new(())), request).await
+        CURRENT_REQUEST.scope(Self(Arc::new(None)), request).await
+    }
+
+    /// Runs the bearer-authenticated handler with a fresh request identity and scope limit.
+    pub(crate) async fn with_scopes<T>(scopes: Vec<Permission>, request: impl Future<Output = T>) -> T {
+        CURRENT_REQUEST.scope(Self(Arc::new(Some(scopes))), request).await
+    }
+
+    /// Returns the token's allowed permissions, or unrestricted session authority.
+    pub(crate) fn scopes(&self) -> Option<&[Permission]> {
+        self.0.as_deref()
     }
 
     /// Returns 403 if the operation is running outside the request pipeline.
@@ -346,6 +374,13 @@ impl RequestScope {
         } else {
             Err(laravel::abort(403))
         }
+    }
+}
+
+/// Intersects the account's grants with the permissions delegated to a bearer token.
+pub(crate) fn restrict_to_scopes(permissions: &mut Vec<Permission>, scopes: Option<&[Permission]>) {
+    if let Some(scopes) = scopes {
+        permissions.retain(|permission| scopes.contains(permission));
     }
 }
 
@@ -453,7 +488,9 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Actor<U, R> {
         let id = self.user.auth_id();
         let action = laravel::resolve::<ResolvePermissionsAction<R>>().await?;
 
-        let permissions = db::transaction(async |tx| action.execute(tx, id).await).await?;
+        let mut permissions = db::transaction(async |tx| action.execute(tx, id).await).await?;
+
+        restrict_to_scopes(&mut permissions, self.scope.scopes());
 
         self.scope.require_current()?;
 

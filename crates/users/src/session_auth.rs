@@ -79,6 +79,7 @@ mod tests {
             .find_for_login(&user.email)
             .await?
             .ok_or_else(|| laravel::Error::msg("expected the active login account"))?;
+
         assert_eq!(saved.id, user.id);
 
         assert_eq!(saved.updated_at, password_changed_at);

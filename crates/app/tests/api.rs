@@ -1,6 +1,6 @@
 //! Feature coverage for application API routing.
 
-use laravel::{db, prelude::route, testing::prelude::*};
+use laravel::{db, http::Method, prelude::route, testing::prelude::*};
 use roles::{GrantRoles, ManageRoles, PermissionCatalog};
 use users::{
     InviteUsers, ListUsers, User, UserFactory,
@@ -380,7 +380,7 @@ async fn concurrent_rule_transfer_rechecks_each_grantors_paths(_fixture: Applica
 /// The API explicitly sets a zero cache lifetime for cross-origin preflight responses.
 #[laravel::test]
 async fn api_preflights_have_zero_max_age(app: Application) {
-    app.request(laravel::http::Method::OPTIONS, "/api/invitations")
+    app.request(Method::OPTIONS, "/api/invitations")
         .header("Origin", "https://client.example")
         .header("Access-Control-Request-Method", "POST")
         .await
@@ -391,14 +391,20 @@ async fn api_preflights_have_zero_max_age(app: Application) {
 #[laravel::test]
 async fn a_user_listing_grant_cannot_lock_invitation_authority(_app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
+
     assign_role(&user, "readers", &[ListUsers::PERMISSION]).await?;
+
     let mut tx = db::begin().await?;
+
     assert!(ListUsers::PERMISSION.lock_in(&mut tx, user.id).await?);
+
     let can_invite = tokio::time::timeout(
         std::time::Duration::from_secs(5),
         InviteUsers::PERMISSION.lock_in(&mut tx, user.id),
     )
     .await??;
+
     assert!(!can_invite);
+
     tx.rollback().await
 }

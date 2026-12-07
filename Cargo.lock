@@ -2932,6 +2932,7 @@ version = "0.1.0"
 dependencies = [
  "kernel",
  "laravel-rust",
+ "laravel-rust-http",
  "mockall",
  "serde",
  "sqlx",

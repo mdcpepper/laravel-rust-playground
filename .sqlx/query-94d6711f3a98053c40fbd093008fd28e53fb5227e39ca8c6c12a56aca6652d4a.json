@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM personal_access_tokens\nWHERE id = $1::text AND user_id = $2::text\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "94d6711f3a98053c40fbd093008fd28e53fb5227e39ca8c6c12a56aca6652d4a"
+}

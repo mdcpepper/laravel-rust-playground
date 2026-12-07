@@ -71,6 +71,7 @@ impl<'tx, 'conn> PendingInvitation<'tx, 'conn> {
 
         let approval = match &invitation.policy {
             Some(policy) => {
+                permit.require_scope(roles::GrantRoles::PERMISSION)?;
                 policy
                     .recheck(postgres_transaction(invitation.tx)?, target.inviter_id)
                     .await?

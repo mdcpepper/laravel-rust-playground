@@ -4,8 +4,8 @@
 mod revocation;
 mod support;
 
-use laravel::db;
-use laravel::testing::prelude::*;
+use laravel::{db, testing::prelude::*};
+
 use roles::{GrantRoles, PermissionCatalog, ResolvePermissionsAction, RolesServiceProvider};
 use support::{TestAccount, allow_role_grants};
 
@@ -503,15 +503,19 @@ async fn failed_permission_writes_roll_back_the_whole_definition(app: Applicatio
 #[laravel::test(app = management_app)]
 async fn grant_rule_storage_errors_roll_back_the_role(app: Application) -> laravel::Result<()> {
     let actor = account_with_role_management().await?;
+
     db::query!("ALTER TABLE role_grant_rules ADD CHECK (target <> 'curators')")
         .unprepared()
         .await?;
+
     app.post("/api/roles")
         .acting_as(&actor)
         .json(json!({"key":"delegates", "name":"Delegates", "permissions":[], "grantable_roles":["curators"]}))
         .await
         .assert_internal_server_error();
+
     app.assert_database_missing("roles", json!({"key":"delegates"})).await;
+
     Ok(())
 }
 
@@ -713,8 +717,10 @@ async fn a_custom_role_with_grant_permission_can_assign_roles(app: Application) 
 async fn grant_insert_errors_distinguish_missing_recipients(app: Application) -> laravel::Result<()> {
     let actor = TestAccount::persist().await?;
     let target = TestAccount::persist().await?;
+
     allow_role_grants("coordinators").await?;
     assign_role(&actor, "coordinators").await?;
+
     db::table("role_grant_rules")
         .insert(db::values! {source:"coordinators",target:"reviewers"})
         .await?;
@@ -726,18 +732,24 @@ async fn grant_insert_errors_distinguish_missing_recipients(app: Application) ->
     db::query!("CREATE TEMP TABLE role_grant_recipients AS SELECT id FROM users")
         .unprepared()
         .await?;
+
     db::query!("ALTER TABLE user_roles ADD CONSTRAINT allowed_role CHECK (role <> 'reviewers')")
         .unprepared()
         .await?;
+
     grant().await.assert_internal_server_error();
+
     db::query!("ALTER TABLE user_roles DROP CONSTRAINT allowed_role")
         .unprepared()
         .await?;
 
     db::table("users").filter(db::col("id").eq(target.id)).delete().await?;
+
     grant().await.assert_not_found();
+
     app.assert_database_missing("user_roles", json!({"user_id":target.id}))
         .await;
+
     Ok(())
 }
 
@@ -791,6 +803,7 @@ async fn extra_grant_fields_leave_assignments_unchanged(app: Application) -> lar
 
     app.assert_database_count("user_roles", 2).await;
     app.assert_database_has("user_roles", authority).await;
+
     app.assert_database_has("user_roles", json!({ "user_id": recipient.id, "role": "reviewers" }))
         .await;
 

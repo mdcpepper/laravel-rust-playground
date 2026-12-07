@@ -5,7 +5,8 @@
 //! verifies the address and chooses a password. Acceptance assigns any requested
 //! roles after rechecking the inviter's authority and their reachable powers.
 //! After registration or acceptance, [start a session](http::handlers::sessions::store)
-//! to use the account's permissions on subsequent requests.
+//! to use the account's permissions on subsequent requests. CLI clients can issue
+//! [scoped personal access tokens](access_tokens) with their credentials.
 //!
 //! For a protected read, [`ListUsers`] shows how a handler passes the approved
 //! page to [the listing action](ListUsersAction). For a write, compare [issuing an invitation](IssueInvitationAction)
@@ -15,6 +16,7 @@
 
 #![cfg_attr(not(test), deny(clippy::missing_errors_doc, clippy::missing_panics_doc))]
 
+pub mod access_tokens;
 mod actions;
 mod data;
 pub mod http;

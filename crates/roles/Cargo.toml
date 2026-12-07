@@ -9,6 +9,7 @@ publish.workspace = true
 verify = true
 
 [dependencies]
+laravel-http = { package = "laravel-rust-http", version = "0.1", default-features = false }
 kernel = { path = "../kernel" }
 laravel-rust = { version = "0.1", default-features = false, features = ["database-postgres"] }
 serde = { version = "1", features = ["derive"] }

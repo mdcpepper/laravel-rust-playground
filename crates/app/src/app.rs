@@ -13,8 +13,9 @@ use users::{User, UsersServiceProvider, configure_session_auth};
 ///
 /// Registration and invitation acceptance leave the caller signed out.
 /// Send the email and password to [`POST /api/sessions`](users::http::handlers::sessions::store), then reuse the
-/// returned cookie on protected routes. Session creation and protected
+/// returned cookie on protected routes. Session creation and cookie-authenticated
 /// writes require `Sec-Fetch-Site: same-origin` or a matching CSRF token.
+/// CLI clients can issue [scoped bearer tokens](users::access_tokens) over HTTPS.
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .with_providers(|providers| {

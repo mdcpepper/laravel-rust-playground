@@ -1,10 +1,13 @@
 //! Account identities and application setup for the roles crate's own tests.
 
+use std::sync::Arc;
+
 use laravel::{
     Application,
     auth::{Authenticated, Authorizable},
     db,
     foundation::ApplicationBuilder,
+    http,
 };
 
 #[path = "../tests/support/mod.rs"]
@@ -64,17 +67,13 @@ pub(crate) fn mock_roles_app() -> Application {
 }
 
 /// Simulates an earlier extractor having resolved permissions for a different identity.
-#[laravel::http::middleware]
-async fn other_accounts_snapshot(
-    mut request: laravel::http::Request,
-    next: laravel::http::Next,
-) -> laravel::http::Response {
-    request
-        .extensions_mut()
-        .insert(std::sync::Arc::new(crate::UserPermissions {
-            id: TestAccount::new().id,
-            permissions: vec![GrantRoles::PERMISSION],
-        }));
+#[http::middleware]
+async fn other_accounts_snapshot(mut request: http::Request, next: http::Next) -> http::Response {
+    request.extensions_mut().insert(Arc::new(crate::UserPermissions {
+        id: TestAccount::new().id,
+        permissions: vec![GrantRoles::PERMISSION],
+    }));
+
     next.run(request).await
 }
 

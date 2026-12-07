@@ -27,10 +27,12 @@ mod tests {
     #[test]
     fn parses_only_representable_ulids() {
         let id = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+
         assert_eq!(
             parse_ulid(&id.to_ascii_lowercase()).map(|parsed| parsed.to_string()),
             Ok(id.to_owned())
         );
+
         assert!(parse_ulid("80000000000000000000000000").is_err());
     }
 }

@@ -76,6 +76,7 @@ pub use data::{
     EditRole, GrantRecipient, GrantRoles, KeyArray, ManageRoles, PermissionCatalog, RequestedRole, RevokeRole,
     RoleGrantData, RoleKey, RolePolicy,
 };
+pub use http::api_credentials::{BearerLookup, BearerProvider, api_credentials, browser_session};
 pub use http::authorized::Authorized;
 pub use permission_rule::{Permission, PermissionRule};
 pub use permit::{
