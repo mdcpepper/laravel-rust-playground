@@ -33,19 +33,20 @@ pub(crate) struct Invitation {
 /// Reads valid targets even when the full body has field errors. Only used on rejected input.
 #[laravel::input]
 struct SubmittedRoles {
-    /// All entries, including malformed values that require grant authority to submit.
+    /// Preserve the submitted shape so numeric-keyed objects cannot become grant targets.
     #[serde(default)]
-    roles: Vec<Value>,
+    roles: Value,
 }
 
 impl SubmittedRoles {
     /// Preserves the grant requirement for a nonempty list while retaining each decodable target.
     fn targets(self) -> Option<Vec<RoleKey>> {
-        if self.roles.is_empty() {
+        let roles = self.roles.as_array()?;
+        if roles.is_empty() {
             return None;
         }
 
-        Some(self.roles.iter().filter_map(Value::as_str).map(RoleKey::new).collect())
+        Some(roles.iter().filter_map(Value::as_str).map(RoleKey::new).collect())
     }
 }
 
@@ -57,8 +58,9 @@ impl<R: UsersRepository, I: InvitationRepository> Invitations<Service<R, I>> {
     ///
     /// Requires a signed-in account with `users.invite`. Send a nonblank
     /// `name` of up to 255 characters and a valid `email` of up to 254.
-    /// Both are trimmed. Optional `roles` names stable keys. Each needs a direct grant path
-    /// from one of the inviter’s assigned roles with `roles.grant`. Duplicates collapse in the sorted response.
+    /// Both are trimmed. Omit `roles` or send `[]` to invite without roles.
+    /// When supplied, `roles` must be a JSON array of stable role keys. Each key needs a direct grant
+    /// path from one of the inviter’s assigned roles with `roles.grant`. Duplicates collapse in the sorted response.
     ///
     /// ```json
     /// {"name": "Alex Lee", "email": "alex@example.com", "roles": ["auditor"]}
@@ -82,6 +84,7 @@ impl<R: UsersRepository, I: InvitationRepository> Invitations<Service<R, I>> {
     ///
     /// - `401` for guests or `403` without permission, before field errors.
     /// - `419` if the request fails the CSRF check.
+    /// - `422` on `roles` if it is present and is not an array, including `null`.
     /// - `422` for invalid fields, an invalid or unknown role key or extra fields such as
     ///   `password` or `inviter_id`. An address already in use is an `email` error.
     ///   [Uniqueness checks](UserEmail) ignore case and surrounding whitespace.

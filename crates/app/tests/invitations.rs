@@ -18,15 +18,59 @@ use invite_fixtures::{assign_role, inviter};
 /// Only an authenticated creator may invite another user.
 #[laravel::test]
 async fn inviting_users_checks_permission_before_validating_fields(app: Application) -> laravel::Result<()> {
-    app.post("/api/invitations").json(json!({})).await.assert_unauthorized();
+    let body = json!({"name":"Recipient", "email":"recipient@example.test", "roles":{"0":"auditor"}});
+
+    app.post("/api/invitations").json(&body).await.assert_unauthorized();
 
     let caller = User::factory().create().await?;
 
     app.post("/api/invitations")
         .acting_as(&caller)
-        .json(json!({}))
+        .json(&body)
         .await
         .assert_forbidden();
+
+    app.assert_database_count("users", 1).await;
+    app.assert_database_empty("invitations").await;
+    app.assert_database_empty("user_roles").await;
+
+    Ok(())
+}
+
+/// A malformed selection leaves the address available to the inviter for immediate reuse.
+#[laravel::test]
+async fn inviting_users_requires_an_array_for_roles(app: Application) -> laravel::Result<()> {
+    let inviter = inviter().await?;
+    let mut body = json!({"name":"Recipient", "email":"recipient@example.test"});
+
+    for roles in [
+        json!({}),
+        json!({"0":"auditor"}),
+        json!("auditor"),
+        json!(42),
+        json!(false),
+        json!(null),
+    ] {
+        body["roles"] = roles;
+        app.post("/api/invitations")
+            .acting_as(&inviter)
+            .json(&body)
+            .await
+            .assert_unprocessable()
+            .assert_invalid(&["roles"]);
+    }
+
+    app.assert_database_count("users", 1).await;
+    app.assert_database_empty("invitations").await;
+    app.assert_database_count("user_roles", 1).await;
+
+    body["roles"] = json!([]);
+    app.post("/api/invitations")
+        .acting_as(&inviter)
+        .json(body)
+        .await
+        .assert_status(201)
+        .assert_json_path("requested_roles", json!([]));
 
     Ok(())
 }
