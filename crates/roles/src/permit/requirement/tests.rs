@@ -184,3 +184,43 @@ async fn compound_permits_recheck_and_lock_a_current_branch(app: Application) ->
     })
     .await
 }
+
+/// A refreshed account snapshot cannot authorize a branch outside the token's scopes.
+#[laravel::test(app = reports_app)]
+async fn scoped_compound_permit_rejects_an_unscoped_alternative(_app: Application) -> laravel::Result<()> {
+    let account = TestAccount::persist().await?;
+    for role in ["managers", "grantors", "auditors"] {
+        db::table("user_roles")
+            .insert(db::values! { user_id: account.id, role: role })
+            .await?;
+    }
+
+    let scopes = vec![ManageRoles::PERMISSION, GrantRoles::PERMISSION];
+    RequestScope::with_scopes(scopes, async {
+        let actor = ActingUser::new(account)?;
+        let target = laravel::str::ulid();
+        let permit = actor.permit::<ViewReport>(Ok(Params(target))).await?;
+
+        db::table("user_roles")
+            .filter(db::col("user_id").eq(actor.user().id))
+            .filter(db::col("role").eq("grantors"))
+            .delete()
+            .await?;
+
+        let denied = Some(StatusCode::FORBIDDEN);
+        assert_eq!(
+            actor
+                .permit::<ViewReport>(Ok(Params(target)))
+                .await
+                .err()
+                .map(|e| e.status()),
+            denied
+        );
+
+        let mut tx = db::begin().await?;
+        assert_eq!(permit.require_in(&mut tx).await.err().map(|e| e.status()), denied);
+        assert_eq!(permit.lock_in(&mut tx).await.err().map(|e| e.status()), denied);
+        tx.rollback().await
+    })
+    .await
+}

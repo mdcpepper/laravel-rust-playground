@@ -377,13 +377,6 @@ impl RequestScope {
     }
 }
 
-/// Intersects the account's grants with the permissions delegated to a bearer token.
-pub(crate) fn restrict_to_scopes(permissions: &mut Vec<Permission>, scopes: Option<&[Permission]>) {
-    if let Some(scopes) = scopes {
-        permissions.retain(|permission| scopes.contains(permission));
-    }
-}
-
 /// Effective permissions resolved for one account at the time of an authorization check.
 ///
 /// [`ActingUser`]'s `permissions().await?` returns a snapshot. A policy
@@ -490,7 +483,7 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Actor<U, R> {
 
         let mut permissions = db::transaction(async |tx| action.execute(tx, id).await).await?;
 
-        restrict_to_scopes(&mut permissions, self.scope.scopes());
+        crate::permission_rule::restrict_to_scopes(&mut permissions, self.scope.scopes());
 
         self.scope.require_current()?;
 

@@ -7,7 +7,7 @@ use laravel::{
 };
 use sqlx::Postgres;
 
-use crate::{Permission, PermissionCatalog, PermissionRequirement, PermissionRule, Permit, Policy, permit};
+use crate::{Permission, PermissionCatalog, PermissionRequirement, PermissionRule, Permit, Policy};
 
 impl Permission {
     /// Requires the account to hold this permission in the caller's transaction.
@@ -47,11 +47,9 @@ impl PermissionRule {
         actor: Ulid,
         scopes: Option<&[Permission]>,
     ) -> laravel::Result<()> {
-        let mut held = for_account(postgres_transaction(tx)?, actor).await?;
+        let held = for_account(postgres_transaction(tx)?, actor).await?;
 
-        permit::restrict_to_scopes(&mut held, scopes);
-
-        if self.supporting_keys(Some(&held)).is_none() {
+        if self.scoped_supporting_keys(held, scopes).is_none() {
             return Err(laravel::abort(403));
         }
 
@@ -70,12 +68,10 @@ impl PermissionRule {
         actor: Ulid,
         scopes: Option<&[Permission]>,
     ) -> laravel::Result<()> {
-        let mut held = scopes.map(<[_]>::to_vec);
+        let mut candidate = self.supporting_keys(scopes);
 
         loop {
-            let branch = self
-                .supporting_keys(held.as_deref())
-                .ok_or_else(|| laravel::abort(403))?;
+            let branch = candidate.ok_or_else(|| laravel::abort(403))?;
 
             if let (Self::Key(_), [key]) = (self, branch.as_slice()) {
                 return if lock(tx, actor, *key).await? {
@@ -99,15 +95,13 @@ impl PermissionRule {
             .await?;
 
             // A missed lock can reveal another branch or a grant that moved while the query waited.
-            let mut current = decode_permissions(&result.permissions)?;
-
-            permit::restrict_to_scopes(&mut current, scopes);
-
-            held = Some(current);
+            let current = decode_permissions(&result.permissions)?;
 
             if result.locked {
                 return Ok(());
             }
+
+            candidate = self.scoped_supporting_keys(current, scopes);
         }
     }
 }
