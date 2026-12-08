@@ -19,6 +19,7 @@ use users::{User, UsersServiceProvider, configure_session_auth};
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .with_providers(|providers| {
+            providers.add(api_docs::ApiDocsServiceProvider);
             providers.add(UsersServiceProvider::default());
             providers.add(RolesServiceProvider::for_user::<User>());
         })

@@ -9,6 +9,7 @@ use crate::{
 
 /// Public registration fields.
 #[laravel::input]
+#[derive(utoipa::ToSchema)]
 #[validate(anyone)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Registration {
@@ -21,13 +22,17 @@ pub(crate) struct Registration {
     email: UserEmail,
 
     /// Exact password chosen by the guest.
+    #[schema(value_type = String, format = Password, write_only, min_length = 15, max_length = 128)]
     password: AccountPassword,
 }
 
 /// Guest registration through the injected action.
 pub(crate) struct Registrations;
 
+#[api_docs_macros::documented(operations)]
 impl Registrations {
+    /// Register an account.
+    ///
     /// `POST /api/register` creates an unverified account for a guest.
     ///
     /// Send exactly these three fields.
@@ -63,11 +68,22 @@ impl Registrations {
     /// - `403` if already signed in. The existing session is preserved.
     /// - `422` for invalid or unexpected fields, including `roles`. An address
     ///   held by an active account or a live invitation is an `email` error.
-    ///   [Uniqueness checks](UserEmail) ignore case and surrounding whitespace.
+    ///   Uniqueness checks ignore case and surrounding whitespace.
     /// - `429` after five attempts per IP in an hour, including invalid submissions.
     ///   `Retry-After` gives the wait in seconds.
     ///
     /// Hashing or storage failures leave no new account.
+    #[utoipa::path(
+        post, path = "/api/register", tag = "Users",
+        operation_id = "registerAccount",
+        request_body = Registration,
+        responses(
+            (status = 201, description = "Account registered", body = CreatedAccount),
+            (status = 403, description = "Caller is already signed in"),
+            (status = 422, description = "Invalid input"),
+            (status = 429, description = "Too many attempts"),
+        )
+    )]
     pub(crate) async fn store<R: UsersRepository>(
         register: Inject<RegisterUserAction<R>>,
         Valid(input): Valid<Registration>,

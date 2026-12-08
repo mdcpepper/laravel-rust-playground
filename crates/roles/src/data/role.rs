@@ -13,7 +13,9 @@ use crate::{GrantRoles, Permission, PermissionKey, Policy, UserPermissions};
 
 /// Stable identifier used by role routes and assignments. Renaming a role
 /// changes only its display name.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, laravel::Newtype, sqlx::Type)]
+#[derive(
+    utoipa::ToSchema, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, laravel::Newtype, sqlx::Type,
+)]
 #[serde(transparent)]
 #[sqlx(transparent)]
 pub struct RoleKey(String);
@@ -41,6 +43,7 @@ impl RoleKey {
 
 /// A runtime role and its selected permission keys.
 #[laravel::input]
+#[derive(utoipa::ToSchema)]
 #[validate(authenticated)]
 #[serde(deny_unknown_fields)]
 #[derive(Debug)]
@@ -170,19 +173,23 @@ impl Policy for EditRole {
 
 /// Policy changes requested for an existing role.
 #[laravel::input]
+#[derive(utoipa::ToSchema)]
 #[validate(authenticated)]
 #[serde(deny_unknown_fields)]
 #[derive(Debug)]
 pub struct RoleChanges {
     /// New display name, if supplied.
+    #[schema(value_type = String, required = false)]
     pub name: Sometimes<String>,
 
     /// Replacement selection, including an empty set to remove all permissions.
     #[validate(KeyArray)]
+    #[schema(value_type = Vec<String>, required = false)]
     pub permissions: Sometimes<Vec<String>>,
 
     /// Replacement targets. Omission preserves the role’s current rules.
     #[validate(KeyArray)]
+    #[schema(value_type = Vec<RoleKey>, required = false)]
     pub grantable_roles: Sometimes<Vec<RoleKey>>,
 }
 

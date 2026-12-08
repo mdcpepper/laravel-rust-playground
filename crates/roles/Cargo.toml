@@ -9,6 +9,8 @@ publish.workspace = true
 verify = true
 
 [dependencies]
+api-docs-macros = { path = "../api-docs/macros" }
+utoipa.workspace = true
 laravel-http = { package = "laravel-rust-http", version = "0.1", default-features = false }
 kernel = { path = "../kernel" }
 laravel-rust = { version = "0.1", default-features = false, features = ["database-postgres"] }

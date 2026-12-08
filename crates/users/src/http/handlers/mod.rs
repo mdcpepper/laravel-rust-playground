@@ -12,3 +12,19 @@ pub mod sessions;
 
 /// User routes registered by the database-backed users provider.
 pub type Users = list::Users<ListUsersAction>;
+
+/// `OpenAPI` operations and wire schemas contributed by the users package.
+#[derive(Debug, utoipa::OpenApi)]
+#[openapi(paths(
+    registrations::operations::store,
+    sessions::store,
+    access_tokens::credential::store,
+    access_tokens::personal::store,
+    access_tokens::personal::destroy,
+    list::operations::index,
+    invitations::operations::store,
+    invitations::operations::destroy,
+    invitation_resends::operations::store,
+    invitation_acceptances::operations::store,
+))]
+pub struct UsersApi;

@@ -22,7 +22,10 @@ use crate::{
 /// available for the `permissions` array. Any declared key can be included, even `roles.manage` itself.
 pub(crate) struct Roles<U, R>(PhantomData<(U, R)>);
 
+#[api_docs_macros::documented(operations)]
 impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, R> {
+    /// List role definitions.
+    ///
     /// `GET /api/roles` returns `200` with an array of role definitions sorted by key.
     ///
     /// Requires a signed-in account with `roles.manage`. Each definition
@@ -33,6 +36,16 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, R> {
     ///
     /// Returns `401` for guests or `403` without permission.
     /// Storage and permission decoding errors propagate.
+    #[utoipa::path(
+        get, path = "/api/roles", tag = "Roles",
+        operation_id = "listRoles",
+        security(("session" = []), ("bearer" = [])),
+        responses(
+            (status = 200, description = "OK", body = Vec<RoleResource>),
+            (status = 401, description = "Authentication required"),
+            (status = 403, description = "Insufficient permission"),
+        )
+    )]
     pub(crate) async fn index(
         actor: AuthorizedUser<U, ManageRoles, R>,
         action: Inject<ListRolesAction<R>>,
@@ -42,6 +55,8 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, R> {
         Ok(Json(roles.into_iter().map(RoleResource::from).collect()))
     }
 
+    /// Create a role.
+    ///
     /// `POST /api/roles` creates an unassigned role and returns `201` with its definition.
     ///
     /// Requires a signed-in account with `roles.manage`. Supply a key, name
@@ -71,6 +86,19 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, R> {
     /// - `422` for invalid or unknown fields, a duplicate key, an undeclared permission or an unknown target.
     ///
     /// A storage failure rolls back the definition, permission mappings and grant rules.
+    #[utoipa::path(
+        post, path = "/api/roles", tag = "Roles",
+        operation_id = "createRole",
+        request_body = RoleDefinition,
+        security(("session" = []), ("bearer" = [])),
+        responses(
+            (status = 201, description = "Role created", body = RoleResource),
+            (status = 401, description = "Authentication required"),
+            (status = 403, description = "Insufficient permission"),
+            (status = 419, description = "Request forgery check failed"),
+            (status = 422, description = "Invalid input"),
+        )
+    )]
     pub(crate) async fn store(
         actor: AuthorizedUser<U, ManageRoles, R>,
         action: Inject<CreateRoleAction<R>>,
@@ -82,11 +110,13 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, R> {
         Ok((StatusCode::CREATED, Json(role.into())))
     }
 
+    /// Edit a role.
+    ///
     /// `PATCH /api/roles/{role}` returns `200` with the updated definition.
     ///
     /// Requires a signed-in account with `roles.manage`. Use the stable key
     /// in the URL. The optional `name`, `permissions` and `grantable_roles`
-    /// fields follow the [creation rules](Self::store). Omitted fields stay
+    /// fields follow the rules for `POST /api/roles`. Omitted fields stay
     /// unchanged. A supplied array replaces its set. Send `{"grantable_roles":[]}`
     /// to clear all outgoing rules. The response contains the complete definition.
     ///
@@ -102,6 +132,21 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, R> {
     ///
     /// Authorization and target checks take precedence over field errors.
     /// A failed edit preserves the definition and its assignments.
+    #[utoipa::path(
+        patch, path = "/api/roles/{role}", tag = "Roles",
+        operation_id = "updateRole",
+        params(("role" = String, Path, description = "Stable role key")),
+        request_body = RoleChanges,
+        security(("session" = []), ("bearer" = [])),
+        responses(
+            (status = 200, description = "OK", body = RoleResource),
+            (status = 401, description = "Authentication required"),
+            (status = 403, description = "Insufficient permission"),
+            (status = 404, description = "Target not found"),
+            (status = 419, description = "Request forgery check failed"),
+            (status = 422, description = "Invalid input"),
+        )
+    )]
     pub(crate) async fn update(
         actor: Actor<U, R>,
         role: laravel::Result<Params<RoleKey>>,
@@ -120,11 +165,27 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, R> {
         Ok(Json(role.into()))
     }
 
+    /// Edit the role with the key grantable.
+    ///
     /// Edits the role at the literal discovery path, which takes routing precedence over `{role}`.
     ///
     /// # Errors
     ///
-    /// Returns the same authorization, field and storage errors as [`Self::update`].
+    /// Returns the same authorization, field and storage errors as `PATCH /api/roles/{role}`.
+    #[utoipa::path(
+        patch, path = "/api/roles/grantable", tag = "Roles",
+        operation_id = "updateGrantableRole",
+        request_body = RoleChanges,
+        security(("session" = []), ("bearer" = [])),
+        responses(
+            (status = 200, description = "OK", body = RoleResource),
+            (status = 401, description = "Authentication required"),
+            (status = 403, description = "Insufficient permission"),
+            (status = 404, description = "Target not found"),
+            (status = 419, description = "Request forgery check failed"),
+            (status = 422, description = "Invalid input"),
+        )
+    )]
     pub(crate) async fn update_grantable(
         actor: Actor<U, R>,
         action: Inject<EditRoleAction<R>>,

@@ -6,10 +6,11 @@ use serde::Deserialize;
 ///
 /// Account creation trims the address. PostgreSQL enforces uniqueness across
 /// active and pending accounts after trimming whitespace and applying Unicode
-/// case folding. [Sign-in](crate::User::sign_in) uses the same comparison
+/// case folding. Sign-in uses the same comparison
 /// and preserves the address as stored.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, laravel::Newtype)]
+#[derive(utoipa::ToSchema, Clone, Debug, PartialEq, Eq, Deserialize, laravel::Newtype)]
 #[serde(transparent)]
+#[schema(format = Email)]
 pub struct UserEmail(String);
 
 impl UserEmail {

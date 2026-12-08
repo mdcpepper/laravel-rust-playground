@@ -16,7 +16,10 @@ use crate::{ListUsers, ListUsersAction, User, http::responses::UserListPageRespo
 #[derive(Debug)]
 pub struct Users<S>(PhantomData<S>);
 
+#[api_docs_macros::documented(operations)]
 impl<R: UsersRepository> Users<ListUsersAction<R>> {
+    /// List active accounts.
+    ///
     /// `GET /api/users` lists active accounts for a signed-in user with `users.list`.
     ///
     /// Use `?page=2` to request the second page. A missing, invalid or
@@ -48,6 +51,17 @@ impl<R: UsersRepository> Users<ListUsersAction<R>> {
     ///
     /// Returns `401` for guests or `403` without permission.
     /// A storage or row decoding error fails the entire response.
+    #[utoipa::path(
+        get, path = "/api/users", tag = "Users",
+        operation_id = "listUsers",
+        params(("page" = Option<u64>, Query, description = "One-based page number (default 1)")),
+        security(("session" = []), ("bearer" = [])),
+        responses(
+            (status = 200, description = "OK", body = crate::http::responses::UserListPage),
+            (status = 401, description = "Authentication required"),
+            (status = 403, description = "Insufficient permission"),
+        )
+    )]
     pub async fn index(
         reader: Authorized<User, ListUsers>,
         list_users: Inject<ListUsersAction<R>>,

@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::{RoleKey, data::RoleDefinition};
 
 /// The policy fields exposed in the role catalog and the grantor's choices.
-#[derive(Debug, Serialize)]
+#[derive(utoipa::ToSchema, Debug, Serialize)]
 pub(crate) struct RoleResource {
     /// Stable key used in routes and assignments.
     key: RoleKey,

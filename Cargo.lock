@@ -130,9 +130,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
+name = "api-docs"
+version = "0.1.0"
+dependencies = [
+ "laravel-rust",
+ "roles",
+ "users",
+ "utoipa",
+]
+
+[[package]]
+name = "api-docs-macros"
+version = "0.1.0"
+dependencies = [
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "app"
 version = "0.1.0"
 dependencies = [
+ "api-docs",
  "laravel-rust",
  "mimalloc",
  "roles",
@@ -2930,6 +2949,7 @@ dependencies = [
 name = "roles"
 version = "0.1.0"
 dependencies = [
+ "api-docs-macros",
  "kernel",
  "laravel-rust",
  "laravel-rust-http",
@@ -2937,6 +2957,7 @@ dependencies = [
  "serde",
  "sqlx",
  "tokio",
+ "utoipa",
  "vstd",
 ]
 
@@ -4012,6 +4033,7 @@ dependencies = [
 name = "users"
 version = "0.1.0"
 dependencies = [
+ "api-docs-macros",
  "argon2",
  "kernel",
  "laravel-rust",
@@ -4022,6 +4044,7 @@ dependencies = [
  "sha2",
  "sqlx",
  "tokio",
+ "utoipa",
 ]
 
 [[package]]
@@ -4044,6 +4067,30 @@ name = "utf_types"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
+
+[[package]]
+name = "utoipa"
+version = "6.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8765fe27aeff71012a3f90fa474cf1df863a7d0dd81ed25de4e63fff2544994f"
+dependencies = [
+ "indexmap",
+ "serde",
+ "serde_json",
+ "utoipa-gen",
+]
+
+[[package]]
+name = "utoipa-gen"
+version = "6.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d935f1c83fdf8b88f09bbe050d0cea78ea4afee6d7b0317403228c1200b2c8ab"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+ "ulid",
+]
 
 [[package]]
 name = "uuid"

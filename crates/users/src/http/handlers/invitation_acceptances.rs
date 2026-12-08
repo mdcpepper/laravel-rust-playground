@@ -6,6 +6,7 @@ use crate::{AcceptInvitationAction, AccountPassword, repository::InvitationRepos
 
 /// Credentials supplied by the recipient of the invitation.
 #[laravel::input]
+#[derive(utoipa::ToSchema)]
 #[validate(anyone)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Acceptance {
@@ -13,13 +14,17 @@ pub(crate) struct Acceptance {
     token: String,
 
     /// Initial password chosen by the recipient.
+    #[schema(value_type = String, format = Password, write_only, min_length = 15, max_length = 128)]
     password: AccountPassword,
 }
 
 /// Invitation acceptance through the injected action.
 pub(crate) struct InvitationAcceptances;
 
+#[api_docs_macros::documented(operations)]
 impl InvitationAcceptances {
+    /// Accept an invitation.
+    ///
     /// `POST /api/invitations/accept` activates an invited account for a guest.
     ///
     /// Send only `token` (the emailed code) and `password` (15–128 characters,
@@ -48,6 +53,17 @@ impl InvitationAcceptances {
     /// if the address has changed, the inviter was deleted or the inviter
     /// has lost invitation or direct grant authority, or the requested roles now confer additional
     /// permissions or delegation powers. Hashing or storage errors roll back the activation.
+    #[utoipa::path(
+        post, path = "/api/invitations/accept", tag = "Users",
+        operation_id = "acceptInvitation",
+        request_body = Acceptance,
+        responses(
+            (status = 204, description = "No content"),
+            (status = 403, description = "Caller is already signed in"),
+            (status = 422, description = "Invalid input"),
+            (status = 429, description = "Too many attempts"),
+        )
+    )]
     pub(crate) async fn store<I: InvitationRepository>(
         accept: Inject<AcceptInvitationAction<I>>,
         Valid(input): Valid<Acceptance>,

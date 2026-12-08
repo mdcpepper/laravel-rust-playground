@@ -78,6 +78,7 @@ pub use data::{
 };
 pub use http::api_credentials::{BearerLookup, BearerProvider, api_credentials, browser_session};
 pub use http::authorized::Authorized;
+pub use http::handlers::RolesApi;
 pub use permission_rule::{Permission, PermissionRule};
 pub use permit::{
     requirement::{And, Or, PermissionKey, PermissionRequirement},

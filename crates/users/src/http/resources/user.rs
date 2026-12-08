@@ -7,7 +7,7 @@ use serde::Serialize;
 use crate::{User, UserData};
 
 /// Public account details, also flattened into both creation responses.
-#[derive(Debug, Serialize)]
+#[derive(utoipa::ToSchema, Debug, Serialize)]
 pub(crate) struct UserResource {
     /// The account's ULID.
     id: Ulid,
@@ -36,7 +36,7 @@ impl From<User> for UserResource {
 }
 
 /// Public account details returned after registering a user.
-#[derive(Debug, Serialize)]
+#[derive(utoipa::ToSchema, Debug, Serialize)]
 pub(crate) struct CreatedAccount {
     /// The new account's identity.
     #[serde(flatten)]
@@ -47,7 +47,7 @@ pub(crate) struct CreatedAccount {
 }
 
 /// Public account details returned after creating an invitation.
-#[derive(Debug, Serialize)]
+#[derive(utoipa::ToSchema, Debug, Serialize)]
 pub(crate) struct CreatedInvitation {
     /// Identity of the pending account and its invitation.
     #[serde(flatten)]

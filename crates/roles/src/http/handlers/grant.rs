@@ -9,7 +9,7 @@ use crate::{
 
 /// A single role to assign to the account identified by the route.
 #[laravel::input]
-#[derive(Debug)]
+#[derive(utoipa::ToSchema, Debug)]
 #[validate(authenticated)]
 #[serde(deny_unknown_fields)]
 struct GrantRole {
@@ -28,7 +28,10 @@ struct SubmittedRole {
 /// Role grants for the host's account model and injected grant action.
 pub(crate) struct RoleGrants;
 
+#[api_docs_macros::documented(operations)]
 impl RoleGrants {
+    /// Grant a role to an account.
+    ///
     /// `POST /api/users/{user}/roles` assigns a defined role to another account.
     ///
     /// Supply the recipient's ULID in the URL. The JSON body accepts only
@@ -81,6 +84,22 @@ impl RoleGrants {
     ///
     /// Authorization and recipient checks take precedence over field errors.
     /// Database failures propagate without creating an assignment.
+    #[utoipa::path(
+        post, path = "/api/users/{user}/roles", tag = "Roles",
+        operation_id = "grantRole",
+        params(("user" = String, Path, description = "Account ULID")),
+        request_body = GrantRole,
+        security(("session" = []), ("bearer" = [])),
+        responses(
+            (status = 201, description = "Role assigned", body = crate::http::resources::UserRoleResource),
+            (status = 200, description = "Already assigned", body = crate::http::resources::UserRoleResource),
+            (status = 401, description = "Authentication required"),
+            (status = 403, description = "Insufficient permission"),
+            (status = 404, description = "Target not found"),
+            (status = 419, description = "Request forgery check failed"),
+            (status = 422, description = "Invalid input"),
+        )
+    )]
     pub(crate) async fn store<U, R: RolesRepository>(
         actor: AuthorizedUser<U, GrantRoles, R>,
         action: Inject<GrantRoleAction<R>>,

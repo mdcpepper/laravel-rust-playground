@@ -3,8 +3,9 @@
 use serde::Deserialize;
 
 /// The display name on a user account.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, laravel::Newtype)]
+#[derive(utoipa::ToSchema, Clone, Debug, PartialEq, Eq, Deserialize, laravel::Newtype)]
 #[serde(transparent)]
+#[schema(max_length = 255)]
 pub struct UserName(String);
 
 impl UserName {

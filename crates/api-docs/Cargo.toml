@@ -1,0 +1,16 @@
+[package]
+name = "api-docs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license = "MIT"
+
+[dependencies]
+laravel-rust = { version = "0.1", default-features = false }
+roles = { path = "../roles" }
+users = { path = "../users" }
+utoipa.workspace = true
+
+[lints]
+workspace = true

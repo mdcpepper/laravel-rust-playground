@@ -18,7 +18,9 @@ Laravel is accessible, powerful, and provides tools required for large, robust a
 
 ## Workspace
 
-The Laravel application in `crates/app` serves a JSON-only API, configures session authentication, and exposes the health check at `/up`. `crates/users` provides the endpoint for listing users and owns the user migrations. `crates/roles` owns role assignments, permission checks, and the role grant endpoint.
+The Laravel application in `crates/app` serves a JSON API, configures session authentication, and exposes the health check at `/up`. `crates/users` provides the endpoint for listing users and owns the user migrations. `crates/roles` owns role assignments, permission checks, and the role grant endpoint.
+
+Open `/api/docs` for the Stoplight API reference. The `api-docs` crate serves the combined users and roles OpenAPI document at `/api/docs/openapi.json`.
 
 To add a permission, declare it on the action that requires it, register it in that package’s service provider, and add its key in a package migration. The app starts with an empty role catalog.
 

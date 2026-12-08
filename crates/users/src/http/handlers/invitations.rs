@@ -13,6 +13,7 @@ use crate::{
 
 /// Fields an inviter can supply for a pending account.
 #[laravel::input]
+#[derive(utoipa::ToSchema)]
 #[validate(authenticated)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Invitation {
@@ -52,7 +53,10 @@ impl SubmittedRoles {
 /// Invitation resource actions for the selected dependencies.
 pub(crate) struct Invitations;
 
+#[api_docs_macros::documented(operations)]
 impl Invitations {
+    /// Invite a user.
+    ///
     /// `POST /api/invitations` reserves an address and queues an invitation email.
     ///
     /// Requires a signed-in account with `users.invite`. Send a nonblank
@@ -66,7 +70,7 @@ impl Invitations {
     /// ```
     ///
     /// Returns `201` once the pending account and delivery are stored.
-    /// The inviter stays signed in. The [scheduler](crate::invitations::deliver_pending)
+    /// The inviter stays signed in. The scheduler
     /// emails the one-time code separately. It expires 48 hours after issue.
     /// At that instant a new invitation may reserve the address with a fresh account and code.
     ///
@@ -86,9 +90,22 @@ impl Invitations {
     /// - `422` on `roles` if it is present and is not an array, including `null`.
     /// - `422` for invalid fields, an invalid or unknown role key or extra fields such as
     ///   `password` or `inviter_id`. An address already in use is an `email` error.
-    ///   [Uniqueness checks](UserEmail) ignore case and surrounding whitespace.
+    ///   Uniqueness checks ignore case and surrounding whitespace.
     ///
     /// Encryption or storage failures roll back both the account and the invitation.
+    #[utoipa::path(
+        post, path = "/api/invitations", tag = "Users",
+        operation_id = "inviteUser",
+        request_body = Invitation,
+        security(("session" = []), ("bearer" = [])),
+        responses(
+            (status = 201, description = "Invitation created", body = CreatedInvitation),
+            (status = 401, description = "Authentication required"),
+            (status = 403, description = "Insufficient permission"),
+            (status = 419, description = "Request forgery check failed"),
+            (status = 422, description = "Invalid input"),
+        )
+    )]
     pub(crate) async fn store<R: UsersRepository, I: InvitationRepository>(
         inviter: ActingUser<User>,
         issue: Inject<IssueInvitationAction<R, I>>,
@@ -125,6 +142,8 @@ impl Invitations {
         ))
     }
 
+    /// Cancel a pending invitation.
+    ///
     /// `DELETE /api/invitations/{invitation}` withdraws the pending account identified
     /// by the `id` returned at creation. Returns an empty 204 and releases the address.
     ///
@@ -133,6 +152,19 @@ impl Invitations {
     /// Returns 401 for guests, 403 without current invitation authority or for another
     /// inviter, 404 for an invalid ID or a reservation that is no longer live,
     /// and 419 if the request fails CSRF protection. Storage failures roll back the release.
+    #[utoipa::path(
+        delete, path = "/api/invitations/{invitation}", tag = "Users",
+        operation_id = "cancelInvitation",
+        params(("invitation" = String, Path, description = "Pending account ULID")),
+        security(("session" = []), ("bearer" = [])),
+        responses(
+            (status = 204, description = "No content"),
+            (status = 401, description = "Authentication required"),
+            (status = 403, description = "Insufficient permission"),
+            (status = 404, description = "Target not found"),
+            (status = 419, description = "Request forgery check failed"),
+        )
+    )]
     pub(crate) async fn destroy<I: InvitationRepository>(
         inviter: Authorized<User, CancelInvitation>,
         cancel: Inject<CancelInvitationAction<I>>,
