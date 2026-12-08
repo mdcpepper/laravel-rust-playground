@@ -1,0 +1,56 @@
+name: Rustdoc
+
+on:
+    push:
+        branches: [main, master, 0.x]
+    pull_request:
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+jobs:
+    build:
+        name: Build workspace documentation
+        runs-on: ubuntu-latest
+        env:
+            SQLX_OFFLINE: 'true'
+        steps:
+            - uses: actions/checkout@v7
+            - uses: dtolnay/rust-toolchain@stable
+
+            - name: Build Rustdoc including private items
+              run: cargo doc --locked --workspace --no-deps --document-private-items
+
+            - name: Add the Pages entry point
+              run: |
+                  cat > target/doc/index.html <<'HTML'
+                  <!doctype html>
+                  <meta charset="utf-8">
+                  <title>Laravel for Rust documentation</title>
+                  <meta http-equiv="refresh" content="0; url=app/">
+                  <a href="app/">Open the workspace documentation</a>
+                  HTML
+
+            - uses: actions/upload-pages-artifact@v5
+              if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+              with:
+                  path: target/doc
+
+    deploy:
+        name: Publish to GitHub Pages
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        needs: build
+        runs-on: ubuntu-latest
+        permissions:
+            pages: write
+            id-token: write
+        environment:
+            name: github-pages
+            url: ${{ steps.deployment.outputs.page_url }}
+        concurrency:
+            group: github-pages
+            cancel-in-progress: false
+        steps:
+            - id: deployment
+              uses: actions/deploy-pages@v5
