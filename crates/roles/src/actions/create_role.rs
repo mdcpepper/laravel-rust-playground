@@ -5,7 +5,7 @@ use crate::{
     data::RoleDefinition,
     repository::{DatabaseRolesRepository, RolesRepository},
 };
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// Creates an unassigned role and its policy.
 #[derive(Debug, Default)]
@@ -24,7 +24,7 @@ impl<R: RolesRepository> CreateRoleAction<R> {
     pub(crate) async fn execute(
         &self,
         permit: &Permit<ManageRoles>,
-        tx: &mut AnyTransaction<'_>,
+        tx: &mut Transaction<'_>,
         role: laravel::Result<RoleDefinition>,
     ) -> laravel::Result<RoleDefinition> {
         let write = WritePermit::lock(permit, tx).await?;

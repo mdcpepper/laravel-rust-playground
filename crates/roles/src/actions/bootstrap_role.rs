@@ -79,7 +79,7 @@ impl<R: RolesRepository> BootstrapRoleAction<R> {
     /// rolls back the new role.
     pub(crate) async fn execute(
         &self,
-        tx: &mut db::AnyTransaction<'_>,
+        tx: &mut db::Transaction<'_>,
         request: BootstrapRoleRequest,
     ) -> laravel::Result<RoleKey> {
         self.repository.bootstrap_management(tx, request).await

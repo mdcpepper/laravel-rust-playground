@@ -3,7 +3,9 @@
 mod support;
 
 use laravel::{axum::http::Uri, db, http::StatusCode, prelude::route, stream::TryStreamExt, testing::prelude::*};
-use sqlx::{Connection, PgConnection, Postgres};
+#[path = "../../../tests/support/database_url.rs"]
+mod connection;
+use sqlx::{Connection, PgConnection};
 
 use support::{assign_new_role, domain_app, revocation_app, with_actor};
 
@@ -265,10 +267,10 @@ async fn revoking_users_list_allows_an_open_page_to_finish(app: Application) -> 
     with_actor(&app, &reader, async move |app, actor| {
         let list_users = app.resolve::<ListUsersAction>().await;
 
-        let pool = db::default_connection()?.typed::<Postgres>()?.native_pool().await?;
+        let url = connection::database_url().await?;
 
         // A separate SQLx session can commit a revocation outside Laravel's per-test rollback.
-        let mut writer = PgConnection::connect_with(&pool.connect_options()).await?;
+        let mut writer = PgConnection::connect(&url).await?;
 
         sqlx::query("SET lock_timeout = '200ms'").execute(&mut writer).await?;
 

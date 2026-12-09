@@ -7,15 +7,12 @@ mod role_invitations;
 mod resends;
 
 use laravel::{
-    db::{
-        self,
-        sqlx::{self, PgPool, Postgres},
-    },
-    mail,
+    db, mail,
     model::update,
     prelude::route,
     testing::{TestResponse, prelude::*},
 };
+use sqlx::{PgPool, Postgres};
 use users::{
     AcceptInvitationAction, AccountPassword, RegisterUserAction, User, UserFactory,
     http::handlers::{Users, sessions},
@@ -527,7 +524,7 @@ async fn competing_requests_at_expiry_leave_one_fresh_account(fixture: Applicati
     app.travel_to(expires_at.checked_sub(1.seconds())?);
 
     app.scope(async || {
-        let pool = db::default_connection()?.typed::<Postgres>()?.native_pool().await?;
+        let pool = sqlx::PgPool::connect(&crate::postgres::database_url().await?).await?;
         let lock = lock_row(&pool, LOCK_ACCOUNT).await?;
 
         let registration = app.post("/api/register").json(json!({
@@ -607,7 +604,7 @@ async fn assert_expiry_after_lock_wait(fixture: &Application, lock_query: &'stat
     app.travel_to(expires_at.checked_sub(1.seconds())?);
 
     app.scope(async || {
-        let pool = db::default_connection()?.typed::<Postgres>()?.native_pool().await?;
+        let pool = sqlx::PgPool::connect(&crate::postgres::database_url().await?).await?;
         let lock = lock_row(&pool, lock_query).await?;
 
         let (response, released) = tokio::join!(accept(&app, &code, UserFactory::PASSWORD), async {
@@ -660,7 +657,7 @@ async fn race_on_pending_account(
     first: impl Future<Output = TestResponse>,
     second: impl Future<Output = TestResponse>,
 ) -> laravel::Result<(TestResponse, TestResponse)> {
-    let pool = db::default_connection()?.typed::<Postgres>()?.native_pool().await?;
+    let pool = sqlx::PgPool::connect(&crate::postgres::database_url().await?).await?;
 
     let lock = lock_row(&pool, LOCK_ACCOUNT).await?;
 

@@ -2,7 +2,8 @@
 
 use std::future;
 
-use sqlx::{Connection, PgConnection, Postgres};
+use crate::testing::connection;
+use sqlx::{Connection, PgConnection};
 
 use laravel::{db, http::StatusCode, routing::Params, str::Ulid, testing::prelude::*};
 
@@ -100,14 +101,13 @@ fn reports_app() -> laravel::Application {
 
 /// Rechecks the retained target and verifies which mappings a concurrent writer could still change.
 async fn check_report_locks(permit: &Permit<ViewReport>, target: Ulid, unlocked: &[&str]) -> laravel::Result<()> {
+    let url = connection::database_url().await?;
     let mut tx = db::begin().await?;
 
     assert_eq!(*permit.require_in(&mut tx).await?, target);
     assert_eq!(*permit.lock_in(&mut tx).await?, target);
 
-    let pool = db::default_connection()?.typed::<Postgres>()?.native_pool().await?;
-
-    let mut writer = PgConnection::connect_with(&pool.connect_options()).await?;
+    let mut writer = PgConnection::connect(&url).await?;
 
     let available =
         sqlx::query_scalar::<_, String>("SELECT role FROM role_permissions ORDER BY role FOR UPDATE SKIP LOCKED")

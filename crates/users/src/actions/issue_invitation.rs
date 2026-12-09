@@ -1,6 +1,6 @@
 //! Issuing a pending invitation for an account and its optional role assignments.
 
-use laravel::{db::AnyTransaction, str::Ulid};
+use laravel::{db::Transaction, str::Ulid};
 use roles::{And, GrantRoles, InvitationRoles, Permission, PermissionKey, Permit, Policy, RoleKey, UserPermissions};
 use std::{collections::BTreeSet, future};
 
@@ -30,7 +30,7 @@ impl<R: UsersRepository, I: InvitationRepository> IssueInvitationAction<R, I> {
     /// ```no_run
     /// # use roles::Authorized;
     /// # use users::{InviteUsers, IssueInvitationAction, User, UserData, UserEmail, UserName};
-    /// # async fn invite(inviter: Authorized<User, InviteUsers>, issue: &IssueInvitationAction, tx: &mut laravel::db::AnyTransaction<'_>, name: UserName, email: UserEmail) -> laravel::Result<UserData> {
+    /// # async fn invite(inviter: Authorized<User, InviteUsers>, issue: &IssueInvitationAction, tx: &mut laravel::db::Transaction<'_>, name: UserName, email: UserEmail) -> laravel::Result<UserData> {
     /// let (user, _) = issue.execute(inviter.permit(), tx, Ok((name, email))).await?;
     /// Ok(user)
     /// # }
@@ -51,7 +51,7 @@ impl<R: UsersRepository, I: InvitationRepository> IssueInvitationAction<R, I> {
     ///         Ok(actor.id())
     ///     }
     /// }
-    /// # async fn invite(issue: &IssueInvitationAction, permit: &Permit<OtherPolicy>, tx: &mut laravel::db::AnyTransaction<'_>) -> laravel::Result<()> {
+    /// # async fn invite(issue: &IssueInvitationAction, permit: &Permit<OtherPolicy>, tx: &mut laravel::db::Transaction<'_>) -> laravel::Result<()> {
     /// issue.execute(permit, tx, Ok(("Recipient".into(), "invitee@example.test".into()))).await?;
     /// # Ok(())
     /// # }
@@ -71,7 +71,7 @@ impl<R: UsersRepository, I: InvitationRepository> IssueInvitationAction<R, I> {
     pub async fn execute<P: InvitationPolicy>(
         &self,
         permit: &Permit<P>,
-        tx: &mut AnyTransaction<'_>,
+        tx: &mut Transaction<'_>,
         details: laravel::Result<(UserName, UserEmail)>,
     ) -> laravel::Result<(UserData, Vec<RoleKey>)> {
         let issue = InvitationIssue::reserve(&self.users, tx, permit, details).await?;
@@ -90,7 +90,7 @@ pub trait InvitationPolicy: Policy {
     /// Returns an authorization denial, a role validation error, or a storage failure.
     fn approve(
         permit: &Permit<Self>,
-        tx: &mut AnyTransaction<'_>,
+        tx: &mut Transaction<'_>,
     ) -> impl Future<Output = laravel::Result<(Ulid, Option<InvitationRoles>)>> + Send;
 }
 
@@ -149,7 +149,7 @@ impl Policy for InviteUsers {
 impl InvitationPolicy for InviteUsers {
     async fn approve(
         permit: &Permit<Self>,
-        tx: &mut AnyTransaction<'_>,
+        tx: &mut Transaction<'_>,
     ) -> laravel::Result<(Ulid, Option<InvitationRoles>)> {
         Ok((*permit.lock_in(tx).await?, None))
     }
@@ -185,7 +185,7 @@ impl Policy for InviteWithRoles {
 impl InvitationPolicy for InviteWithRoles {
     async fn approve(
         permit: &Permit<Self>,
-        tx: &mut AnyTransaction<'_>,
+        tx: &mut Transaction<'_>,
     ) -> laravel::Result<(Ulid, Option<InvitationRoles>)> {
         let (inviter, roles) = InvitationRoles::approve(tx, permit).await?;
 

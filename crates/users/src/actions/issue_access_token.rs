@@ -1,6 +1,6 @@
 //! Issuance of scoped personal access tokens.
 
-use laravel::{db::AnyTransaction, str};
+use laravel::{db::Transaction, str};
 use roles::PermissionCatalog;
 
 use crate::{
@@ -27,7 +27,7 @@ impl<R: AccessTokenRepository> IssueAccessTokenAction<R> {
     /// Panics if the operating system cannot supply random bytes.
     pub(crate) async fn execute(
         &self,
-        tx: &mut AnyTransaction<'_>,
+        tx: &mut Transaction<'_>,
         owner: TokenOwner,
         scopes: Vec<String>,
     ) -> laravel::Result<IssuedToken> {

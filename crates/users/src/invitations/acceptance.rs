@@ -1,7 +1,7 @@
 //! Activating an invitee under the original inviter's current grant.
 
 use kernel::database::postgres_transaction;
-use laravel::{db::AnyTransaction, hash::PasswordHash};
+use laravel::{db::Transaction, hash::PasswordHash};
 use roles::InvitationGrantPermit;
 
 use super::invalid_token;
@@ -11,7 +11,7 @@ use crate::{InviteUsers, repository::timestamp};
 #[derive(Debug)]
 pub struct InvitationAcceptance<'tx, 'conn> {
     /// Transaction that locked the account, invitation and supporting grants.
-    tx: &'tx mut AnyTransaction<'conn>,
+    tx: &'tx mut Transaction<'conn>,
 
     /// ID read from the locked invitation.
     user_id: String,
@@ -26,13 +26,15 @@ impl<'tx, 'conn> InvitationAcceptance<'tx, 'conn> {
     /// # Errors
     ///
     /// Returns the generic token error for unusable invitations, or a storage failure.
-    pub(crate) async fn prepare(tx: &'tx mut AnyTransaction<'conn>, token_hash: Vec<u8>) -> laravel::Result<Self> {
-        let user_id = sqlx::query_file_scalar!(
+    pub(crate) async fn prepare(tx: &'tx mut Transaction<'conn>, token_hash: Vec<u8>) -> laravel::Result<Self> {
+        let tx = postgres_transaction(tx)?;
+        let user_id = kernel::query_file!(
+            tx,
             "database/queries/lock_invited_account.sql",
             &token_hash,
-            timestamp(laravel::now().timestamp())?
+            timestamp(laravel::now().timestamp())?;
+            scalar<String>
         )
-        .fetch_optional(&mut *postgres_transaction(tx)?.native().await?)
         .await?
         .ok_or_else(invalid_token)?;
 
@@ -61,14 +63,14 @@ impl<'tx, 'conn> InvitationAcceptance<'tx, 'conn> {
             token_hash,
         } = self;
 
-        let activated = sqlx::query_file!(
+        let activated = kernel::query_file!(
+            tx,
             "database/queries/accept_invitation.sql",
             &token_hash,
             timestamp(laravel::now().timestamp())?,
             password.as_str(),
-            user_id,
+            user_id
         )
-        .execute(&mut *postgres_transaction(tx)?.native().await?)
         .await?;
 
         if activated.rows_affected() == 0 {

@@ -27,7 +27,11 @@ async fn openapi_matches_the_application_routes(app: Application) {
         .routes()
         .iter()
         .filter(|route| {
-            route.uri.starts_with("/api/") && !matches!(route.uri.as_str(), "/api/docs" | "/api/docs/openapi.json")
+            route.uri.starts_with("/api/")
+                && !matches!(
+                    route.uri.as_str(),
+                    "/api/docs" | "/api/docs/openapi.json" | "/api/{fallback}"
+                )
         })
         .flat_map(|route| {
             route

@@ -1,6 +1,6 @@
 //! Storage for role definitions and assignments.
 
-use laravel::{db::AnyTransaction, str::Ulid};
+use laravel::{db::Transaction, str::Ulid};
 
 use crate::{
     ManageRoles, Permission, ReadPermit, RoleGrantData, RoleKey, WritePermit,
@@ -23,7 +23,7 @@ pub trait RolesRepository: Send + Sync + 'static {
     /// Returns a definition, eligibility, or storage error.
     fn bootstrap_management(
         &self,
-        tx: &mut AnyTransaction<'_>,
+        tx: &mut Transaction<'_>,
         request: BootstrapRoleRequest,
     ) -> impl Future<Output = laravel::Result<RoleKey>> + Send;
 
@@ -83,7 +83,7 @@ pub trait RolesRepository: Send + Sync + 'static {
     /// Returns a storage or permission decoding error.
     fn permissions(
         &self,
-        tx: &mut AnyTransaction<'_>,
+        tx: &mut Transaction<'_>,
         user_id: Ulid,
     ) -> impl Future<Output = laravel::Result<Vec<Permission>>> + Send;
 

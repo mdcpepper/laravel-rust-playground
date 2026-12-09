@@ -1,11 +1,7 @@
 //! Account eligibility and role assignments for direct grants, invitations and operator bootstrap.
 
 use kernel::database::postgres_transaction;
-use laravel::{
-    db::{AnyTransaction, Transaction},
-    str::Ulid,
-};
-use sqlx::{PgConnection, Postgres};
+use laravel::{db::Transaction, str::Ulid};
 
 use super::definitions;
 use crate::{ManageRoles, RoleKey, actions::BootstrapRoleRequest, data::RoleDefinition};
@@ -20,11 +16,10 @@ pub(super) mod revocation;
 ///
 /// Returns an error for an ineligible account, an invalid or existing definition, or a failed assignment.
 pub(super) async fn bootstrap_management(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     request: BootstrapRoleRequest,
 ) -> laravel::Result<RoleKey> {
     let tx = postgres_transaction(tx)?;
-
     let (account, key, name) = request.into_parts();
 
     if !lock_recipient(tx, account).await? {
@@ -44,7 +39,7 @@ pub(super) async fn bootstrap_management(
     )
     .await?;
 
-    let created = insert_assignments(&mut *tx.native().await?, account, &[&role.key]).await?;
+    let created = insert_assignments(tx, account, &[&role.key]).await?;
 
     if !created {
         return Err(laravel::Error::msg("The new role could not be assigned."));
@@ -58,10 +53,9 @@ pub(super) async fn bootstrap_management(
 /// # Errors
 ///
 /// Returns a storage error if the eligible-account view cannot be locked.
-async fn lock_recipient(tx: &mut Transaction<'_, Postgres>, id: Ulid) -> laravel::Result<bool> {
-    let recipient = sqlx::query_file_scalar!("database/queries/lock_grant_recipient.sql", id.to_string())
-        .fetch_optional(&mut *tx.native().await?)
-        .await?;
+async fn lock_recipient(tx: &mut Transaction<'_>, id: Ulid) -> laravel::Result<bool> {
+    let recipient =
+        kernel::query_file!(tx, "database/queries/lock_grant_recipient.sql", id.to_string(); scalar<i32>).await?;
 
     Ok(recipient.is_some())
 }
@@ -71,13 +65,17 @@ async fn lock_recipient(tx: &mut Transaction<'_, Postgres>, id: Ulid) -> laravel
 /// # Errors
 ///
 /// Returns the database error if the insert fails.
-async fn insert_assignments(connection: &mut PgConnection, recipient: Ulid, roles: &[&RoleKey]) -> sqlx::Result<bool> {
-    let result = sqlx::query_file!(
+async fn insert_assignments(
+    connection: &mut Transaction<'_>,
+    recipient: Ulid,
+    roles: &[&RoleKey],
+) -> laravel::Result<bool> {
+    let result = kernel::query_file!(
+        connection,
         "database/queries/grant_roles.sql",
         recipient.to_string(),
-        roles as &[&RoleKey]
+        laravel::db::Json(roles)
     )
-    .execute(connection)
     .await?;
 
     Ok(result.rows_affected() > 0)

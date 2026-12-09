@@ -1,10 +1,7 @@
 //! Staged access through the public invitation endpoints.
 
 use laravel::{
-    db::{
-        self,
-        sqlx::{self, Postgres},
-    },
+    db,
     testing::{TestResponse, prelude::*},
 };
 
@@ -215,7 +212,7 @@ async fn failure_on_later_assignment_leaves_the_code_retryable(app: Application)
 
 /// Commits a policy or assignment edit once acceptance is waiting for its lock.
 async fn accept_during_edit(app: &Application, code: &str, edit: &'static str) -> laravel::Result<TestResponse> {
-    let pool = db::default_connection()?.typed::<Postgres>()?.native_pool().await?;
+    let pool = sqlx::PgPool::connect(&crate::postgres::database_url().await?).await?;
     let mut tx = pool.begin().await?;
 
     sqlx::query(edit).execute(&mut *tx).await?;
@@ -404,7 +401,7 @@ async fn issuing_with_roles_rechecks_a_concurrent_assignment_change(_fixture: Ap
     let app = app_with_committed_invitation().await?;
 
     app.scope(async || {
-        let pool = db::default_connection()?.typed::<Postgres>()?.native_pool().await?;
+        let pool = sqlx::PgPool::connect(&crate::postgres::database_url().await?).await?;
 
         for (from, to, email, status) in [
             ("recruiters", "extra", "allowed@example.test", 201),
@@ -531,7 +528,7 @@ async fn expansion_waits_for_an_authorized_acceptance_to_commit(fixture: Applica
     let app = app_with_committed_invitation().await?;
 
     app.scope(async || {
-        let pool = db::default_connection()?.typed::<Postgres>()?.native_pool().await?;
+        let pool = sqlx::PgPool::connect(&crate::postgres::database_url().await?).await?;
 
         let mut barrier = pool.begin().await?;
 

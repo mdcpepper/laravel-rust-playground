@@ -16,7 +16,7 @@
 //! To revoke a token, send a CSRF-protected `DELETE /api/tokens/{id}` from the
 //! owner's browser session. Success returns 204. An unknown, already revoked or
 //! another owner's token returns 404. A bearer credential cannot manage tokens.
-//! Failed browser CSRF checks return 419. Invalid credentials or unknown scopes
+//! Failed browser CSRF checks return 403. Invalid credentials or unknown scopes
 //! at issuance return 422. Throttled credential attempts return 429.
 
 use laravel::{db, str::Ulid};
@@ -53,7 +53,7 @@ pub(crate) fn lookup<R: AccessTokenRepository>(secret: String) -> BearerLookup<U
 
 #[cfg(test)]
 mod tests {
-    use laravel::{db::AnyTransaction, str::Ulid};
+    use laravel::{db::Transaction, str::Ulid};
 
     use crate::actions::{IssueAccessTokenAction, RevokeAccessTokenAction};
 
@@ -77,7 +77,7 @@ mod tests {
     /// Neither action trusts an account ID, and only session owners can revoke tokens.
     #[test]
     fn token_actions_reject_unverified_owners() {
-        type Tx = &'static mut AnyTransaction<'static>;
+        type Tx = &'static mut Transaction<'static>;
         type Issue = IssueAccessTokenAction;
         type Revoke = RevokeAccessTokenAction;
 

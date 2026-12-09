@@ -1,6 +1,6 @@
 //! Transaction-bound permission checks for protected storage operations.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 use super::{Permit, Policy};
 
@@ -11,10 +11,10 @@ use super::{Permit, Policy};
 /// Construction requires the issuer even for a caller holding both ingredients.
 ///
 /// ```compile_fail,E0451
-/// # use laravel::db::AnyTransaction;
+/// # use laravel::db::Transaction;
 /// # use roles::{ManageRoles, Permit, WritePermit};
 /// fn unchecked<'tx, 'conn, 'req>(
-///     tx: &'tx mut AnyTransaction<'conn>,
+///     tx: &'tx mut Transaction<'conn>,
 ///     permit: &'req Permit<ManageRoles>,
 /// ) -> WritePermit<'tx, 'conn, 'req, ManageRoles> {
 ///     WritePermit { tx, permit }
@@ -34,9 +34,9 @@ use super::{Permit, Policy};
 /// Using the proof after committing its transaction fails the borrow check.
 ///
 /// ```compile_fail,E0505
-/// # use laravel::db::AnyTransaction;
+/// # use laravel::db::Transaction;
 /// # use roles::{ManageRoles, Permit, WritePermit};
-/// async fn reuse(mut tx: AnyTransaction<'_>, request: &Permit<ManageRoles>) -> laravel::Result<()> {
+/// async fn reuse(mut tx: Transaction<'_>, request: &Permit<ManageRoles>) -> laravel::Result<()> {
 ///     let write = WritePermit::lock(request, &mut tx).await?;
 ///     tx.commit().await?;
 ///     write.into_parts()?;
@@ -56,7 +56,7 @@ use super::{Permit, Policy};
 #[derive(Debug)]
 pub struct TransactionPermit<'tx, 'conn, 'request, P: Policy, const LOCKED: bool> {
     /// Exclusive borrow of the transaction used by the issuer.
-    tx: &'tx mut AnyTransaction<'conn>,
+    tx: &'tx mut Transaction<'conn>,
 
     /// Request authority binding this action to the actor and approved target.
     permit: &'request Permit<P>,
@@ -74,7 +74,7 @@ impl<'tx, 'conn, 'request, P: Policy> ReadPermit<'tx, 'conn, 'request, P> {
     /// # Errors
     ///
     /// Returns a request or permission denial, or a storage error.
-    pub async fn check(permit: &'request Permit<P>, tx: &'tx mut AnyTransaction<'conn>) -> laravel::Result<Self> {
+    pub async fn check(permit: &'request Permit<P>, tx: &'tx mut Transaction<'conn>) -> laravel::Result<Self> {
         permit.require_in(tx).await?;
 
         Ok(Self { tx, permit })
@@ -87,7 +87,7 @@ impl<'tx, 'conn, 'request, P: Policy> WritePermit<'tx, 'conn, 'request, P> {
     /// # Errors
     ///
     /// Returns a request or permission denial, or a storage error.
-    pub async fn lock(permit: &'request Permit<P>, tx: &'tx mut AnyTransaction<'conn>) -> laravel::Result<Self> {
+    pub async fn lock(permit: &'request Permit<P>, tx: &'tx mut Transaction<'conn>) -> laravel::Result<Self> {
         permit.lock_in(tx).await?;
 
         Ok(Self { tx, permit })
@@ -100,7 +100,7 @@ impl<'tx, 'conn, 'request, P: Policy, const LOCKED: bool> TransactionPermit<'tx,
     /// # Errors
     ///
     /// Returns 403 outside the request that obtained the permit.
-    pub fn into_parts(self) -> laravel::Result<(&'tx mut AnyTransaction<'conn>, &'request P::Target)> {
+    pub fn into_parts(self) -> laravel::Result<(&'tx mut Transaction<'conn>, &'request P::Target)> {
         Ok((self.tx, self.permit.target()?))
     }
 }

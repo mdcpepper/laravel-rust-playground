@@ -77,7 +77,7 @@ impl RoleGrants {
     /// - `401` for guests.
     /// - `403` without a qualifying direct rule or for a grant to yourself.
     /// - `404` for an invalid ULID, a missing account or a pending invitee.
-    /// - `419` if the request fails the CSRF check.
+    /// - `403` if the request fails the CSRF check.
     /// - `422` on `role` for a missing, malformed or unknown key, or on an
     ///   unexpected body field even when its value is `null`. A rejected grant
     ///   leaves all assignments unchanged.
@@ -94,9 +94,8 @@ impl RoleGrants {
             (status = 201, description = "Role assigned", body = crate::http::resources::UserRoleResource),
             (status = 200, description = "Already assigned", body = crate::http::resources::UserRoleResource),
             (status = 401, description = "Authentication required"),
-            (status = 403, description = "Insufficient permission"),
+            (status = 403, description = "Insufficient permission or request forgery check failed"),
             (status = 404, description = "Target not found"),
-            (status = 419, description = "Request forgery check failed"),
             (status = 422, description = "Invalid input"),
         )
     )]

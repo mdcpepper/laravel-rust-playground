@@ -1,4 +1,4 @@
-//! Shared ULID parsing and PostgreSQL transaction support.
+//! Shared ULID parsing and PostgreSQL transaction checks.
 
 use laravel::str::Ulid;
 

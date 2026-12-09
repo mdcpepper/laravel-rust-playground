@@ -1,4 +1,4 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// Stores pending invitations and exposes active accounts. The grant writer can see
 /// a reservation only after the accepting transaction validates it and stamps its own
@@ -7,7 +7,7 @@ use laravel::db::AnyTransaction;
 /// # Errors
 ///
 /// Returns a database error if the invitation table or an account view cannot be created.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("invitations", |table| {
             table.foreign_ulid("user_id").constrained().cascade_on_delete();

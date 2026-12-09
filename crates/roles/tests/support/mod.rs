@@ -11,6 +11,8 @@ use laravel::{
 
 use super::GrantRoles;
 
+laravel::db::migrations!(fn migrations = "tests/migrations");
+
 /// Installs the roles package with an account table supplied by the test host.
 pub(crate) fn package_app(provider: impl ServiceProvider) -> ApplicationBuilder {
     Application::configure()
@@ -18,7 +20,7 @@ pub(crate) fn package_app(provider: impl ServiceProvider) -> ApplicationBuilder 
         .with_providers(|providers| {
             providers.add(provider);
         })
-        .with_migrations(db::migrations!("tests/migrations"))
+        .with_migrations(migrations())
         .refresh_database()
 }
 

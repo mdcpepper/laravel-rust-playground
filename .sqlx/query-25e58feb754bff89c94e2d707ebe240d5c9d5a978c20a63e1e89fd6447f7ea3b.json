@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH removed AS (\n    DELETE FROM role_grant_rules WHERE source = $1 AND target NOT IN (SELECT jsonb_array_elements_text($2::jsonb))\n)\nINSERT INTO role_grant_rules (source, target)\nSELECT $1, jsonb_array_elements_text($2::jsonb)\nON CONFLICT (source, target) DO NOTHING\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "25e58feb754bff89c94e2d707ebe240d5c9d5a978c20a63e1e89fd6447f7ea3b"
+}

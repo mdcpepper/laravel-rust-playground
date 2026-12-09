@@ -1,12 +1,7 @@
 //! The role catalog and transactional changes to definitions, permission mappings and grant rules.
 
-use laravel::{
-    db::{AnyTransaction, Transaction},
-    validation::Sometimes,
-};
-use sqlx::Postgres;
-
 use kernel::database::postgres_transaction;
+use laravel::{db::Transaction, validation::Sometimes};
 
 use crate::{
     EditRole, PermissionCatalog, Permit, RoleKey,
@@ -20,12 +15,16 @@ use super::permissions;
 /// # Errors
 ///
 /// Returns a storage error if the catalog cannot be read.
-pub(super) async fn list(tx: &mut Transaction<'_, Postgres>) -> laravel::Result<Vec<RoleDefinition>> {
-    Ok(
-        sqlx::query_file_as!(RoleDefinition, "database/queries/role_definitions.sql", None::<&str>)
-            .fetch_all(&mut *tx.native().await?)
-            .await?,
+pub(super) async fn list(tx: &mut Transaction<'_>) -> laravel::Result<Vec<RoleDefinition>> {
+    kernel::query_file!(
+        tx,
+        "database/queries/role_definitions.sql",
+        None::<&str>;
+        select_as RoleDefinition {
+            key, name, permissions, grantable_roles,
+        }
     )
+    .await
 }
 
 /// Inserts an unassigned role with its permissions and grant rules.
@@ -33,10 +32,7 @@ pub(super) async fn list(tx: &mut Transaction<'_, Postgres>) -> laravel::Result<
 /// # Errors
 ///
 /// Returns field errors for invalid values or a duplicate key, or a storage error.
-pub(super) async fn create(
-    tx: &mut Transaction<'_, Postgres>,
-    mut role: RoleDefinition,
-) -> laravel::Result<RoleDefinition> {
+pub(super) async fn create(tx: &mut Transaction<'_>, mut role: RoleDefinition) -> laravel::Result<RoleDefinition> {
     if !role.key.is_valid() {
         laravel::validation::invalid!(key => "Use 1–255 ASCII letters, digits, dots, hyphens or underscores. Start with a letter or digit.");
     }
@@ -50,9 +46,7 @@ pub(super) async fn create(
     role.grantable_roles.sort_unstable();
     role.grantable_roles.dedup();
 
-    let inserted = sqlx::query_file!("database/queries/create_role.sql", role.key.as_str(), &role.name)
-        .execute(&mut *tx.native().await?)
-        .await?;
+    let inserted = kernel::query_file!(tx, "database/queries/create_role.sql", role.key.as_str(), &role.name).await?;
 
     if inserted.rows_affected() == 0 {
         laravel::validation::invalid!(key => "This role key is already in use.");
@@ -68,7 +62,7 @@ pub(super) async fn create(
 #[derive(Debug)]
 pub struct LockedRoleEdit<'tx, 'conn, 'request> {
     /// Transaction holding both locks.
-    tx: &'tx mut Transaction<'conn, Postgres>,
+    tx: &'tx mut Transaction<'conn>,
 
     /// Role key from the request permit.
     key: &'request RoleKey,
@@ -81,16 +75,13 @@ impl<'tx, 'conn, 'request> LockedRoleEdit<'tx, 'conn, 'request> {
     ///
     /// Returns 403 for lost authority, 404 for an unknown role, or a storage error.
     pub(crate) async fn lock(
-        tx: &'tx mut AnyTransaction<'conn>,
+        tx: &'tx mut Transaction<'conn>,
         permit: &'request Permit<EditRole>,
     ) -> laravel::Result<Self> {
         let tx = postgres_transaction(tx)?;
-
         let key = &permit.target()?.role;
 
-        let target = sqlx::query_file_scalar!("database/queries/lock_role.sql", key.as_str())
-            .fetch_optional(&mut *tx.native().await?)
-            .await?;
+        let target = kernel::query_file!(tx, "database/queries/lock_role.sql", key.as_str(); scalar<String>).await?;
 
         permissions::lock_permit(tx, permit).await?;
 
@@ -123,9 +114,7 @@ impl<'tx, 'conn, 'request> LockedRoleEdit<'tx, 'conn, 'request> {
         }
 
         if let Some(name) = changes.name.present() {
-            sqlx::query_file!("database/queries/rename_role.sql", key.as_str(), name)
-                .execute(&mut *tx.native().await?)
-                .await?;
+            kernel::query_file!(tx, "database/queries/rename_role.sql", key.as_str(), name).await?;
         }
 
         if let Some(permissions) = changes.permissions.present() {
@@ -136,11 +125,16 @@ impl<'tx, 'conn, 'request> LockedRoleEdit<'tx, 'conn, 'request> {
             set_grant_rules(tx, key, targets).await?;
         }
 
-        Ok(
-            sqlx::query_file_as!(RoleDefinition, "database/queries/role_definitions.sql", key.as_str())
-                .fetch_one(&mut *tx.native().await?)
-                .await?,
+        kernel::query_file!(
+            tx,
+            "database/queries/role_definitions.sql",
+            key.as_str();
+            select_one_as RoleDefinition {
+                key, name, permissions, grantable_roles,
+            }
         )
+        .await?
+        .ok_or_else(|| laravel::Error::msg("Expected the locked role definition"))
     }
 }
 
@@ -149,14 +143,14 @@ impl<'tx, 'conn, 'request> LockedRoleEdit<'tx, 'conn, 'request> {
 /// # Errors
 ///
 /// Returns a database error if any selection cannot be persisted.
-async fn set_permissions(
-    tx: &mut Transaction<'_, Postgres>,
-    key: &RoleKey,
-    permissions: &[String],
-) -> laravel::Result<()> {
-    sqlx::query_file!("database/queries/set_role_permissions.sql", key.as_str(), permissions)
-        .execute(&mut *tx.native().await?)
-        .await?;
+async fn set_permissions(tx: &mut Transaction<'_>, key: &RoleKey, permissions: &[String]) -> laravel::Result<()> {
+    kernel::query_file!(
+        tx,
+        "database/queries/set_role_permissions.sql",
+        key.as_str(),
+        laravel::db::Json(permissions)
+    )
+    .await?;
 
     Ok(())
 }
@@ -166,24 +160,24 @@ async fn set_permissions(
 /// # Errors
 ///
 /// Returns a field error for an invalid target. Unexpected database errors propagate.
-async fn set_grant_rules(
-    tx: &mut Transaction<'_, Postgres>,
-    source: &RoleKey,
-    targets: &[RoleKey],
-) -> laravel::Result<()> {
+async fn set_grant_rules(tx: &mut Transaction<'_>, source: &RoleKey, targets: &[RoleKey]) -> laravel::Result<()> {
     if targets.iter().any(|key| !key.is_valid()) {
         laravel::validation::invalid!(grantable_roles => "Select valid role keys.");
     }
 
-    let result = sqlx::query_file!("database/queries/set_grant_rules.sql", source.as_str(), targets as _)
-        .execute(&mut *tx.native().await?)
-        .await;
+    let result = kernel::query_file!(
+        tx,
+        "database/queries/set_grant_rules.sql",
+        source.as_str(),
+        laravel::db::Json(targets)
+    )
+    .await;
 
     match result {
-        Err(sqlx::Error::Database(error)) if error.constraint() == Some("role_grant_rules_target_fkey") => {
+        Err(error) if kernel::database::constraint(&error) == Some("role_grant_rules_target_fkey") => {
             laravel::validation::invalid!(grantable_roles => "A selected role does not exist.");
         }
         Ok(_) => Ok(()),
-        Err(error) => Err(error.into()),
+        Err(error) => Err(error),
     }
 }

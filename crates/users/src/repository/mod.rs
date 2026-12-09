@@ -18,7 +18,7 @@ pub(super) use invitations::{
     ClaimedDelivery, DatabaseInvitationRepository, DeliveryClaim, InvitationIssue, InvitationRepository, SentDelivery,
 };
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 use roles::ReadPermit;
 
@@ -34,7 +34,7 @@ pub trait UsersRepository: Send + Sync + 'static {
     /// Returns an email field error for a duplicate address, or a storage or decoding error.
     fn create(
         &self,
-        tx: &mut AnyTransaction<'_>,
+        tx: &mut Transaction<'_>,
         account: NewAccount,
     ) -> impl Future<Output = laravel::Result<UserData>> + Send;
 
@@ -66,7 +66,7 @@ mockall::mock! {
 impl UsersRepository for MockUsersRepository {
     fn create(
         &self,
-        _: &mut AnyTransaction<'_>,
+        _: &mut Transaction<'_>,
         account: NewAccount,
     ) -> impl Future<Output = laravel::Result<UserData>> + Send {
         future::ready(self.insert(account))

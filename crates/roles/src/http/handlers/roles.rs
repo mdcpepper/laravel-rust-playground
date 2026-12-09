@@ -82,7 +82,7 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, R> {
     /// # Errors
     ///
     /// - `401` for guests or `403` without permission, before field errors.
-    /// - `419` if the request fails the CSRF check.
+    /// - `403` if the request fails the CSRF check.
     /// - `422` for invalid or unknown fields, a duplicate key, an undeclared permission or an unknown target.
     ///
     /// A storage failure rolls back the definition, permission mappings and grant rules.
@@ -94,8 +94,7 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, R> {
         responses(
             (status = 201, description = "Role created", body = RoleResource),
             (status = 401, description = "Authentication required"),
-            (status = 403, description = "Insufficient permission"),
-            (status = 419, description = "Request forgery check failed"),
+            (status = 403, description = "Insufficient permission or request forgery check failed"),
             (status = 422, description = "Invalid input"),
         )
     )]
@@ -127,7 +126,7 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, R> {
     ///
     /// - `401` for guests or `403` without permission.
     /// - `404` for a malformed or unknown role key.
-    /// - `419` if the request fails the CSRF check.
+    /// - `403` if the request fails the CSRF check.
     /// - `422` for invalid fields, undeclared permissions or extra fields such as `key`.
     ///
     /// Authorization and target checks take precedence over field errors.
@@ -141,9 +140,8 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, R> {
         responses(
             (status = 200, description = "OK", body = RoleResource),
             (status = 401, description = "Authentication required"),
-            (status = 403, description = "Insufficient permission"),
+            (status = 403, description = "Insufficient permission or request forgery check failed"),
             (status = 404, description = "Target not found"),
-            (status = 419, description = "Request forgery check failed"),
             (status = 422, description = "Invalid input"),
         )
     )]
@@ -180,9 +178,8 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, R> {
         responses(
             (status = 200, description = "OK", body = RoleResource),
             (status = 401, description = "Authentication required"),
-            (status = 403, description = "Insufficient permission"),
+            (status = 403, description = "Insufficient permission or request forgery check failed"),
             (status = 404, description = "Target not found"),
-            (status = 419, description = "Request forgery check failed"),
             (status = 422, description = "Invalid input"),
         )
     )]

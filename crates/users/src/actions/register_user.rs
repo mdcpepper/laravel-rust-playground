@@ -1,6 +1,6 @@
 //! Registering a guest's unverified account.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 use crate::{
     HashedAccountPassword, NewAccount, UserData, UserEmail, UserName,
@@ -22,7 +22,7 @@ impl<R: UsersRepository> RegisterUserAction<R> {
     /// Returns an email field error for a duplicate address, or a storage error.
     pub async fn execute(
         &self,
-        tx: &mut AnyTransaction<'_>,
+        tx: &mut Transaction<'_>,
         name: UserName,
         email: UserEmail,
         password: HashedAccountPassword,

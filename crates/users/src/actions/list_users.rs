@@ -2,7 +2,7 @@
 
 use std::future;
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 use roles::{Permission, PermissionKey, Permit, Policy, ReadPermit, UserPermissions};
 
 #[cfg(test)]
@@ -29,10 +29,10 @@ impl<R: UsersRepository> ListUsersAction<R> {
     /// can still issue independent SQL under its database role's privileges.
     ///
     /// ```no_run
-    /// # use laravel::db::AnyTransaction;
+    /// # use laravel::db::Transaction;
     /// # use roles::ActingUser;
     /// # use users::{ListUsers, ListUsersAction, User};
-    /// # async fn read(actor: &ActingUser<User>, action: &ListUsersAction, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    /// # async fn read(actor: &ActingUser<User>, action: &ListUsersAction, tx: &mut Transaction<'_>) -> laravel::Result<()> {
     /// let permit = actor.permit::<ListUsers>(ListUsers { page: 2 }).await?;
     /// let page = action.execute(&permit, tx).await?;
     ///
@@ -47,9 +47,9 @@ impl<R: UsersRepository> ListUsersAction<R> {
     /// example](ListUsers) for how to pass both.
     ///
     /// ```compile_fail,E0061
-    /// # use laravel::db::AnyTransaction;
+    /// # use laravel::db::Transaction;
     /// # use users::ListUsersAction;
-    /// # async fn read(action: &ListUsersAction, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    /// # async fn read(action: &ListUsersAction, tx: &mut Transaction<'_>) -> laravel::Result<()> {
     /// action.execute(tx).await?;
     /// # Ok(())
     /// # }
@@ -61,10 +61,10 @@ impl<R: UsersRepository> ListUsersAction<R> {
     /// authorize that page even if they also hold `roles.grant`.
     ///
     /// ```compile_fail,E0308
-    /// # use laravel::db::AnyTransaction;
+    /// # use laravel::db::Transaction;
     /// # use roles::{GrantRoles, Permit};
     /// # use users::ListUsersAction;
-    /// # async fn read(action: &ListUsersAction, grant: &Permit<GrantRoles>, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    /// # async fn read(action: &ListUsersAction, grant: &Permit<GrantRoles>, tx: &mut Transaction<'_>) -> laravel::Result<()> {
     /// action.execute(grant, tx).await?;
     /// # Ok(())
     /// # }
@@ -77,7 +77,7 @@ impl<R: UsersRepository> ListUsersAction<R> {
     pub async fn execute<'tx>(
         &self,
         permit: &Permit<ListUsers>,
-        tx: &'tx mut AnyTransaction<'_>,
+        tx: &'tx mut Transaction<'_>,
     ) -> laravel::Result<UsersPage<'tx>> {
         let read = ReadPermit::check(permit, tx).await?;
 
@@ -177,10 +177,10 @@ impl<R: UsersRepository> ListUsersAction<R> {
 /// recipient before calling the roles action.
 ///
 /// ```compile_fail,E0308
-/// # use laravel::db::AnyTransaction;
+/// # use laravel::db::Transaction;
 /// # use roles::{Permit, RoleKey, GrantRoleAction};
 /// # use users::ListUsers;
-/// # async fn grant(action: &GrantRoleAction, reader: &Permit<ListUsers>, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+/// # async fn grant(action: &GrantRoleAction, reader: &Permit<ListUsers>, tx: &mut Transaction<'_>) -> laravel::Result<()> {
 /// action.execute(reader, tx, Ok(RoleKey::new("auditor").into())).await?;
 /// # Ok(())
 /// # }
@@ -311,6 +311,31 @@ mod tests {
 
             assert_eq!(accounts, expected);
 
+            Ok(())
+        })
+        .await
+    }
+
+    /// An invalid stored ID ends the public stream even when a valid account follows it.
+    #[laravel::test(app = users_app)]
+    async fn list_users_stops_after_an_invalid_id(app: Application) -> laravel::Result<()> {
+        let reader = User::factory().create().await?;
+        assign_reader(&reader).await?;
+        // Sort the malformed ID before the reader's valid ULID.
+        db::table("users")
+            .insert(db::values! { id: "0000000000000000000000000I", name: "Invalid", email: "invalid@example.test", password: "unusable" })
+            .await?;
+
+        with_actor(&app, &reader, async move |app, actor| {
+            let permit = actor.permit::<ListUsers>(ListUsers { page: 1 }).await?;
+            let list_users = app.resolve::<ListUsersAction>().await;
+            let mut tx = db::begin().await?;
+            let mut page = list_users.execute(&permit, &mut tx).await?;
+
+            assert_eq!(page.total(), 2);
+            let error = page.try_next().await.err().map(|err| err.to_string());
+            assert_eq!(error.as_deref(), Some("Enter a valid 26-character ULID."));
+            assert!(page.try_next().await?.is_none(), "an invalid ID must end the stream");
             Ok(())
         })
         .await

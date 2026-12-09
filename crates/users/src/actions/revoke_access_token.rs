@@ -1,6 +1,6 @@
 //! Revocation of an owned personal access token.
 
-use laravel::{db::AnyTransaction, str::Ulid};
+use laravel::{db::Transaction, str::Ulid};
 
 use crate::access_tokens::SessionTokenOwner;
 use crate::repository::{AccessTokenRepository, DatabaseAccessTokenRepository};
@@ -20,7 +20,7 @@ impl<R: AccessTokenRepository> RevokeAccessTokenAction<R> {
     /// Returns 404 for a missing token or owner mismatch. Storage errors propagate.
     pub(crate) async fn execute(
         &self,
-        tx: &mut AnyTransaction<'_>,
+        tx: &mut Transaction<'_>,
         owner: SessionTokenOwner,
         id: Ulid,
     ) -> laravel::Result<()> {

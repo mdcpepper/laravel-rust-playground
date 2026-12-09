@@ -5,6 +5,8 @@ use laravel::{Application, foundation::ApplicationBuilder};
 use roles::RolesServiceProvider;
 use users::{User, UsersServiceProvider, configure_session_auth};
 
+laravel::db::migrations!(fn migrations = "database/migrations");
+
 /// Builds the shared configuration for the API, console commands and tests.
 ///
 /// The users and roles providers register package migrations and mount
@@ -23,7 +25,7 @@ pub fn configure() -> ApplicationBuilder {
             providers.add(UsersServiceProvider::default());
             providers.add(RolesServiceProvider::for_user::<User>());
         })
-        .with_migrations(laravel::db::migrations!("database/migrations"))
+        .with_migrations(migrations())
         .with_schema(laravel::db::schema!("database/schema"))
         .with_seeders(|seeders, _| {
             seeders.discover("users");

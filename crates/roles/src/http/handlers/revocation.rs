@@ -18,7 +18,7 @@ impl RoleAssignments {
     /// # Errors
     ///
     /// Returns 401 for guests, 403 without management authority, 404 for a malformed
-    /// or missing target and 419 on request forgery. Database errors roll back the write.
+    /// or missing target and 403 on request forgery. Database errors roll back the write.
     #[utoipa::path(
         delete, path = "/api/users/{user}/roles/{role}", tag = "Roles",
         operation_id = "revokeRole",
@@ -27,9 +27,8 @@ impl RoleAssignments {
         responses(
             (status = 204, description = "No content"),
             (status = 401, description = "Authentication required"),
-            (status = 403, description = "Insufficient permission"),
+            (status = 403, description = "Insufficient permission or request forgery check failed"),
             (status = 404, description = "Target not found"),
-            (status = 419, description = "Request forgery check failed"),
         )
     )]
     pub(crate) async fn destroy<U, R: RolesRepository>(

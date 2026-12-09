@@ -1,14 +1,7 @@
 //! Direct grant choices and role assignment under a locked grant path.
 
-use sqlx::Postgres;
-
-use laravel::{
-    db::{AnyTransaction, Transaction},
-    str::Ulid,
-    validation,
-};
-
 use kernel::database::postgres_transaction;
+use laravel::{db::Transaction, str::Ulid, validation};
 
 use crate::{GrantRoles, Permit, RequestedRole, RoleGrantData, RoleKey};
 
@@ -16,7 +9,7 @@ use crate::{GrantRoles, Permit, RequestedRole, RoleGrantData, RoleKey};
 #[derive(Debug)]
 pub struct LockedGrant<'tx, 'conn> {
     /// Transaction holding the recipient and grant-path locks.
-    tx: &'tx mut Transaction<'conn, Postgres>,
+    tx: &'tx mut Transaction<'conn>,
 
     /// Account receiving the assignment.
     recipient_id: Ulid,
@@ -32,13 +25,12 @@ impl<'tx, 'conn> LockedGrant<'tx, 'conn> {
     ///
     /// Returns a request denial or an error checking the grant.
     pub(crate) async fn for_permit(
-        tx: &'tx mut AnyTransaction<'conn>,
+        tx: &'tx mut Transaction<'conn>,
         permit: &Permit<GrantRoles>,
         role: laravel::Result<RequestedRole>,
     ) -> laravel::Result<Self> {
         let target = permit.require_in(tx).await?;
         let tx = postgres_transaction(tx)?;
-
         if !super::lock_recipient(tx, target.recipient_id).await? {
             return Err(laravel::abort(404));
         }
@@ -49,9 +41,8 @@ impl<'tx, 'conn> LockedGrant<'tx, 'conn> {
             validation::invalid!(role => "The selected role is invalid.");
         }
 
-        let catalog_role = sqlx::query_file_scalar!("database/queries/find_role.sql", requested.key.as_str())
-            .fetch_optional(&mut *tx.native().await?)
-            .await?;
+        let catalog_role =
+            kernel::query_file!(tx, "database/queries/find_role.sql", requested.key.as_str(); scalar<RoleKey>).await?;
 
         let Some(role) = catalog_role else {
             validation::invalid!(role => "The selected role is invalid.");
@@ -76,14 +67,14 @@ impl<'tx, 'conn> LockedGrant<'tx, 'conn> {
     ///
     /// Returns 404 if the recipient disappears, or a storage error.
     pub(in crate::repository::postgres) async fn insert(self) -> laravel::Result<RoleGrantData> {
-        match super::insert_assignments(&mut *self.tx.native().await?, self.recipient_id, &[&self.role]).await {
+        match super::insert_assignments(self.tx, self.recipient_id, &[&self.role]).await {
             Ok(created) => Ok(RoleGrantData {
                 user_id: self.recipient_id,
                 role: self.role,
                 created,
             }),
-            Err(sqlx::Error::Database(error)) if error.is_foreign_key_violation() => Err(laravel::abort(404)),
-            Err(error) => Err(error.into()),
+            Err(error) if laravel::db::is_foreign_key_violation(&error) => Err(laravel::abort(404)),
+            Err(error) => Err(error),
         }
     }
 }
@@ -94,7 +85,7 @@ impl<'tx, 'conn> LockedGrant<'tx, 'conn> {
 ///
 /// Returns a database error if the paths cannot be checked.
 pub(super) async fn lock_grant_paths(
-    tx: &mut Transaction<'_, Postgres>,
+    tx: &mut Transaction<'_>,
     actor_id: Ulid,
     targets: &[&RoleKey],
 ) -> laravel::Result<bool> {
@@ -103,13 +94,15 @@ pub(super) async fn lock_grant_paths(
     }
 
     loop {
-        let granted = sqlx::query_file_scalar!(
+        let granted = kernel::query_file!(
+            tx,
             "database/queries/lock_grant_paths.sql",
             actor_id.to_string(),
-            targets as &[&RoleKey],
+            laravel::db::Json(targets);
+            scalar<Option<bool>>
         )
-        .fetch_one(&mut *tx.native().await?)
-        .await?;
+        .await?
+        .ok_or_else(|| laravel::Error::msg("Expected a row from lock_grant_paths"))?;
 
         if let Some(granted) = granted {
             return Ok(granted);
@@ -120,7 +113,7 @@ pub(super) async fn lock_grant_paths(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use laravel::db::AnyTransaction;
+    use laravel::db::Transaction;
 
     /// A second matching implementation makes type inference fail if the function accepts these arguments.
     macro_rules! assert_cannot_call {
@@ -140,7 +133,7 @@ mod tests {
     #[test]
     fn insert_requires_the_checked_transaction_and_recipient() {
         type Grant = LockedGrant<'static, 'static>;
-        type Transaction = &'static mut AnyTransaction<'static>;
+        type BorrowedTransaction = &'static mut Transaction<'static>;
 
         fn accepts_checked_grant<F: Future<Output = laravel::Result<RoleGrantData>>>(_: impl FnOnce(Grant) -> F) {}
 
@@ -149,7 +142,7 @@ mod tests {
         accepts_checked_grant(insert);
 
         assert_cannot_call!(insert, (&'static Permit<GrantRoles>, RequestedRole));
-        assert_cannot_call!(insert, (Grant, Transaction, RequestedRole));
+        assert_cannot_call!(insert, (Grant, BorrowedTransaction, RequestedRole));
         assert_cannot_call!(insert, (Grant, Ulid, RequestedRole));
     }
 }

@@ -3,7 +3,9 @@
 use std::time::Duration;
 
 use laravel::{db, testing::prelude::*, validation::InvalidInput};
-use sqlx::{Connection, PgConnection, Postgres};
+#[path = "../../../tests/support/database_url.rs"]
+mod connection;
+use sqlx::{Connection, PgConnection};
 
 use roles::RolesServiceProvider;
 use users::{CreateAccountAction, NewAccount, User, UsersServiceProvider};
@@ -51,12 +53,7 @@ async fn the_database_rejects_equivalent_account_emails(_app: Application) -> la
     tx.rollback().await?;
 
     assert!(
-        result
-            .err()
-            .as_ref()
-            .and_then(|error| error.downcast_ref::<sqlx::Error>())
-            .and_then(sqlx::Error::as_database_error)
-            .is_some_and(sqlx::error::DatabaseError::is_unique_violation),
+        result.err().as_ref().is_some_and(db::is_unique_violation),
         "expected the database to reject the equivalent address"
     );
 
@@ -69,9 +66,9 @@ async fn competing_account_creations_report_a_duplicate_email(app: Application) 
     let create = app.resolve::<CreateAccountAction>().await;
 
     // A native session can commit while Laravel's refresh_database transactions stay open.
-    let pool = db::default_connection()?.typed::<Postgres>()?.native_pool().await?;
+    let url = connection::database_url().await?;
 
-    let mut connection = PgConnection::connect_with(&pool.connect_options()).await?;
+    let mut connection = PgConnection::connect(&url).await?;
 
     let mut winner = connection.begin().await?;
 
@@ -171,12 +168,7 @@ async fn a_non_email_collision_is_a_storage_error(app: Application) -> laravel::
     let result = create.execute(&mut tx, account("two@example.test")).await;
 
     assert_eq!(
-        result
-            .as_ref()
-            .err()
-            .and_then(|error| error.downcast_ref::<sqlx::Error>())
-            .and_then(sqlx::Error::as_database_error)
-            .and_then(|error| error.constraint()),
+        result.as_ref().err().and_then(kernel::database::constraint),
         Some("users_name_unique")
     );
 

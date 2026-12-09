@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH issued AS (\n    INSERT INTO personal_access_tokens (id, user_id, digest)\n    VALUES ($1::text, $2::text, $3)\n    RETURNING id\n)\nINSERT INTO access_token_scopes (token_id, permission)\nSELECT issued.id, scope.permission\nFROM issued CROSS JOIN jsonb_array_elements_text($4::jsonb) AS scope(permission)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Bytea",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "425973cc3c4665a22b3b95b810c219701fcbb29e64aeb228306768d9135f2095"
+}

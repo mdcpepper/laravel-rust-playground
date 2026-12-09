@@ -1,11 +1,11 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT key AS \"key: RoleKey\" FROM roles WHERE key = $1 FOR KEY SHARE\n",
+  "query": "SELECT key FROM roles WHERE key = $1 FOR KEY SHARE\n",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "key: RoleKey",
+        "name": "key",
         "type_info": "Varchar",
         "origin": {
           "Table": {
@@ -24,5 +24,5 @@
       false
     ]
   },
-  "hash": "e5c3dbdbf9ef659f68d0d9678107471cce66759a2c20d36ae3be432f9d08b4ef"
+  "hash": "9a05097d6d8581b083fa468bf01ba1d64bd150ad379d99e2a03193379f51e07d"
 }

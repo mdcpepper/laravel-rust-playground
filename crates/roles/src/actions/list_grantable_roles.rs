@@ -7,7 +7,7 @@ use crate::{
     data::RoleDefinition,
     repository::{DatabaseRolesRepository, RolesRepository},
 };
-use laravel::{db::AnyTransaction, str::Ulid};
+use laravel::{db::Transaction, str::Ulid};
 
 /// Authority to read the grantor's own choices.
 #[derive(Debug)]
@@ -39,7 +39,7 @@ impl<R: RolesRepository> ListGrantableRolesAction<R> {
     pub(crate) async fn execute(
         &self,
         permit: &Permit<ListGrantableRoles>,
-        tx: &mut AnyTransaction<'_>,
+        tx: &mut Transaction<'_>,
     ) -> laravel::Result<Vec<RoleDefinition>> {
         let read = ReadPermit::check(permit, tx).await?;
 

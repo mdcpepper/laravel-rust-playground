@@ -134,7 +134,8 @@ async fn resend_checks_authority_before_fields(app: Application) -> laravel::Res
         .acting_as(&owner)
         .header("sec-fetch-site", "cross-site")
         .await
-        .assert_status(419);
+        .assert_status(403)
+        .assert_header("X-CSRF-Error", "token-mismatch");
 
     for field in ["email", "inviter_id", "roles", "expires_at"] {
         app.post(&path)
@@ -413,14 +414,11 @@ async fn concurrent_resends_share_one_window_starting_at_rotation(fixture: Appli
     app.travel_to(now);
 
     app.scope(async || {
-        let pool = db::default_connection()?
-            .typed::<db::sqlx::Postgres>()?
-            .native_pool()
-            .await?;
+        let pool = sqlx::PgPool::connect(&crate::postgres::database_url().await?).await?;
 
         let mut barrier = pool.begin().await?;
 
-        db::sqlx::query("LOCK TABLE invitation_resend_limits IN SHARE MODE")
+        sqlx::query("LOCK TABLE invitation_resend_limits IN SHARE MODE")
             .execute(&mut *barrier)
             .await?;
 

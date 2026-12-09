@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT token.user_id::text AS \"owner!\",\n       to_jsonb(ARRAY(SELECT scope.permission::text\n             FROM access_token_scopes AS scope\n             WHERE scope.token_id = token.id\n             ORDER BY scope.permission)) AS \"scopes!\"\nFROM personal_access_tokens AS token\nWHERE token.digest = $1\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "owner!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "scopes!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "e5762c4fb8f80a50fc424405fe8e0efdebf475981a53576b57b15275e0265039"
+}

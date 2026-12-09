@@ -1,6 +1,6 @@
 //! Activating an invited account with its single-use code.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 use crate::{
     HashedAccountPassword,
@@ -24,7 +24,7 @@ impl<I: InvitationRepository> AcceptInvitationAction<I> {
     /// Returns a token field error for an unusable code or lost grant authority, or a storage error.
     pub async fn execute(
         &self,
-        tx: &mut AnyTransaction<'_>,
+        tx: &mut Transaction<'_>,
         token: &str,
         password: HashedAccountPassword,
     ) -> laravel::Result<()> {

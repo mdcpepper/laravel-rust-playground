@@ -21,9 +21,9 @@ use crate::{ManageRoles, Policy, RoleKey, UserPermissions};
 /// A grant permit cannot authorize a revocation.
 ///
 /// ```compile_fail,E0308
-/// # use laravel::db::AnyTransaction;
+/// # use laravel::db::Transaction;
 /// # use roles::{GrantRoles, Permit, RevokeRoleAction};
-/// # async fn revoke(action: &RevokeRoleAction, permit: &Permit<GrantRoles>, tx: &mut AnyTransaction<'_>) {
+/// # async fn revoke(action: &RevokeRoleAction, permit: &Permit<GrantRoles>, tx: &mut Transaction<'_>) {
 /// action.execute(permit, tx).await;
 /// # }
 /// ```

@@ -7,7 +7,7 @@ publish.workspace = true
 license = "MIT"
 
 [dependencies]
-laravel-rust = { version = "0.1", default-features = false }
+laravel-rust = { version = "0.3", default-features = false }
 roles = { path = "../roles" }
 users = { path = "../users" }
 utoipa.workspace = true

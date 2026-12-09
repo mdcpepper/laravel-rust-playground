@@ -9,9 +9,8 @@
     expect(clippy::unused_async_trait_impl, reason = "Mockall generates ready futures")
 )]
 
-use laravel::{db::AnyTransaction, str::Ulid};
-
 use kernel::database::postgres_transaction;
+use laravel::{db::Transaction, str::Ulid};
 
 pub(crate) mod assignments;
 mod definitions;
@@ -40,7 +39,7 @@ pub struct DatabaseRolesRepository;
 impl RolesRepository for DatabaseRolesRepository {
     async fn bootstrap_management<'conn>(
         &self,
-        tx: &mut AnyTransaction<'conn>,
+        tx: &mut Transaction<'conn>,
         request: BootstrapRoleRequest,
     ) -> laravel::Result<RoleKey> {
         assignments::bootstrap_management(tx, request).await
@@ -61,13 +60,15 @@ impl RolesRepository for DatabaseRolesRepository {
     ) -> laravel::Result<Vec<RoleDefinition>> {
         let (tx, actor) = read.into_parts()?;
 
-        Ok(sqlx::query_file_as!(
-            RoleDefinition,
+        kernel::query_file!(
+            postgres_transaction(tx)?,
             "database/queries/grantable_roles.sql",
-            actor.to_string()
+            actor.to_string();
+            select_as RoleDefinition {
+                key, name, permissions, grantable_roles,
+            }
         )
-        .fetch_all(&mut *postgres_transaction(tx)?.native().await?)
-        .await?)
+        .await
     }
 
     async fn create<'tx, 'conn, 'request>(
@@ -95,11 +96,7 @@ impl RolesRepository for DatabaseRolesRepository {
         revoke.revoke().await
     }
 
-    async fn permissions<'conn>(
-        &self,
-        tx: &mut AnyTransaction<'conn>,
-        user_id: Ulid,
-    ) -> laravel::Result<Vec<Permission>> {
+    async fn permissions<'conn>(&self, tx: &mut Transaction<'conn>, user_id: Ulid) -> laravel::Result<Vec<Permission>> {
         permissions::for_account(postgres_transaction(tx)?, user_id).await
     }
 

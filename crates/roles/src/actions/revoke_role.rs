@@ -1,6 +1,6 @@
 //! Transactional removal of an approved role assignment.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 use crate::{
     Permit, RevokeRole,
@@ -22,7 +22,7 @@ impl<R: RolesRepository> RevokeRoleAction<R> {
     ///
     /// Returns 403 for lost management authority, 404 for a missing account or role,
     /// or a database error.
-    pub async fn execute(&self, permit: &Permit<RevokeRole>, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    pub async fn execute(&self, permit: &Permit<RevokeRole>, tx: &mut Transaction<'_>) -> laravel::Result<()> {
         self.repository.revoke(LockedRevocation::lock(tx, permit).await?).await
     }
 }

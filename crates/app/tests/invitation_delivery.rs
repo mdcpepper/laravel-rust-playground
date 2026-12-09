@@ -219,14 +219,11 @@ async fn delivery_cannot_claim_a_code_that_expired_while_waiting(fixture: Applic
         .scope(async || {
             let http = client::fake().with("api.resend.com/emails", json!({"id": "sent"}));
 
-            let pool = db::default_connection()?
-                .typed::<db::sqlx::Postgres>()?
-                .native_pool()
-                .await?;
+            let pool = sqlx::PgPool::connect(&crate::postgres::database_url().await?).await?;
 
             let mut lock = pool.begin().await?;
 
-            db::sqlx::query("LOCK TABLE invitations IN SHARE MODE")
+            sqlx::query("LOCK TABLE invitations IN SHARE MODE")
                 .execute(&mut *lock)
                 .await?;
 

@@ -3,6 +3,7 @@ members = ["crates/api-docs", "crates/api-docs/macros", "crates/app", "crates/ke
 resolver = "3"
 
 [workspace.dependencies]
+sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio"] }
 utoipa = { version = "6", features = ["ulid"] }
 
 [workspace.package]

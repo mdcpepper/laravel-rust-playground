@@ -1,17 +1,14 @@
 //! Approving the role powers offered to an invitee and applying them during activation.
 
+use kernel::database::postgres_transaction;
 use std::collections::{BTreeMap, BTreeSet};
 
+use laravel::db::Json;
 use serde::{Deserialize, Serialize};
-use sqlx::{Postgres, types::Json};
 
-use laravel::{
-    db::{AnyTransaction, Transaction},
-    str::Ulid,
-    validation,
-};
+use laravel::{db::Transaction, str::Ulid, validation};
 
-use kernel::{database::postgres_transaction, parse_ulid};
+use kernel::parse_ulid;
 
 use crate::{
     And, GrantRoles, Permission, PermissionKey, Permit, Policy, RoleKey,
@@ -61,11 +58,11 @@ impl InvitationRoles {
     /// A policy requiring only the invitation key cannot stage roles, even if it approves role keys.
     ///
     /// ```compile_fail,E0271
-    /// # use laravel::db::AnyTransaction;
+    /// # use laravel::db::Transaction;
     /// # use roles::{InvitationRoles, PermissionKey, Permit, Policy, RoleKey};
     /// # use std::collections::BTreeSet;
     /// async fn stage<I: PermissionKey, P: Policy<Requires = I, Target = BTreeSet<RoleKey>>>(
-    ///     tx: &mut AnyTransaction<'_>, permit: &Permit<P>,
+    ///     tx: &mut Transaction<'_>, permit: &Permit<P>,
     /// ) -> laravel::Result<()> {
     ///     InvitationRoles::approve(tx, permit).await?;
     ///
@@ -76,7 +73,7 @@ impl InvitationRoles {
     /// # Errors
     ///
     /// Returns 403 for insufficient authority, field errors for invalid keys, or a storage error.
-    pub async fn approve<I, P>(tx: &mut AnyTransaction<'_>, permit: &Permit<P>) -> laravel::Result<(Ulid, Self)>
+    pub async fn approve<I, P>(tx: &mut Transaction<'_>, permit: &Permit<P>) -> laravel::Result<(Ulid, Self)>
     where
         I: PermissionKey,
         P: Policy<Requires = And<I, GrantRoles>, Target = BTreeSet<RoleKey>>,
@@ -93,7 +90,7 @@ impl InvitationRoles {
             .filter(|key| key.is_valid() && powers.contains_key(*key))
             .collect();
 
-        if !lock_grant_paths(postgres_transaction(policy.tx)?, actor, &known).await? {
+        if !lock_grant_paths(policy.tx, actor, &known).await? {
             return Err(laravel::abort(403));
         }
 
@@ -120,9 +117,9 @@ impl InvitationRoles {
     /// An ordinary transaction cannot read the current powers for comparison.
     ///
     /// ```compile_fail,E0308
-    /// # use laravel::{db::{Transaction, sqlx::Postgres}, str::Ulid};
+    /// # use laravel::{db::Transaction, str::Ulid};
     /// # use roles::InvitationRoles;
-    /// async fn unchecked(roles: &InvitationRoles, tx: &mut Transaction<'_, Postgres>, inviter: Ulid) {
+    /// async fn unchecked(roles: &InvitationRoles, tx: &mut Transaction<'_>, inviter: Ulid) {
     ///     let _ = roles.recheck(tx, inviter).await;
     /// }
     /// ```
@@ -148,7 +145,7 @@ impl InvitationRoles {
 
         let targets: Vec<_> = self.requested.iter().collect();
 
-        if !lock_grant_paths(postgres_transaction(policy.tx)?, inviter, &targets).await? {
+        if !lock_grant_paths(policy.tx, inviter, &targets).await? {
             return Ok(InvitationApproval::MissingGrant);
         }
 
@@ -188,7 +185,7 @@ fn snapshot_rows(graph: &BTreeMap<RoleKey, Powers>) -> Vec<RolePowers<'_>> {
 #[derive(Debug)]
 pub struct InvitationGrantPermit<'tx, 'conn> {
     /// Transaction holding the policy and grant-path locks.
-    tx: &'tx mut Transaction<'conn, Postgres>,
+    tx: &'tx mut Transaction<'conn>,
 
     /// Recipient from the activating invitation.
     recipient: Ulid,
@@ -205,13 +202,22 @@ impl<'tx, 'conn> InvitationGrantPermit<'tx, 'conn> {
     ///
     /// Returns a storage or decoding error. Missing or no longer approved invitations yield `None`.
     pub async fn lock(
-        tx: &'tx mut AnyTransaction<'conn>,
+        tx: &'tx mut Transaction<'conn>,
         digest: &[u8],
         invite_permission: Permission,
     ) -> laravel::Result<Option<Self>> {
-        let row = sqlx::query_file!("database/queries/activating_invitation.sql", digest)
-            .fetch_optional(&mut *postgres_transaction(tx)?.native().await?)
-            .await?;
+        let tx = postgres_transaction(tx)?;
+        let row = kernel::query_file!(
+            tx,
+            "database/queries/activating_invitation.sql",
+            digest;
+            select_one_as {
+                recipient: String = "recipient!",
+                inviter: String = "inviter!",
+                policy: Option<Json<InvitationRoles>> = "policy?",
+            }
+        )
+        .await?;
 
         let Some(row) = row else { return Ok(None) };
 
@@ -224,8 +230,6 @@ impl<'tx, 'conn> InvitationGrantPermit<'tx, 'conn> {
         {
             return Ok(None);
         }
-
-        let tx = postgres_transaction(tx)?;
 
         if !permissions::lock(tx, inviter, invite_permission).await? {
             return Ok(None);
@@ -247,7 +251,7 @@ impl<'tx, 'conn> InvitationGrantPermit<'tx, 'conn> {
         let roles: Vec<_> = self.roles.iter().flat_map(InvitationRoles::requested).collect();
 
         if !roles.is_empty() {
-            insert_assignments(&mut *self.tx.native().await?, self.recipient, &roles).await?;
+            insert_assignments(self.tx, self.recipient, &roles).await?;
         }
 
         Ok(())
@@ -258,7 +262,7 @@ impl<'tx, 'conn> InvitationGrantPermit<'tx, 'conn> {
 #[derive(Debug)]
 pub struct LockedRolePolicy<'tx, 'conn> {
     /// Transaction in which both policy tables are stable.
-    tx: &'tx mut AnyTransaction<'conn>,
+    tx: &'tx mut Transaction<'conn>,
 }
 
 impl<'tx, 'conn> LockedRolePolicy<'tx, 'conn> {
@@ -267,9 +271,10 @@ impl<'tx, 'conn> LockedRolePolicy<'tx, 'conn> {
     /// # Errors
     ///
     /// Propagates a PostgreSQL lock failure.
-    pub async fn lock(tx: &'tx mut AnyTransaction<'conn>) -> laravel::Result<Self> {
-        sqlx::query("LOCK TABLE role_permissions, role_grant_rules IN SHARE MODE")
-            .execute(&mut *postgres_transaction(tx)?.native().await?)
+    pub async fn lock(tx: &'tx mut Transaction<'conn>) -> laravel::Result<Self> {
+        let tx = postgres_transaction(tx)?;
+        tx.query("LOCK TABLE role_permissions, role_grant_rules IN SHARE MODE")
+            .statement()
             .await?;
 
         Ok(Self { tx })
@@ -287,21 +292,28 @@ impl<'tx, 'conn> LockedRolePolicy<'tx, 'conn> {
             .map(|key| key.as_str().to_owned())
             .collect();
 
-        let rows = sqlx::query_file!("database/queries/reachable_role_powers.sql", &roots)
-            .fetch_all(&mut *postgres_transaction(self.tx)?.native().await?)
-            .await?;
+        let rows = kernel::query_file!(
+            self.tx,
+            "database/queries/reachable_role_powers.sql",
+            Json(&roots);
+            select_as {
+                key: RoleKey = "key!",
+                permissions: Json<BTreeSet<String>> = "permissions!",
+                targets: Json<BTreeSet<RoleKey>> = "targets!",
+            }
+        )
+        .await?;
 
-        Ok(rows
-            .into_iter()
+        rows.into_iter()
             .map(|row| {
-                (
+                Ok((
                     row.key,
                     Powers {
-                        permissions: row.permissions.into_iter().collect(),
-                        targets: row.targets.into_iter().collect(),
+                        permissions: row.permissions.0,
+                        targets: row.targets.0,
                     },
-                )
+                ))
             })
-            .collect())
+            .collect()
     }
 }

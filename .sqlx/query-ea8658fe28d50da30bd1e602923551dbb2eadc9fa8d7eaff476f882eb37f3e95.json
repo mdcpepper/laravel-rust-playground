@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO users (id, name, email, password, created_at, updated_at)\nVALUES ($1::text, $2, $3, $4, $5, $5)\nRETURNING id::text AS \"id!\", name, email\n",
+  "query": "INSERT INTO users (id, name, email, password, created_at, updated_at)\nVALUES ($1::text, $2, $3, $4, $5::text::timestamp, $5::text::timestamp)\nRETURNING id::text AS \"id!\", name, email\n",
   "describe": {
     "columns": [
       {
@@ -38,7 +38,7 @@
         "Varchar",
         "Varchar",
         "Varchar",
-        "Timestamp"
+        "Text"
       ]
     },
     "nullable": [
@@ -47,5 +47,5 @@
       false
     ]
   },
-  "hash": "b517fbc9a50a8c9f7f5542560f449783bfbe96aa4090df0c8ba2e37a18fbfb39"
+  "hash": "ea8658fe28d50da30bd1e602923551dbb2eadc9fa8d7eaff476f882eb37f3e95"
 }

@@ -180,7 +180,8 @@ async fn creation_preserves_the_inviters_session(app: Application) -> laravel::R
         .header("sec-fetch-site", "cross-site")
         .json(&body)
         .await
-        .assert_status(419);
+        .assert_status(403)
+        .assert_header("X-CSRF-Error", "token-mismatch");
 
     let created = app.post("/api/invitations").with_cookies_from(&login).json(&body).await;
 

@@ -11,13 +11,14 @@ name = "app"
 
 [dependencies]
 api-docs = { path = "../api-docs" }
-laravel-rust = { version = "0.1", default-features = false, features = ["database-postgres"] }
+laravel-rust = { version = "0.3", default-features = false, features = ["database-postgres"] }
 mimalloc = "0.1"
 roles = { path = "../roles" }
 users = { path = "../users" }
 
 [dev-dependencies]
 serde_json = "1"
+sqlx.workspace = true
 tokio = { version = "1", features = ["macros", "time"] }
 
 [lints.rust]

@@ -7,17 +7,17 @@
 
 mod mail;
 
-use sqlx::types::{Json, time::PrimitiveDateTime};
+use kernel::database::postgres_transaction;
+use laravel::db::Json;
 
 use laravel::{
-    db::AnyTransaction,
+    db::Transaction,
     hash::PasswordHash,
     str::Ulid,
     time::{Timestamp, ToSpan},
     validation::Validate,
 };
 
-use kernel::database::postgres_transaction;
 use roles::{InvitationRoles, Permit, RoleKey, WritePermit};
 
 use crate::{
@@ -48,7 +48,7 @@ struct InvitationDetails {
 #[derive(Debug)]
 pub struct InvitationIssue<'tx, 'conn> {
     /// Transaction that authorized and created the pending account.
-    tx: &'tx mut AnyTransaction<'conn>,
+    tx: &'tx mut Transaction<'conn>,
 
     /// Account created for this invitation.
     user: UserData,
@@ -74,7 +74,7 @@ impl<'tx, 'conn> InvitationIssue<'tx, 'conn> {
     /// Propagates a request denial, account conflict or storage failure.
     pub(crate) async fn reserve<P: InvitationPolicy>(
         users: &impl UsersRepository,
-        tx: &'tx mut AnyTransaction<'conn>,
+        tx: &'tx mut Transaction<'conn>,
         permit: &Permit<P>,
         details: laravel::Result<(UserName, UserEmail)>,
     ) -> laravel::Result<Self> {
@@ -122,13 +122,13 @@ impl<'tx, 'conn> InvitationIssue<'tx, 'conn> {
 #[derive(Debug)]
 pub struct PendingDelivery {
     /// The open transaction holding the lease update.
-    tx: AnyTransaction<'static>,
+    tx: Transaction<'static>,
 
     /// The sealed invitation returned by the lease update.
     delivery: Delivery,
 
     /// Deadline that identifies this lease during acknowledgement.
-    lease_until: PrimitiveDateTime,
+    lease_until: Timestamp,
 }
 
 impl PendingDelivery {
@@ -154,7 +154,7 @@ pub struct ClaimedDelivery {
     delivery: Delivery,
 
     /// Deadline returned by the committed claim.
-    lease_until: PrimitiveDateTime,
+    lease_until: Timestamp,
 }
 
 /// A successful send awaiting acknowledgement against its original lease.
@@ -164,7 +164,7 @@ pub struct SentDelivery {
     token_hash: Vec<u8>,
 
     /// Deadline identifying the lease under which the code was sent.
-    lease_until: PrimitiveDateTime,
+    lease_until: Timestamp,
 }
 
 /// Result of attempting to lease one due message.
@@ -230,7 +230,7 @@ pub trait InvitationRepository: Send + Sync + 'static {
     /// # Errors
     ///
     /// Returns a storage error if the lease cannot be acquired or decoded.
-    fn claim(&self, tx: AnyTransaction<'static>) -> impl Future<Output = laravel::Result<DeliveryClaim>> + Send;
+    fn claim(&self, tx: Transaction<'static>) -> impl Future<Output = laravel::Result<DeliveryClaim>> + Send;
 
     /// Clears the encrypted code and delivery time only if the digest and
     /// lease still match. A stale acknowledgement leaves a newer lease alone.
@@ -241,7 +241,7 @@ pub trait InvitationRepository: Send + Sync + 'static {
     /// Returns a storage error if acknowledgement fails.
     fn mark_delivered(
         &self,
-        tx: &mut AnyTransaction<'_>,
+        tx: &mut Transaction<'_>,
         sent: SentDelivery,
     ) -> impl Future<Output = laravel::Result<()>> + Send;
 }
@@ -260,7 +260,8 @@ impl InvitationRepository for DatabaseInvitationRepository {
         let tx = postgres_transaction(issue.tx)?;
         let delivery = issue.delivery;
 
-        sqlx::query_file!(
+        kernel::query_file!(
+            tx,
             "database/queries/create_invitation.sql",
             issue.user.id.to_string(),
             issue.inviter_id.to_string(),
@@ -269,9 +270,8 @@ impl InvitationRepository for DatabaseInvitationRepository {
             timestamp(delivery.expires_at)?,
             &delivery.encrypted_code,
             timestamp(issue.deliver_at)?,
-            issue.roles.as_ref().map(Json) as _
+            issue.roles.as_ref().map(Json)
         )
-        .execute(&mut *tx.native().await?)
         .await?;
 
         let roles = issue
@@ -302,7 +302,7 @@ impl InvitationRepository for DatabaseInvitationRepository {
         acceptance.activate(password).await
     }
 
-    async fn claim(&self, mut transaction: AnyTransaction<'static>) -> laravel::Result<DeliveryClaim> {
+    async fn claim(&self, mut transaction: Transaction<'static>) -> laravel::Result<DeliveryClaim> {
         if transaction.level() != 1 {
             return Err(laravel::Error::msg("Invitation delivery requires a root transaction."));
         }
@@ -311,18 +311,23 @@ impl InvitationRepository for DatabaseInvitationRepository {
 
         let now = laravel::now().timestamp();
 
-        let claimed = sqlx::query_file!(
+        let claimed = kernel::query_file!(
+            tx,
             "database/queries/claim_invitation.sql",
             timestamp(now.checked_add(5.minutes())?)?,
-            timestamp(now)?,
+            timestamp(now)?;
+            update_returning_as {
+                expires_at: Timestamp,
+                lease_until: Timestamp = "lease_until!",
+                token_hash: Vec<u8>,
+                email: String,
+                encrypted_code: String = "encrypted_code!",
+            }
         )
-        .fetch_optional(&mut *tx.native().await?)
         .await?;
 
         let Some(row) = claimed else {
-            sqlx::query_file!("database/queries/prune_resend_limits.sql")
-                .execute(&mut *tx.native().await?)
-                .await?;
+            kernel::query_file!(tx, "database/queries/prune_resend_limits.sql").await?;
 
             transaction.commit().await?;
             return Ok(DeliveryClaim::Empty);
@@ -331,7 +336,10 @@ impl InvitationRepository for DatabaseInvitationRepository {
         // The lease update can wait on PostgreSQL past either deadline.
         let locked_at = timestamp(laravel::now().timestamp())?;
 
-        if row.expires_at <= locked_at || row.lease_until <= locked_at {
+        let expires_at = row.expires_at;
+        let lease_until = row.lease_until;
+
+        if expires_at <= locked_at || lease_until <= locked_at {
             transaction.rollback().await?;
 
             return Ok(DeliveryClaim::Retry);
@@ -341,25 +349,23 @@ impl InvitationRepository for DatabaseInvitationRepository {
             token_hash: row.token_hash,
             email: row.email,
             encrypted_code: row.encrypted_code,
-            expires_at: Timestamp::from_nanosecond(row.expires_at.assume_utc().unix_timestamp_nanos())?,
+            expires_at,
         };
 
         Ok(DeliveryClaim::Claimed(PendingDelivery {
             tx: transaction,
             delivery,
-            lease_until: row.lease_until,
+            lease_until,
         }))
     }
 
-    async fn mark_delivered<'conn>(&self, tx: &mut AnyTransaction<'conn>, sent: SentDelivery) -> laravel::Result<()> {
-        let tx = postgres_transaction(tx)?;
-
-        sqlx::query_file!(
+    async fn mark_delivered<'conn>(&self, tx: &mut Transaction<'conn>, sent: SentDelivery) -> laravel::Result<()> {
+        kernel::query_file!(
+            postgres_transaction(tx)?,
             "database/queries/mark_invitation_delivered.sql",
             &sent.token_hash,
             sent.lease_until
         )
-        .execute(&mut *tx.native().await?)
         .await?;
 
         Ok(())

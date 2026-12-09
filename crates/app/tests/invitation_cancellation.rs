@@ -40,7 +40,8 @@ async fn only_the_original_inviter_with_current_authority_can_cancel(app: Applic
         .acting_as(&inviter)
         .header("sec-fetch-site", "cross-site")
         .await
-        .assert_status(419);
+        .assert_status(403)
+        .assert_header("X-CSRF-Error", "token-mismatch");
 
     let other = User::factory().create().await?;
 
@@ -93,14 +94,11 @@ async fn revocation_while_cancellation_waits_preserves_the_invitation(fixture: A
     app.boot().await?;
 
     app.scope(async || {
-        let pool = db::default_connection()?
-            .typed::<db::sqlx::Postgres>()?
-            .native_pool()
-            .await?;
+        let pool = sqlx::PgPool::connect(&crate::postgres::database_url().await?).await?;
 
         let mut revocation = pool.begin().await?;
 
-        db::sqlx::query("DELETE FROM user_roles WHERE user_id = $1")
+        sqlx::query("DELETE FROM user_roles WHERE user_id = $1")
             .bind(inviter.id.to_string())
             .execute(&mut *revocation)
             .await?;

@@ -40,7 +40,7 @@ pub struct Credentials {
 /// # Errors
 ///
 /// - `403` if already signed in. The caller keeps their original identity.
-/// - `419` if the request fails CSRF protection.
+/// - `403` if the request fails CSRF protection.
 /// - `422` for missing or unexpected fields or invalid input. A pending
 ///   account, unknown address and incorrect password share one `email` error.
 /// - `429` after ten guest attempts per IP in one minute. `Retry-After`
@@ -53,8 +53,7 @@ pub struct Credentials {
     request_body = Credentials,
     responses(
         (status = 204, description = "No content"),
-        (status = 403, description = "Caller is already signed in"),
-        (status = 419, description = "Request forgery check failed"),
+        (status = 403, description = "Caller is already signed in or request forgery check failed"),
         (status = 422, description = "Invalid input"),
         (status = 429, description = "Too many attempts"),
     )

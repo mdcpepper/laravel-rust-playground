@@ -1,6 +1,6 @@
 //! Resolving account permissions through the registered role repository.
 
-use laravel::{db::AnyTransaction, str::Ulid};
+use laravel::{db::Transaction, str::Ulid};
 
 use crate::{
     Permission,
@@ -20,7 +20,7 @@ impl<R: RolesRepository> ResolvePermissionsAction<R> {
     /// # Errors
     ///
     /// Returns an error if a permission key is unknown or the database read fails.
-    pub async fn execute(&self, tx: &mut AnyTransaction<'_>, actor_id: Ulid) -> laravel::Result<Vec<Permission>> {
+    pub async fn execute(&self, tx: &mut Transaction<'_>, actor_id: Ulid) -> laravel::Result<Vec<Permission>> {
         self.repository.permissions(tx, actor_id).await
     }
 }

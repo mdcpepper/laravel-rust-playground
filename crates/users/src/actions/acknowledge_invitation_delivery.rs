@@ -1,6 +1,6 @@
 //! Acknowledges the exact lease whose invitation was sent.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 use crate::repository::{DatabaseInvitationRepository, InvitationRepository, SentDelivery};
 
@@ -17,7 +17,7 @@ impl<I: InvitationRepository> AcknowledgeInvitationDeliveryAction<I> {
     /// # Errors
     ///
     /// Returns a storage error if the delivery cannot be acknowledged.
-    pub(crate) async fn execute(&self, tx: &mut AnyTransaction<'_>, sent: SentDelivery) -> laravel::Result<()> {
+    pub(crate) async fn execute(&self, tx: &mut Transaction<'_>, sent: SentDelivery) -> laravel::Result<()> {
         self.invitations.mark_delivered(tx, sent).await
     }
 }

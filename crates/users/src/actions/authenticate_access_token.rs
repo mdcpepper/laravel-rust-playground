@@ -1,6 +1,6 @@
 //! Authentication of a personal access token against its current owner.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 use roles::{Permission, PermissionCatalog};
 
 use crate::{
@@ -24,7 +24,7 @@ impl<R: AccessTokenRepository> AuthenticateAccessTokenAction<R> {
     /// Returns a failed lookup or account decoding error.
     pub(crate) async fn execute(
         &self,
-        tx: &mut AnyTransaction<'_>,
+        tx: &mut Transaction<'_>,
         secret: &str,
     ) -> laravel::Result<Option<(User, Vec<Permission>)>> {
         let Some((user, keys)) = self.repository.find(tx, &token_digest(secret)).await? else {

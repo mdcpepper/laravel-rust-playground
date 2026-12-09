@@ -10,6 +10,8 @@ use laravel::{
     http,
 };
 
+#[path = "../../../tests/support/database_url.rs"]
+pub(crate) mod connection;
 #[path = "../tests/support/mod.rs"]
 mod support;
 pub(crate) use support::{TestAccount, allow_role_grants};

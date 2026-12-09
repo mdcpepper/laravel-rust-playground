@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO user_roles (user_id, role)\nSELECT $1::text, jsonb_array_elements_text($2::jsonb)\nON CONFLICT (user_id, role) DO NOTHING\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f80da798f6e6c2174368b9e4a3bc28baab9dc2df9f474da5b2d1c24bf73eba8c"
+}

@@ -6,7 +6,6 @@ use laravel::{
     config::{Config, Env},
     container::Registrar,
     cookie::EncryptCookies,
-    db,
     foundation::ServiceProvider,
     http::middleware::PreventRequestForgery,
     session::StartSession,
@@ -37,6 +36,8 @@ use crate::{
     },
     session_auth::SessionUserProvider,
 };
+
+laravel::db::migrations!(fn migrations = "database/migrations");
 
 /// Registers account routes and storage, including the user and session tables.
 pub type UsersServiceProvider = Provider<DatabaseUsersRepository, DatabaseInvitationRepository>;
@@ -69,7 +70,7 @@ impl<R: UsersRepository + Default, I: InvitationRepository + Default, T: AccessT
         app.instance(RevokeAccessTokenAction::<T>::default());
         app.instance(SessionUserProvider);
 
-        app.migrations().add(db::migrations!("database/migrations"));
+        app.migrations().add(migrations());
 
         app.routing().api(|route| {
             route

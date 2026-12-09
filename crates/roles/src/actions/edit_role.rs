@@ -1,12 +1,13 @@
 //! Edits the definition named by a management permit.
 
+use laravel::db::Transaction;
+
 use crate::{
     EditRole, Permit,
     data::{RoleChanges, RoleDefinition},
     repository::LockedRoleEdit,
     repository::{DatabaseRolesRepository, RolesRepository},
 };
-use laravel::db::AnyTransaction;
 
 /// Edits the definition named by a management permit.
 #[derive(Debug, Default)]
@@ -29,7 +30,7 @@ impl<R: RolesRepository> EditRoleAction<R> {
     pub(crate) async fn execute(
         &self,
         permit: &Permit<EditRole>,
-        tx: &mut AnyTransaction<'_>,
+        tx: &mut Transaction<'_>,
         changes: laravel::Result<RoleChanges>,
     ) -> laravel::Result<RoleDefinition> {
         let edit = LockedRoleEdit::lock(tx, permit).await?;

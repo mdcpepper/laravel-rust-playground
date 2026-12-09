@@ -1,6 +1,6 @@
 //! Cancelling a pending invitation on behalf of its original inviter.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 use roles::{Permit, WritePermit};
 
 use crate::{
@@ -21,11 +21,11 @@ impl<I: InvitationRepository> CancelInvitationAction<I> {
     /// The permit identifies the reservation. A caller cannot substitute a different account.
     ///
     /// ```compile_fail,E0061
-    /// # use laravel::{db::AnyTransaction, str::Ulid};
+    /// # use laravel::{db::Transaction, str::Ulid};
     /// # use roles::Permit;
     /// # use users::{CancelInvitation, CancelInvitationAction};
     /// # async fn cancel(action: &CancelInvitationAction, permit: &Permit<CancelInvitation>,
-    /// #                 tx: &mut AnyTransaction<'_>, other: Ulid) -> laravel::Result<()> {
+    /// #                 tx: &mut Transaction<'_>, other: Ulid) -> laravel::Result<()> {
     /// action.execute(permit, tx, other).await
     /// # }
     /// ```
@@ -34,7 +34,7 @@ impl<I: InvitationRepository> CancelInvitationAction<I> {
     ///
     /// Returns 403 for lost authority or another inviter, 404 for a retired reservation,
     /// or a storage error.
-    pub async fn execute(&self, permit: &Permit<CancelInvitation>, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    pub async fn execute(&self, permit: &Permit<CancelInvitation>, tx: &mut Transaction<'_>) -> laravel::Result<()> {
         let write = WritePermit::lock(permit, tx).await?;
 
         self.invitations.cancel(write).await

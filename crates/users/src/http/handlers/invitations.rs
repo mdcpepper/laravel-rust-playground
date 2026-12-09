@@ -86,7 +86,7 @@ impl Invitations {
     /// # Errors
     ///
     /// - `401` for guests or `403` without permission, before field errors.
-    /// - `419` if the request fails the CSRF check.
+    /// - `403` if the request fails the CSRF check.
     /// - `422` on `roles` if it is present and is not an array, including `null`.
     /// - `422` for invalid fields, an invalid or unknown role key or extra fields such as
     ///   `password` or `inviter_id`. An address already in use is an `email` error.
@@ -101,8 +101,7 @@ impl Invitations {
         responses(
             (status = 201, description = "Invitation created", body = CreatedInvitation),
             (status = 401, description = "Authentication required"),
-            (status = 403, description = "Insufficient permission"),
-            (status = 419, description = "Request forgery check failed"),
+            (status = 403, description = "Insufficient permission or request forgery check failed"),
             (status = 422, description = "Invalid input"),
         )
     )]
@@ -151,7 +150,7 @@ impl Invitations {
     ///
     /// Returns 401 for guests, 403 without current invitation authority or for another
     /// inviter, 404 for an invalid ID or a reservation that is no longer live,
-    /// and 419 if the request fails CSRF protection. Storage failures roll back the release.
+    /// and 403 if the request fails CSRF protection. Storage failures roll back the release.
     #[utoipa::path(
         delete, path = "/api/invitations/{invitation}", tag = "Users",
         operation_id = "cancelInvitation",
@@ -160,9 +159,8 @@ impl Invitations {
         responses(
             (status = 204, description = "No content"),
             (status = 401, description = "Authentication required"),
-            (status = 403, description = "Insufficient permission"),
+            (status = 403, description = "Insufficient permission or request forgery check failed"),
             (status = 404, description = "Target not found"),
-            (status = 419, description = "Request forgery check failed"),
         )
     )]
     pub(crate) async fn destroy<I: InvitationRepository>(

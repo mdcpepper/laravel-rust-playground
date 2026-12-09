@@ -1,14 +1,6 @@
 //! Trusted console access to bootstrap and recover role management.
 
-use laravel::{
-    db::{
-        self,
-        sqlx::{self, Postgres},
-    },
-    prelude::route,
-    str::ulid,
-    testing::prelude::*,
-};
+use laravel::{db, prelude::route, str::ulid, testing::prelude::*};
 use users::{
     User, UserFactory,
     http::handlers::{Users, sessions},
@@ -258,7 +250,7 @@ async fn concurrent_bootstraps_cannot_share_a_new_role(_fixture: Application) ->
     app.boot().await?;
 
     app.scope(async || {
-        let pool = db::default_connection()?.typed::<Postgres>()?.native_pool().await?;
+        let pool = sqlx::PgPool::connect(&crate::postgres::database_url().await?).await?;
 
         let mut lock = pool.begin().await?;
 

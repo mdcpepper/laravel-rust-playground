@@ -44,7 +44,10 @@ async fn session_creation_requires_request_forgery_protection(app: Application) 
         .json(json!({ "email": user.email, "password": UserFactory::PASSWORD }))
         .await;
 
-    denied.assert_status(419).assert_guest();
+    denied
+        .assert_status(403)
+        .assert_header("X-CSRF-Error", "token-mismatch")
+        .assert_guest();
 
     app.get(route!(Users::index)?)
         .with_cookies_from(&denied)

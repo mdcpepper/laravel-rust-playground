@@ -22,7 +22,7 @@ impl InvitationResends {
     ///
     /// # Errors
     ///
-    /// Guests receive 401. A failed CSRF check returns 419. The action checks the original inviter,
+    /// Guests receive 401. A failed CSRF check returns 403. The action checks the original inviter,
     /// current authority and original policy before rejecting submitted fields with 422.
     /// Changed role powers return 409, a retired invitation returns 404, and a second resend within a minute returns 429.
     #[utoipa::path(
@@ -33,10 +33,9 @@ impl InvitationResends {
         responses(
             (status = 202, description = "Invitation delivery queued"),
             (status = 401, description = "Authentication required"),
-            (status = 403, description = "Insufficient permission"),
+            (status = 403, description = "Insufficient permission or request forgery check failed"),
             (status = 404, description = "Target not found"),
             (status = 409, description = "Invitation policy has changed"),
-            (status = 419, description = "Request forgery check failed"),
             (status = 422, description = "Invalid input"),
             (status = 429, description = "Too many attempts"),
         )

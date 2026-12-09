@@ -1,38 +1,53 @@
-//! Running `SQLx` queries in a Laravel transaction.
+//! PostgreSQL transaction checks and constraint errors.
 
-use laravel::db::{AnyTransaction, Driver, Transaction, sqlx::Postgres};
+pub mod checked;
+
+use laravel::db;
 
 /// The supplied transaction uses a different database driver.
 #[derive(Debug, thiserror::Error)]
 #[error("Expected a PostgreSQL transaction, got {0}")]
-pub struct UnexpectedTransactionDriver(Driver);
+pub struct UnexpectedTransactionDriver(db::Driver);
 
-/// Borrows the PostgreSQL transaction held by `tx`.
-///
-/// Pass its native connection to `SQLx` to share the caller's locks and
-/// uncommitted writes. The borrow leaves commit and rollback to the caller.
-///
-/// ```no_run
-/// use kernel::database::postgres_transaction;
-/// use laravel::db::{AnyTransaction, sqlx};
-///
-/// async fn check(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-///     let pg = postgres_transaction(tx)?;
-///     sqlx::query("SELECT 1").execute(&mut *pg.native().await?).await?;
-///
-///     Ok(())
-/// }
-/// ```
+/// Borrows the caller's transaction after checking its database driver.
 ///
 /// # Errors
 ///
-/// Returns [`UnexpectedTransactionDriver`] with the actual driver if `tx`
-/// belongs to another backend.
+/// Returns [`UnexpectedTransactionDriver`] if the transaction belongs to another backend.
 pub fn postgres_transaction<'tx, 'conn>(
-    tx: &'tx mut AnyTransaction<'conn>,
-) -> Result<&'tx mut Transaction<'conn, Postgres>, UnexpectedTransactionDriver> {
-    match tx {
-        AnyTransaction::Postgres(tx) => Ok(tx),
-        other => Err(UnexpectedTransactionDriver(other.driver())),
+    tx: &'tx mut db::Transaction<'conn>,
+) -> Result<&'tx mut db::Transaction<'conn>, UnexpectedTransactionDriver> {
+    require_postgres(tx.driver())?;
+    Ok(tx)
+}
+
+/// Rejects SQL dialects other than PostgreSQL.
+fn require_postgres(driver: db::Driver) -> Result<(), UnexpectedTransactionDriver> {
+    match driver {
+        db::Driver::Postgres => Ok(()),
+        other => Err(UnexpectedTransactionDriver(other)),
+    }
+}
+
+/// Returns the violated constraint when PostgreSQL reports one.
+pub fn constraint(error: &laravel::Error) -> Option<&str> {
+    error
+        .downcast_ref::<db::DatabaseError>()?
+        .as_server_error()?
+        .constraint
+        .as_deref()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{db::Driver, require_postgres};
+
+    /// Only PostgreSQL may run the repository SQL.
+    #[test]
+    fn rejects_other_transaction_drivers() {
+        assert!(require_postgres(Driver::Postgres).is_ok());
+        for driver in [Driver::Sqlite, Driver::MySql, Driver::MariaDb] {
+            assert!(matches!(require_postgres(driver), Err(error) if error.0 == driver));
+        }
     }
 }

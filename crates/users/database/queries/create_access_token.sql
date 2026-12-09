@@ -5,4 +5,4 @@ WITH issued AS (
 )
 INSERT INTO access_token_scopes (token_id, permission)
 SELECT issued.id, scope.permission
-FROM issued CROSS JOIN unnest($4::text[]) AS scope(permission)
+FROM issued CROSS JOIN jsonb_array_elements_text($4::jsonb) AS scope(permission)

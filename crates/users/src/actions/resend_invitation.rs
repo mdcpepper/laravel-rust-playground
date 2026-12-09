@@ -1,6 +1,6 @@
 //! Rotating a pending invitation's code and queuing its replacement.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 use roles::Permit;
 
 use crate::{
@@ -27,7 +27,7 @@ impl<I: InvitationRepository> ResendInvitationAction<I> {
     pub async fn execute(
         &self,
         permit: &Permit<ResendInvitation>,
-        tx: &mut AnyTransaction<'_>,
+        tx: &mut Transaction<'_>,
         input: laravel::Result<()>,
     ) -> laravel::Result<()> {
         let invitation = ResendAuthorizedInvitation::authorize(tx, permit).await?;

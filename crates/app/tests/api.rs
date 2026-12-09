@@ -122,7 +122,8 @@ async fn a_grantor_can_assign_a_role_using_the_listed_account_id(app: Applicatio
         .header("sec-fetch-site", "cross-site")
         .json(body_with_actor_id)
         .await
-        .assert_status(419);
+        .assert_status(403)
+        .assert_header("X-CSRF-Error", "token-mismatch");
 
     app.post(&grants)
         .with_cookies_from(&login)
@@ -174,14 +175,16 @@ async fn management_requires_a_session_and_rejects_forged_writes(app: Applicatio
         .header("sec-fetch-site", "cross-site")
         .json(json!({"key":"other","name":"Other","permissions":[]}))
         .await
-        .assert_status(419);
+        .assert_status(403)
+        .assert_header("X-CSRF-Error", "token-mismatch");
 
     app.patch("/api/roles/editors")
         .with_cookies_from(&login)
         .header("sec-fetch-site", "cross-site")
         .json(json!({"permissions":[]}))
         .await
-        .assert_status(419);
+        .assert_status(403)
+        .assert_header("X-CSRF-Error", "token-mismatch");
 
     app.get("/api/roles")
         .with_cookies_from(&login)
@@ -307,8 +310,6 @@ async fn granted_permissions_follow_a_role_through_rename_and_revocation(app: Ap
 /// A blocked grant uses the policy that commits first, including a newly added alternate path.
 #[laravel::test]
 async fn concurrent_rule_transfer_rechecks_each_grantors_paths(_fixture: Application) -> laravel::Result<()> {
-    use laravel::db::sqlx::{self, Postgres};
-
     let losing = User::factory().create().await?;
     let retaining = User::factory().create().await?;
     let first = User::factory().create().await?;
@@ -333,7 +334,7 @@ async fn concurrent_rule_transfer_rechecks_each_grantors_paths(_fixture: Applica
     app.boot().await?;
 
     app.scope(async || {
-        let pool = db::default_connection()?.typed::<Postgres>()?.native_pool().await?;
+        let pool = sqlx::PgPool::connect(&crate::postgres::database_url().await?).await?;
 
         let mut edit = pool.begin().await?;
 

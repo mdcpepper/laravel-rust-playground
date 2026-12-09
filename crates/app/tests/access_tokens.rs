@@ -87,7 +87,8 @@ async fn tokens_are_scoped_and_independently_revocable(app: Application) -> lara
         .header("sec-fetch-site", "cross-site")
         .json(json!({"scopes":["users.list"]}))
         .await
-        .assert_status(419);
+        .assert_status(403)
+        .assert_header("X-CSRF-Error", "token-mismatch");
 
     for invalid in [json!({}), json!({"scopes":["unknown"]}), json!({"scopes":"users.list"})] {
         app.post("/api/tokens")
@@ -166,7 +167,8 @@ async fn tokens_are_scoped_and_independently_revocable(app: Application) -> lara
         .with_cookies_from(&login)
         .header("sec-fetch-site", "cross-site")
         .await
-        .assert_status(419);
+        .assert_status(403)
+        .assert_header("X-CSRF-Error", "token-mismatch");
 
     app.delete(&path).with_cookies_from(&login).await.assert_no_content();
 

@@ -11,11 +11,11 @@ verify = true
 [dependencies]
 api-docs-macros = { path = "../api-docs/macros" }
 utoipa.workspace = true
-laravel-http = { package = "laravel-rust-http", version = "0.1", default-features = false }
+laravel-http = { package = "laravel-rust-http", version = "0.3", default-features = false }
 kernel = { path = "../kernel" }
-laravel-rust = { version = "0.1", default-features = false, features = ["database-postgres"] }
+laravel-rust = { version = "0.3", default-features = false, features = ["database-postgres"] }
 serde = { version = "1", features = ["derive"] }
-sqlx = { version = "0.9", default-features = false, features = ["postgres", "macros", "runtime-tokio"] }
+sqlx = { workspace = true, features = ["macros", "time", "json"] }
 tokio = { version = "1", features = ["rt"] }
 vstd = "=0.0.0-2026-11-22-0344"
 

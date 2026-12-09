@@ -20,6 +20,8 @@ use crate::{GrantRoles, Permission, PermissionKey, Policy, UserPermissions};
 #[sqlx(transparent)]
 pub struct RoleKey(String);
 
+impl kernel::database::checked::Column<String> for RoleKey {}
+
 impl RoleKey {
     /// Wraps a key without validating it or looking it up.
     pub fn new(key: impl Into<String>) -> Self {
@@ -46,7 +48,7 @@ impl RoleKey {
 #[derive(utoipa::ToSchema)]
 #[validate(authenticated)]
 #[serde(deny_unknown_fields)]
-#[derive(Debug)]
+#[derive(Debug, laravel::db::FromRow)]
 pub struct RoleDefinition {
     /// Stable identifier shared by assignments and API routes.
     pub key: RoleKey,
@@ -56,11 +58,13 @@ pub struct RoleDefinition {
 
     /// Required selection, stored as distinct permission keys in lexical order.
     #[validate(present, KeyArray)]
+    #[db(json, rename = "permissions!")]
     pub permissions: Vec<String>,
 
     /// Direct targets this role may grant when it also supplies `roles.grant`.
     #[serde(default)]
     #[validate(KeyArray)]
+    #[db(json, rename = "grantable_roles!")]
     pub grantable_roles: Vec<RoleKey>,
 }
 
@@ -91,9 +95,9 @@ impl RoleDefinition {
 /// permissions must request a [grant permit](crate::Permit) for the recipient.
 ///
 /// ```compile_fail,E0308
-/// # use laravel::db::AnyTransaction;
+/// # use laravel::db::Transaction;
 /// # use roles::{ManageRoles, Permit, RoleKey, GrantRoleAction};
-/// # async fn grant(action: &GrantRoleAction, permit: &Permit<ManageRoles>, tx: &mut AnyTransaction<'_>) {
+/// # async fn grant(action: &GrantRoleAction, permit: &Permit<ManageRoles>, tx: &mut Transaction<'_>) {
 /// action.execute(permit, tx, Ok(RoleKey::new("reviewers").into())).await;
 /// # }
 /// ```
@@ -237,6 +241,28 @@ impl RolePolicy {
 
 #[cfg(test)]
 mod tests {
+    use laravel::testing::prelude::*;
+    use sqlx::{Connection, PgConnection};
+
+    use super::RoleKey;
+    use crate::testing::{connection::database_url, roles_app};
+
+    /// Direct `SQLx` callers can bind and decode both a role key and a PostgreSQL array of keys.
+    #[laravel::test(app = roles_app)]
+    async fn role_keys_round_trip_through_sqlx(_app: Application) -> laravel::Result<()> {
+        let mut connection = PgConnection::connect(&database_url().await?).await?;
+        let key = RoleKey::new("reviewers");
+        let keys = [key.clone(), RoleKey::new("coordinators")];
+        let (stored_key, stored_keys): (RoleKey, Vec<RoleKey>) = sqlx::query_as("SELECT $1::text, $2::text[]")
+            .bind(&key)
+            .bind(keys.as_slice())
+            .fetch_one(&mut connection)
+            .await?;
+        assert_eq!(stored_key, key);
+        assert_eq!(stored_keys, keys);
+        Ok(())
+    }
+
     /// The display-name limit counts Unicode characters and includes the 255th.
     #[test]
     fn display_name_character_limit_is_inclusive() {

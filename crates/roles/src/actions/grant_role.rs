@@ -1,6 +1,6 @@
 //! Direct role assignment under the recipient and grant-path locks.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 use crate::{
     GrantRoles, Permit, RoleGrantData,
@@ -24,10 +24,10 @@ impl<R: RolesRepository> GrantRoleAction<R> {
     /// The caller controls commit or rollback.
     ///
     /// ```no_run
-    /// # use laravel::{db::AnyTransaction, routing::Params, str::Ulid};
+    /// # use laravel::{db::Transaction, routing::Params, str::Ulid};
     /// # use roles::{ActingUser, GrantRoles, RoleKey, GrantRoleAction};
     /// # async fn grant<U: laravel::auth::Authenticatable<Id = Ulid>>(
-    /// #     actor: &ActingUser<U>, recipient: Ulid, action: &GrantRoleAction, tx: &mut AnyTransaction<'_>,
+    /// #     actor: &ActingUser<U>, recipient: Ulid, action: &GrantRoleAction, tx: &mut Transaction<'_>,
     /// # ) -> laravel::Result<()> {
     /// let permit = actor.permit::<GrantRoles>(Ok(Params(recipient))).await?;
     /// action.execute(&permit, tx, Ok(RoleKey::new("auditor").into())).await?;
@@ -52,9 +52,9 @@ impl<R: RolesRepository> GrantRoleAction<R> {
     /// recipient before passing it to the action.
     ///
     /// ```compile_fail,E0308
-    /// # use laravel::db::AnyTransaction;
+    /// # use laravel::db::Transaction;
     /// # use roles::{GrantRoles, RoleKey, GrantRoleAction};
-    /// # async fn grant(action: &GrantRoleAction, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    /// # async fn grant(action: &GrantRoleAction, tx: &mut Transaction<'_>) -> laravel::Result<()> {
     /// action.execute(&GrantRoles::PERMISSION, tx, Ok(RoleKey::new("reviewers").into())).await?;
     /// # Ok(())
     /// # }
@@ -66,9 +66,9 @@ impl<R: RolesRepository> GrantRoleAction<R> {
     /// a permit carrying the recipient the policy approved.
     ///
     /// ```compile_fail,E0308
-    /// # use laravel::db::AnyTransaction;
+    /// # use laravel::db::Transaction;
     /// # use roles::{UserPermissions, RoleKey, GrantRoleAction};
-    /// # async fn grant(action: &GrantRoleAction, permissions: &UserPermissions, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    /// # async fn grant(action: &GrantRoleAction, permissions: &UserPermissions, tx: &mut Transaction<'_>) -> laravel::Result<()> {
     /// action.execute(permissions, tx, Ok(RoleKey::new("auditor").into())).await?;
     /// # Ok(())
     /// # }
@@ -81,7 +81,7 @@ impl<R: RolesRepository> GrantRoleAction<R> {
     pub async fn execute(
         &self,
         permit: &Permit<GrantRoles>,
-        tx: &mut AnyTransaction<'_>,
+        tx: &mut Transaction<'_>,
         role: laravel::Result<RequestedRole>,
     ) -> laravel::Result<RoleGrantData> {
         let grant = LockedGrant::for_permit(tx, permit, role).await?;
@@ -93,14 +93,14 @@ impl<R: RolesRepository> GrantRoleAction<R> {
 /// Checks grants against current assignments, permissions, and direct rules in PostgreSQL.
 #[cfg(test)]
 mod tests {
-    use sqlx::{Connection, PgConnection, Postgres};
+    use sqlx::{Connection, PgConnection};
 
     use laravel::{db, http::StatusCode, routing::Params, testing::prelude::*};
 
     use crate::{
         ActingUser, GrantRoleAction, GrantRoles, RoleKey,
         permit::RequestScope,
-        testing::{TestAccount, allow_role_grants, roles_app, roles_app_with_grantor},
+        testing::{TestAccount, allow_role_grants, connection, roles_app, roles_app_with_grantor},
     };
 
     /// Removing the assignment that supplied `roles.grant` invalidates a previously issued permit.
@@ -170,9 +170,9 @@ mod tests {
             }
 
             // Commit the revocation independently of Laravel's per-test rollback.
-            let pool = db::default_connection()?.typed::<Postgres>()?.native_pool().await?;
+            let url = connection::database_url().await?;
 
-            let mut writer = PgConnection::connect_with(&pool.connect_options()).await?;
+            let mut writer = PgConnection::connect(&url).await?;
 
             sqlx::query("INSERT INTO role_grant_rules (source, target) VALUES ('delegates', 'reviewers')")
                 .execute(&mut writer)

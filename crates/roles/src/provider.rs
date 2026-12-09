@@ -21,6 +21,8 @@ use crate::{
     repository::{DatabaseRolesRepository, RolesRepository},
 };
 
+laravel::db::migrations!(fn migrations = "database/migrations");
+
 /// Installs PostgreSQL role management and assignment routes for the host's account model.
 pub type RolesServiceProvider<U = ()> = Provider<DatabaseRolesRepository, U>;
 
@@ -57,7 +59,7 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository + Default> ServiceProvide
         app.instance(ResolvePermissionsAction::<R>::default());
         app.instance(BootstrapRoleAction::<R>::default());
 
-        app.migrations().add(laravel::db::migrations!("database/migrations"));
+        app.migrations().add(migrations());
 
         app.routing().api(|route| {
             route.middleware(api_credentials::<U>()).group(|route| {

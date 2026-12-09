@@ -1,11 +1,7 @@
 //! Effective permissions and row locks supporting protected writes.
 
 use kernel::database::postgres_transaction;
-use laravel::{
-    db::{AnyTransaction, Transaction},
-    str::Ulid,
-};
-use sqlx::Postgres;
+use laravel::{db::Transaction, str::Ulid};
 
 use crate::{Permission, PermissionCatalog, PermissionRequirement, PermissionRule, Permit, Policy};
 
@@ -18,7 +14,7 @@ impl Permission {
     /// # Errors
     ///
     /// Returns 403 for a missing permission. Storage and catalog errors propagate.
-    pub async fn require_in(self, tx: &mut AnyTransaction<'_>, actor_id: Ulid) -> laravel::Result<()> {
+    pub async fn require_in(self, tx: &mut Transaction<'_>, actor_id: Ulid) -> laravel::Result<()> {
         PermissionRule::Key(self).require_in(tx, actor_id, None).await
     }
 
@@ -30,7 +26,7 @@ impl Permission {
     /// # Errors
     ///
     /// Returns a storage error if the grant cannot be locked.
-    pub async fn lock_in(self, tx: &mut AnyTransaction<'_>, actor_id: Ulid) -> laravel::Result<bool> {
+    pub async fn lock_in(self, tx: &mut Transaction<'_>, actor_id: Ulid) -> laravel::Result<bool> {
         lock(postgres_transaction(tx)?, actor_id, self).await
     }
 }
@@ -43,7 +39,7 @@ impl PermissionRule {
     /// Returns 403 if the rule fails, or propagates storage and catalog errors.
     pub(crate) async fn require_in(
         self,
-        tx: &mut AnyTransaction<'_>,
+        tx: &mut Transaction<'_>,
         actor: Ulid,
         scopes: Option<&[Permission]>,
     ) -> laravel::Result<()> {
@@ -64,7 +60,7 @@ impl PermissionRule {
     /// Returns 403 if the rule fails, or propagates storage and catalog errors.
     pub(crate) async fn require_locked(
         self,
-        tx: &mut Transaction<'_, Postgres>,
+        tx: &mut Transaction<'_>,
         actor: Ulid,
         scopes: Option<&[Permission]>,
     ) -> laravel::Result<()> {
@@ -86,16 +82,21 @@ impl PermissionRule {
             keys.sort_unstable();
             keys.dedup();
 
-            let result = sqlx::query_file!(
+            let result = kernel::query_file!(
+                tx,
                 "database/queries/lock_permissions.sql",
                 actor.to_string(),
-                &keys as &[&str],
+                laravel::db::Json(&keys);
+                select_one_as {
+                    permissions: laravel::db::Json<Vec<String>> = "permissions!",
+                    locked: bool = "locked!",
+                }
             )
-            .fetch_one(&mut *tx.native().await?)
-            .await?;
+            .await?
+            .ok_or_else(|| laravel::Error::msg("Expected a row from lock_permissions"))?;
 
             // A missed lock can reveal another branch or a grant that moved while the query waited.
-            let current = decode_permissions(&result.permissions)?;
+            let current = decode_permissions(&result.permissions.0)?;
 
             if result.locked {
                 return Ok(());
@@ -111,7 +112,7 @@ impl PermissionRule {
 /// # Errors
 ///
 /// Returns a storage error or an error decoding an undeclared permission.
-pub(super) async fn for_account(tx: &mut Transaction<'_, Postgres>, user_id: Ulid) -> laravel::Result<Vec<Permission>> {
+pub(super) async fn for_account(tx: &mut Transaction<'_>, user_id: Ulid) -> laravel::Result<Vec<Permission>> {
     let keys = account_keys(tx, user_id).await?;
 
     decode_permissions(&keys)
@@ -134,18 +135,15 @@ fn decode_permissions(keys: &[String]) -> laravel::Result<Vec<Permission>> {
 /// # Errors
 ///
 /// Returns a storage error if the grant cannot be checked.
-pub(super) async fn lock(
-    tx: &mut Transaction<'_, Postgres>,
-    actor_id: Ulid,
-    permission: Permission,
-) -> laravel::Result<bool> {
+pub(super) async fn lock(tx: &mut Transaction<'_>, actor_id: Ulid, permission: Permission) -> laravel::Result<bool> {
     loop {
-        let grant = sqlx::query_file_scalar!(
+        let grant = kernel::query_file!(
+            tx,
             "database/queries/lock_permission.sql",
             actor_id.to_string(),
-            permission.key()
+            permission.key();
+            scalar<i32>
         )
-        .fetch_optional(&mut *tx.native().await?)
         .await?;
 
         if grant.is_some() {
@@ -168,12 +166,8 @@ pub(super) async fn lock(
 /// # Errors
 ///
 /// Propagates a failed permission lookup.
-async fn account_keys(tx: &mut Transaction<'_, Postgres>, actor: Ulid) -> laravel::Result<Vec<String>> {
-    Ok(
-        sqlx::query_file_scalar!("database/queries/account_permissions.sql", actor.to_string())
-            .fetch_all(&mut *tx.native().await?)
-            .await?,
-    )
+async fn account_keys(tx: &mut Transaction<'_>, actor: Ulid) -> laravel::Result<Vec<String>> {
+    kernel::query_file!(tx, "database/queries/account_permissions.sql", actor.to_string(); select_as<String>).await
 }
 
 /// Locks the declared permission of the action before writing in the current transaction.
@@ -181,10 +175,7 @@ async fn account_keys(tx: &mut Transaction<'_, Postgres>, actor: Ulid) -> larave
 /// # Errors
 ///
 /// Returns 403 for lost authority or a storage error.
-pub(super) async fn lock_permit<P: Policy>(
-    tx: &mut Transaction<'_, Postgres>,
-    permit: &Permit<P>,
-) -> laravel::Result<()> {
+pub(super) async fn lock_permit<P: Policy>(tx: &mut Transaction<'_>, permit: &Permit<P>) -> laravel::Result<()> {
     P::Requires::RULE
         .require_locked(tx, permit.actor_id()?, permit.scope.scopes())
         .await

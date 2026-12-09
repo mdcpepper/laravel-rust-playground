@@ -3,15 +3,14 @@
 pub(crate) mod requirement;
 pub(crate) mod transaction;
 
+use kernel::database::postgres_transaction;
 use std::{fmt, marker::PhantomData, sync::Arc};
 
 use laravel::{
     auth::{Authenticatable, Authorizable},
-    db::{self, AnyTransaction},
+    db::{self, Transaction},
     str::Ulid,
 };
-
-use kernel::database::postgres_transaction;
 
 use crate::{
     Permission, PermissionRequirement, ResolvePermissionsAction, RolePolicy,
@@ -303,7 +302,7 @@ impl<P: Policy> Permit<P> {
     /// # Errors
     ///
     /// Returns 403 for another request or lost permission. Storage errors propagate.
-    pub async fn require_in(&self, tx: &mut AnyTransaction<'_>) -> laravel::Result<&P::Target> {
+    pub async fn require_in(&self, tx: &mut Transaction<'_>) -> laravel::Result<&P::Target> {
         P::Requires::RULE
             .require_in(tx, self.actor_id()?, self.scope.scopes())
             .await?;
@@ -316,7 +315,7 @@ impl<P: Policy> Permit<P> {
     /// # Errors
     ///
     /// Returns 403 for another request or a missing grant. Storage errors propagate.
-    pub async fn lock_in(&self, tx: &mut AnyTransaction<'_>) -> laravel::Result<&P::Target> {
+    pub async fn lock_in(&self, tx: &mut Transaction<'_>) -> laravel::Result<&P::Target> {
         let actor = self.actor_id()?;
 
         P::Requires::RULE

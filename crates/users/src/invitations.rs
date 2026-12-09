@@ -59,9 +59,9 @@ use crate::{
 ///
 /// ```compile_fail,E0308
 /// # use roles::Permit;
-/// # use laravel::db::AnyTransaction;
+/// # use laravel::db::Transaction;
 /// # use users::{CancelInvitationAction, InviteUsers};
-/// async fn cancel(action: &CancelInvitationAction, permit: &Permit<InviteUsers>, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+/// async fn cancel(action: &CancelInvitationAction, permit: &Permit<InviteUsers>, tx: &mut Transaction<'_>) -> laravel::Result<()> {
 ///     action.execute(permit, tx).await
 /// }
 /// ```
@@ -85,10 +85,10 @@ pub struct CancelInvitation;
 /// A cancellation permit cannot authorize a resend.
 ///
 /// ```compile_fail,E0308
-/// # use laravel::db::AnyTransaction;
+/// # use laravel::db::Transaction;
 /// # use users::{CancelInvitation, ResendInvitationAction};
 /// # use roles::Permit;
-/// async fn resend(action: &ResendInvitationAction, cancel: &Permit<CancelInvitation>, tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+/// async fn resend(action: &ResendInvitationAction, cancel: &Permit<CancelInvitation>, tx: &mut Transaction<'_>) -> laravel::Result<()> {
 ///     action.execute(cancel, tx, Ok(())).await
 /// }
 /// ```
@@ -348,7 +348,24 @@ mod tests {
 
     /// Abandoning a live claim leaves its original code immediately available to the worker.
     #[laravel::test(app = users_app)]
-    async fn rolling_back_a_claim_leaves_the_same_code_due(app: Application) -> laravel::Result<()> {
+    async fn rolling_back_a_claim_leaves_the_same_code_due(_fixture: Application) -> laravel::Result<()> {
+        let app = crate::testing::independent_users_app().await?;
+        app.boot().await?;
+        app.scope(async || assert_dropped_claim_can_be_retried(&app).await)
+            .await
+    }
+
+    /// The same claim must be retryable when `refresh_database` wraps it in a savepoint.
+    #[laravel::test(app = users_app)]
+    #[ignore = "Laravel 0.3.0's PostgreSQL test harness releases the checkout savepoint before applying the dropped claim's queued rollback"]
+    async fn rolling_back_a_claim_leaves_the_same_code_due_inside_a_harness_savepoint(
+        app: Application,
+    ) -> laravel::Result<()> {
+        assert_dropped_claim_can_be_retried(&app).await
+    }
+
+    /// Drop a live claim, then verify that the worker immediately sends the original code.
+    async fn assert_dropped_claim_can_be_retried(app: &Application) -> laravel::Result<()> {
         app.freeze_second();
 
         let mail = mail::fake();

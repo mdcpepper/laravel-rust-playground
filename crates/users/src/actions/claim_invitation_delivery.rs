@@ -1,7 +1,7 @@
 //! Leases one queued invitation for the delivery worker.
 
 use crate::repository::{DatabaseInvitationRepository, DeliveryClaim, InvitationRepository};
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// Leases one queued invitation for the delivery worker.
 #[derive(Debug, Default)]
@@ -16,7 +16,7 @@ impl<I: InvitationRepository> ClaimInvitationDeliveryAction<I> {
     /// # Errors
     ///
     /// Returns a storage or decoding error.
-    pub(crate) async fn execute(&self, tx: AnyTransaction<'static>) -> laravel::Result<DeliveryClaim> {
+    pub(crate) async fn execute(&self, tx: Transaction<'static>) -> laravel::Result<DeliveryClaim> {
         self.invitations.claim(tx).await
     }
 }

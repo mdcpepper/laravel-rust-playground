@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use laravel::db::sqlx::{self, PgPool};
+use sqlx::PgPool;
 
 /// Waits for the expected number of sessions to block on the leased database.
 ///

@@ -95,8 +95,7 @@ impl PersonalTokens {
         responses(
             (status = 201, description = "Token issued", body = CreatedToken),
             (status = 401, description = "Authentication required"),
-            (status = 403, description = "Browser session required"),
-            (status = 419, description = "Request forgery check failed"),
+            (status = 403, description = "Browser session required or request forgery check failed"),
             (status = 422, description = "Invalid input"),
         )
     )]
@@ -123,9 +122,8 @@ impl PersonalTokens {
         responses(
             (status = 204, description = "No content"),
             (status = 401, description = "Authentication required"),
-            (status = 403, description = "Browser session required"),
+            (status = 403, description = "Browser session required or request forgery check failed"),
             (status = 404, description = "Target not found"),
-            (status = 419, description = "Request forgery check failed"),
         )
     )]
     pub(crate) async fn destroy<R: AccessTokenRepository>(

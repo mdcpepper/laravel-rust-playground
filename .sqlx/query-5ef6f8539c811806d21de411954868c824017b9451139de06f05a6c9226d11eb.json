@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH removed AS (\n    DELETE FROM role_permissions WHERE role = $1 AND permission NOT IN (SELECT jsonb_array_elements_text($2::jsonb))\n)\nINSERT INTO role_permissions (role, permission)\nSELECT $1, jsonb_array_elements_text($2::jsonb)\nON CONFLICT (role, permission) DO NOTHING\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5ef6f8539c811806d21de411954868c824017b9451139de06f05a6c9226d11eb"
+}

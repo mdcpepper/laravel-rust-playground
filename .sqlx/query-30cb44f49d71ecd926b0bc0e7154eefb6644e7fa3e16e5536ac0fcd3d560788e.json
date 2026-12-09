@@ -1,11 +1,11 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.key AS \"key: RoleKey\", r.name,\n       ARRAY(SELECT permission::text FROM role_permissions\n             WHERE role = r.key ORDER BY permission COLLATE \"C\") AS \"permissions!\",\n       ARRAY(SELECT target::text FROM active_role_grant_rules\n             WHERE source = r.key ORDER BY target COLLATE \"C\") AS \"grantable_roles!: Vec<RoleKey>\"\nFROM roles r\nWHERE r.key IN (SELECT target FROM role_grant_paths WHERE user_id = $1::text)\nORDER BY r.key COLLATE \"C\"\n",
+  "query": "SELECT r.key, r.name,\n       to_jsonb(ARRAY(SELECT permission::text FROM role_permissions\n             WHERE role = r.key ORDER BY permission COLLATE \"C\")) AS \"permissions!\",\n       to_jsonb(ARRAY(SELECT target::text FROM active_role_grant_rules\n             WHERE source = r.key ORDER BY target COLLATE \"C\")) AS \"grantable_roles!\"\nFROM roles r\nWHERE r.key IN (SELECT target FROM role_grant_paths WHERE user_id = $1::text)\nORDER BY r.key COLLATE \"C\"\n",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "key: RoleKey",
+        "name": "key",
         "type_info": "Varchar",
         "origin": {
           "Table": {
@@ -28,13 +28,13 @@
       {
         "ordinal": 2,
         "name": "permissions!",
-        "type_info": "TextArray",
+        "type_info": "Jsonb",
         "origin": "Expression"
       },
       {
         "ordinal": 3,
-        "name": "grantable_roles!: Vec<RoleKey>",
-        "type_info": "TextArray",
+        "name": "grantable_roles!",
+        "type_info": "Jsonb",
         "origin": "Expression"
       }
     ],
@@ -50,5 +50,5 @@
       null
     ]
   },
-  "hash": "3965a659e0ec0f1f37a01ece645d7b2d276d62976067d40d78ccb834276ba313"
+  "hash": "30cb44f49d71ecd926b0bc0e7154eefb6644e7fa3e16e5536ac0fcd3d560788e"
 }

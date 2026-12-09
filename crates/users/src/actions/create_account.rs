@@ -1,6 +1,6 @@
 //! Creating an unverified account with a prepared credential.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 use crate::{
     NewAccount, UserData,
@@ -32,7 +32,7 @@ impl<R: UsersRepository> CreateAccountAction<R> {
     /// # Errors
     ///
     /// Returns an `email` validation error for an equivalent address, or a storage error.
-    pub async fn execute(&self, tx: &mut AnyTransaction<'_>, account: NewAccount) -> laravel::Result<UserData> {
+    pub async fn execute(&self, tx: &mut Transaction<'_>, account: NewAccount) -> laravel::Result<UserData> {
         self.users.create(tx, account).await
     }
 }

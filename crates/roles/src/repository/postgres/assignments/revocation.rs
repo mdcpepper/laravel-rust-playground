@@ -1,13 +1,7 @@
 //! PostgreSQL account locks and assignment deletion for role revocation.
 
-use sqlx::Postgres;
-
-use laravel::{
-    db::{AnyTransaction, Transaction},
-    str::Ulid,
-};
-
 use kernel::database::postgres_transaction;
+use laravel::{db::Transaction, str::Ulid};
 
 use crate::{Permit, RevokeRole, RoleKey};
 
@@ -17,7 +11,7 @@ use super::super::permissions;
 #[derive(Debug)]
 pub struct LockedRevocation<'tx, 'conn, 'request> {
     /// Transaction holding the locks.
-    tx: &'tx mut Transaction<'conn, Postgres>,
+    tx: &'tx mut Transaction<'conn>,
 
     /// Assignment selected by the authenticated request.
     target: &'request RevokeRole,
@@ -30,7 +24,7 @@ impl<'tx, 'conn, 'request> LockedRevocation<'tx, 'conn, 'request> {
     ///
     /// Returns 403 for lost authority, 404 for a missing recipient, or a storage error.
     pub(crate) async fn lock(
-        tx: &'tx mut AnyTransaction<'conn>,
+        tx: &'tx mut Transaction<'conn>,
         permit: &'request Permit<RevokeRole>,
     ) -> laravel::Result<Self> {
         let tx = postgres_transaction(tx)?;
@@ -55,20 +49,19 @@ impl<'tx, 'conn, 'request> LockedRevocation<'tx, 'conn, 'request> {
     pub(in crate::repository::postgres) async fn revoke(self) -> laravel::Result<()> {
         let Self { tx, target } = self;
 
-        let exists = sqlx::query_file_scalar!("database/queries/find_role.sql", target.role.as_str())
-            .fetch_optional(&mut *tx.native().await?)
-            .await?;
+        let exists =
+            kernel::query_file!(tx, "database/queries/find_role.sql", target.role.as_str(); scalar<RoleKey>).await?;
 
         if exists.is_none() {
             return Err(laravel::abort(404));
         }
 
-        sqlx::query_file!(
+        kernel::query_file!(
+            tx,
             "database/queries/revoke_role.sql",
             target.recipient_id.to_string(),
             target.role.as_str()
         )
-        .execute(&mut *tx.native().await?)
         .await?;
 
         Ok(())
@@ -80,13 +73,14 @@ impl<'tx, 'conn, 'request> LockedRevocation<'tx, 'conn, 'request> {
 /// # Errors
 ///
 /// Returns a storage error if the locks cannot be acquired.
-async fn lock_accounts(tx: &mut Transaction<'_, Postgres>, actor: Ulid, recipient: Ulid) -> laravel::Result<bool> {
-    let recipient_matches = sqlx::query_file_scalar!(
+async fn lock_accounts(tx: &mut Transaction<'_>, actor: Ulid, recipient: Ulid) -> laravel::Result<bool> {
+    let recipient_matches = kernel::query_file!(
+        tx,
         "database/queries/lock_revocation_accounts.sql",
         actor.to_string(),
-        recipient.to_string()
+        recipient.to_string();
+        select_as<bool>
     )
-    .fetch_all(&mut *tx.native().await?)
     .await?;
 
     Ok(recipient_matches.contains(&true))

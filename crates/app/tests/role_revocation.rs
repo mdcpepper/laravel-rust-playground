@@ -36,7 +36,8 @@ async fn self_revocation_updates_the_existing_session(app: Application) -> larav
         .with_cookies_from(&login)
         .header("sec-fetch-site", "cross-site")
         .await
-        .assert_status(419);
+        .assert_status(403)
+        .assert_header("X-CSRF-Error", "token-mismatch");
 
     app.assert_database_has("user_roles", json!({"user_id":actor.id, "role":"first"}))
         .await;

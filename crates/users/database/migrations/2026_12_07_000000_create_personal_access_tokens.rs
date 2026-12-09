@@ -1,11 +1,11 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// Creates independently revocable account credentials and their declared permission scopes.
 ///
 /// # Errors
 ///
 /// Returns a database error if the tables or their foreign keys cannot be created.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("personal_access_tokens", |table| {
             table.ulid("id").primary();

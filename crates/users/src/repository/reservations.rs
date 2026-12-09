@@ -1,9 +1,9 @@
 //! Locking, resending and releasing pending account reservations.
 
 use kernel::database::postgres_transaction;
-use laravel::{db::AnyTransaction, str::Ulid, time::Timestamp};
+use laravel::db::Json;
+use laravel::{db::Transaction, str::Ulid, time::Timestamp};
 use roles::{InvitationApproval, InvitationRoles, LockedRolePolicy, Permit, WritePermit};
-use sqlx::types::Json;
 
 use super::database::timestamp;
 use crate::{
@@ -15,7 +15,7 @@ use crate::{
 #[derive(Debug)]
 struct PendingInvitation<'tx, 'conn> {
     /// Transaction holding the pending account and invitation locks.
-    tx: &'tx mut AnyTransaction<'conn>,
+    tx: &'tx mut Transaction<'conn>,
 
     /// Pending account whose code may be replaced.
     id: Ulid,
@@ -36,12 +36,19 @@ impl<'tx, 'conn> PendingInvitation<'tx, 'conn> {
     /// # Errors
     ///
     /// Returns 404 for a retired reservation, 403 for another owner, or a storage error.
-    async fn lock(tx: &'tx mut AnyTransaction<'conn>, target: &OwnedInvitation) -> laravel::Result<Self> {
-        let row = sqlx::query_file!(
+    async fn lock(tx: &'tx mut Transaction<'conn>, target: &OwnedInvitation) -> laravel::Result<Self> {
+        let tx = postgres_transaction(tx)?;
+        let row = kernel::query_file!(
+            tx,
             "database/queries/lock_owned_invitation.sql",
-            target.invitation_id.to_string()
+            target.invitation_id.to_string();
+            select_one_as {
+                inviter_id: Option<String>,
+                expires_at: Timestamp,
+                email: String,
+                policy: Option<Json<InvitationRoles>>,
+            }
         )
-        .fetch_optional(&mut *postgres_transaction(tx)?.native().await?)
         .await?
         .ok_or_else(|| laravel::abort(404))?;
 
@@ -49,7 +56,7 @@ impl<'tx, 'conn> PendingInvitation<'tx, 'conn> {
             tx,
             id: target.invitation_id,
             email: row.email.into(),
-            expires_at: Timestamp::from_nanosecond(row.expires_at.assume_utc().unix_timestamp_nanos())?,
+            expires_at: row.expires_at,
             policy: row.policy.map(|json| json.0),
         };
 
@@ -88,7 +95,7 @@ impl<'tx, 'conn> ResendAuthorizedInvitation<'tx, 'conn> {
     /// Returns 403 for lost grant authority, 404 for a retired invitation, 409 for changed
     /// powers, or a storage error. Roleless invitations require only the invitation permission.
     pub(crate) async fn authorize(
-        tx: &'tx mut AnyTransaction<'conn>,
+        tx: &'tx mut Transaction<'conn>,
         permit: &Permit<ResendInvitation>,
     ) -> laravel::Result<Self> {
         let target = permit.require_in(tx).await?;
@@ -125,10 +132,14 @@ impl<'tx, 'conn> ResendAuthorizedInvitation<'tx, 'conn> {
     pub(super) async fn rotate(self) -> laravel::Result<()> {
         let Self(invitation) = self;
 
-        let retry_after =
-            sqlx::query_file_scalar!("database/queries/lock_resend_allowance.sql", invitation.email.as_str())
-                .fetch_one(&mut *postgres_transaction(invitation.tx)?.native().await?)
-                .await?;
+        let retry_after = kernel::query_file!(
+            invitation.tx,
+            "database/queries/lock_resend_allowance.sql",
+            invitation.email.as_str();
+            scalar<i64>
+        )
+        .await?
+        .ok_or_else(|| laravel::Error::msg("Expected a row from lock_resend_allowance"))?;
 
         invitation.require_live()?;
 
@@ -138,14 +149,14 @@ impl<'tx, 'conn> ResendAuthorizedInvitation<'tx, 'conn> {
 
         let delivery = Delivery::new(&invitation.email, invitation.expires_at)?;
 
-        let rotated = sqlx::query_file!(
+        let rotated = kernel::query_file!(
+            invitation.tx,
             "database/queries/resend_invitation.sql",
             invitation.id.to_string(),
             &delivery.token_hash,
             &delivery.encrypted_code,
             timestamp(laravel::now().timestamp())?
         )
-        .execute(&mut *postgres_transaction(invitation.tx)?.native().await?)
         .await?;
 
         if rotated.rows_affected() != 1 {
@@ -159,7 +170,7 @@ impl<'tx, 'conn> ResendAuthorizedInvitation<'tx, 'conn> {
 /// A pending account checked for cancellation or expiry in the transaction holding its locks.
 pub(super) struct ReleasableReservation<'tx, 'conn> {
     /// Transaction holding both the account and invitation locks.
-    tx: &'tx mut AnyTransaction<'conn>,
+    tx: &'tx mut Transaction<'conn>,
 
     /// Database key of the checked pending account.
     id: String,
@@ -188,13 +199,18 @@ impl<'tx, 'conn> ReleasableReservation<'tx, 'conn> {
     /// # Errors
     ///
     /// Propagates storage and timestamp conversion errors.
-    pub(super) async fn expired(
-        tx: &'tx mut AnyTransaction<'conn>,
-        email: &UserEmail,
-    ) -> laravel::Result<Option<Self>> {
-        let reservation = sqlx::query_file!("database/queries/lock_pending_reservation.sql", email.as_str())
-            .fetch_optional(&mut *postgres_transaction(tx)?.native().await?)
-            .await?;
+    pub(super) async fn expired(tx: &'tx mut Transaction<'conn>, email: &UserEmail) -> laravel::Result<Option<Self>> {
+        let tx = postgres_transaction(tx)?;
+        let reservation = kernel::query_file!(
+            tx,
+            "database/queries/lock_pending_reservation.sql",
+            email.as_str();
+            select_one_as {
+                id: String = "id!",
+                expires_at: Timestamp,
+            }
+        )
+        .await?;
 
         if let Some(reservation) = reservation
             && reservation.expires_at <= timestamp(laravel::now().timestamp())?
@@ -211,9 +227,8 @@ impl<'tx, 'conn> ReleasableReservation<'tx, 'conn> {
     ///
     /// Returns a storage error or 404 if the matching account could not be removed.
     pub(super) async fn release(self) -> laravel::Result<()> {
-        let released = sqlx::query_file!("database/queries/release_pending_reservation.sql", self.id)
-            .execute(&mut *postgres_transaction(self.tx)?.native().await?)
-            .await?;
+        let released =
+            kernel::query_file!(self.tx, "database/queries/release_pending_reservation.sql", self.id).await?;
 
         if released.rows_affected() == 0 {
             return Err(laravel::abort(404));
