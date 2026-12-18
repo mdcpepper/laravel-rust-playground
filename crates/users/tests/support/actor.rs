@@ -8,7 +8,7 @@ use std::{
 use laravel::{Application, container::Inject, routing::Router, testing::MakesHttpRequests};
 use roles::ActingUser;
 
-use super::User;
+use super::{ActorAuth, User, authenticate};
 
 /// One action invocation, invoked by the authenticated test handler.
 type Exercise = Box<dyn FnOnce(ActingUser<User>) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send>;
@@ -33,10 +33,18 @@ pub(crate) fn routes(route: &mut Router) {
         .middleware(roles::api_credentials::<User>());
 }
 
-/// Sends a request as the user and returns the result of its action calls.
+/// Runs the exercise once in an authenticated request and returns its result after the request ends.
+///
+/// # Errors
+///
+/// Returns the exercise error or a channel error if the handler sent no result.
+///
+/// # Panics
+///
+/// Panics if the actor request fails or an assertion in the exercise fails.
 pub(crate) async fn with_actor<T: Send + 'static, F: Future<Output = laravel::Result<T>> + Send + 'static>(
     app: &Application,
-    user: &User,
+    auth: &ActorAuth,
     run: impl FnOnce(Application, ActingUser<User>) -> F + Send + 'static,
 ) -> laravel::Result<T> {
     let (send, receive) = sync_channel(1);
@@ -51,7 +59,7 @@ pub(crate) async fn with_actor<T: Send + 'static, F: Future<Output = laravel::Re
 
     app.swap(Mutex::new(Some(exercise)));
 
-    app.get("/api/test/actor").acting_as(user).await.assert_ok();
+    authenticate(app.get("/api/test/actor"), auth).await.assert_ok();
 
     receive.try_recv()?
 }

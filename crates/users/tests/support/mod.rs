@@ -5,12 +5,20 @@ use laravel::{
     db::{self, values},
     foundation::ApplicationBuilder,
     str::Ulid,
+    testing::{TestRequest, TestResponse as ActorAuth},
 };
 use roles::RolesServiceProvider;
 use users::{ListUsers, User, UsersServiceProvider, configure_session_auth};
 
+use crate::accounts::Account;
+
 mod actor;
 pub(super) use actor::with_actor;
+
+/// Restores the account through the session guard on the actor route.
+fn authenticate(request: TestRequest, auth: &ActorAuth) -> TestRequest {
+    request.with_cookies_from(auth)
+}
 
 /// Boots the domain providers with database sessions.
 pub(super) fn domain_app() -> Application {
@@ -19,13 +27,20 @@ pub(super) fn domain_app() -> Application {
 
 /// Runs the listing tests with committed fixtures visible to the revoking session.
 pub(super) fn revocation_app() -> Application {
-    configure().seed_once(revocation_roles).create()
+    configure().seed_once(revocation_reader).create()
 }
 
+/// Exact address of the reader committed by the revocation seeder.
+pub(super) const REVOCATION_READER: &str = "revocation-reader@example.test";
+
 /// Supplies the other half of each grant so each test revokes exactly the row it committed.
+///
+/// # Errors
+///
+/// Returns an error if the account, roles or partial grants cannot be stored.
 #[db::seeder]
-async fn revocation_roles() -> laravel::Result<()> {
-    let reader = User::factory().create().await?;
+async fn revocation_reader() -> laravel::Result<()> {
+    let reader = Account::verified().email(REVOCATION_READER).create().await?;
 
     for key in ["auditor", "archivist"] {
         db::table("roles").insert(values! { key: key, name: key }).await?;

@@ -19,8 +19,8 @@
 //! # }
 //! ```
 //!
-//! The users tests still use the model for role membership, malformed IDs,
-//! the seeded reader, actor exercises and email constraints (08).
+//! Users integration tests use these fixtures for account state and pass session
+//! cookies to the authenticated actor route when composing actions.
 //! The application still uses its existing setup for other
 //! registration cases, sessions, passwords, tokens, seeders, roles and invitations (09).
 

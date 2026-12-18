@@ -4,17 +4,20 @@
 pub mod accounts;
 mod support;
 
+use std::sync::Arc;
+
 use accounts::Account;
 use laravel::{
-    axum::http::Uri, db, http::StatusCode, prelude::route, str::Ulid, stream::TryStreamExt, testing::prelude::*,
+    auth::Authenticatable, axum::http::Uri, db, http::StatusCode, prelude::route, str::Ulid, stream::TryStreamExt,
+    testing::prelude::*,
 };
 #[path = "../../../tests/support/database_url.rs"]
 mod connection;
 use sqlx::{Connection, PgConnection};
 
-use support::{assign_new_role, domain_app, revocation_app, with_actor};
+use support::{REVOCATION_READER, assign_new_role, domain_app, revocation_app, with_actor};
 
-use users::{ListUsers, ListUsersAction, User, http::handlers::Users};
+use users::{ListUsers, ListUsersAction, http::handlers::Users};
 
 /// A guest who tries to list users receives a 401 response without user data.
 #[laravel::test(app = domain_app)]
@@ -66,12 +69,13 @@ async fn users_without_roles_cannot_list_users(app: Application) -> laravel::Res
 /// A role with no listing permission confers no access to the list.
 #[laravel::test(app = domain_app)]
 async fn role_membership_alone_does_not_grant_users_list(app: Application) -> laravel::Result<()> {
-    let user = User::factory().create().await?;
+    let user = Account::verified().create().await?;
 
     assign_new_role(user.id, "reviewers").await?;
+    let login = user.sign_in(&app).await?;
 
     app.get(route!(Users::index)?)
-        .acting_as(&user)
+        .with_cookies_from(&login)
         .await
         .assert_forbidden()
         .assert_json_missing_path("data")
@@ -83,13 +87,16 @@ async fn role_membership_alone_does_not_grant_users_list(app: Application) -> la
 /// Explicit permit requests see an assignment added during the same authenticated request.
 #[laravel::test(app = domain_app)]
 async fn a_new_grant_allows_the_actor_to_list_users_in_the_same_request(app: Application) -> laravel::Result<()> {
-    let reader = User::factory().create().await?;
+    let reader = Account::verified().create().await?;
+    let login = reader.sign_in(&app).await?;
 
-    with_actor(&app, &reader, async move |app, actor| {
+    with_actor(&app, &login, async move |app, actor| {
+        assert_eq!(actor.user().auth_id(), reader.id);
+
         let denied = actor.permit::<ListUsers>(ListUsers { page: 2 }).await;
         assert_eq!(denied.err().map(|error| error.status()), Some(StatusCode::FORBIDDEN));
 
-        assign_custom_reader(actor.user().id, "auditor").await?;
+        assign_custom_reader(actor.user().auth_id(), "auditor").await?;
 
         let permit = actor.permit::<ListUsers>(ListUsers { page: 2 }).await?;
         let list = app.resolve::<ListUsersAction>().await;
@@ -107,11 +114,12 @@ async fn a_new_grant_allows_the_actor_to_list_users_in_the_same_request(app: App
 /// An invalid stored ID fails the page before any account data is returned.
 #[laravel::test(app = domain_app)]
 async fn listing_rejects_an_overflowing_stored_id(app: Application) -> laravel::Result<()> {
-    let reader = User::factory().create().await?;
+    let reader = Account::verified().create().await?;
 
     assign_custom_reader(reader.id, "auditor").await?;
+    let login = reader.sign_in(&app).await?;
 
-    let account = User::factory().create().await?;
+    let account = Account::verified().create().await?;
 
     db::table("users")
         .filter(db::col("id").eq(account.id))
@@ -119,10 +127,11 @@ async fn listing_rejects_an_overflowing_stored_id(app: Application) -> laravel::
         .await?;
 
     app.get(route!(Users::index)?)
-        .acting_as(&reader)
+        .with_cookies_from(&login)
         .await
         .assert_internal_server_error()
-        .assert_json_missing_path("data");
+        .assert_json_missing_path("data")
+        .assert_json_missing_path("total");
 
     Ok(())
 }
@@ -182,13 +191,13 @@ async fn assign_custom_reader(user_id: Ulid, role: &str) -> laravel::Result<()> 
 /// A page opened at the end of the directory stays empty if an account arrives before polling.
 #[laravel::test(app = domain_app)]
 async fn an_empty_page_stays_empty_after_an_insert(app: Application) -> laravel::Result<()> {
-    let reader = User::factory().create().await?;
+    let reader = Account::verified().create().await?;
 
     assign_custom_reader(reader.id, "auditor").await?;
+    Account::create_verified(14).await?;
+    let login = reader.sign_in(&app).await?;
 
-    User::factory().count(14).create().await?;
-
-    with_actor(&app, &reader, async move |app, actor| {
+    with_actor(&app, &login, async move |app, actor| {
         let list = app.resolve::<ListUsersAction>().await;
 
         let permit = actor.permit::<ListUsers>(ListUsers { page: 2 }).await?;
@@ -203,7 +212,7 @@ async fn an_empty_page_stays_empty_after_an_insert(app: Application) -> laravel:
                 "UsersPage { current_page: 2, per_page: 15, total: 15, .. }"
             );
 
-            User::factory().create().await?;
+            Account::verified().create().await?;
 
             let rows: Vec<_> = page.try_collect().await?;
 
@@ -219,12 +228,14 @@ async fn an_empty_page_stays_empty_after_an_insert(app: Application) -> laravel:
 /// A directory permit can be used in its issuing request while the reader retains access.
 #[laravel::test(app = domain_app)]
 async fn directory_authority_belongs_to_the_authenticated_request(app: Application) -> laravel::Result<()> {
-    let reader = User::factory().create().await?;
-    let other = User::factory().create().await?;
+    let reader = Account::verified().create().await?;
+    let other = Account::verified().create().await?;
 
     assign_custom_reader(reader.id, "auditor").await?;
+    let reader_login = reader.sign_in(&app).await?;
+    let other_login = other.sign_in(&app).await?;
 
-    let (mut reader_actor, mut permit) = with_actor(&app, &reader, async move |app, actor| {
+    let (mut reader_actor, mut permit) = with_actor(&app, &reader_login, async move |app, actor| {
         let list_users = app.resolve::<ListUsersAction>().await;
 
         let permit = actor.permit::<ListUsers>(ListUsers { page: 1 }).await?;
@@ -244,8 +255,10 @@ async fn directory_authority_belongs_to_the_authenticated_request(app: Applicati
         denied
     );
 
-    for next in [&reader, &other] {
-        (reader_actor, permit) = with_actor(&app, next, async move |app, _actor| {
+    for (login, id) in [(&reader_login, reader.id), (&other_login, other.id)] {
+        (reader_actor, permit) = with_actor(&app, login, async move |app, actor| {
+            assert_eq!(actor.user().auth_id(), id);
+
             let list_users = app.resolve::<ListUsersAction>().await;
             let mut tx = db::begin().await?;
 
@@ -261,10 +274,13 @@ async fn directory_authority_belongs_to_the_authenticated_request(app: Applicati
         .await?;
     }
 
-    app.get(route!(Users::index)?).acting_as(&reader).await.assert_ok();
+    app.get(route!(Users::index)?)
+        .with_cookies_from(&reader_login)
+        .await
+        .assert_ok();
 
     app.get(route!(Users::index)?)
-        .acting_as(&other)
+        .with_cookies_from(&other_login)
         .await
         .assert_forbidden()
         .assert_json_missing_path("data")
@@ -276,11 +292,12 @@ async fn directory_authority_belongs_to_the_authenticated_request(app: Applicati
 /// A catalog change that would fail permit issuance also fails an already approved read.
 #[laravel::test(app = domain_app)]
 async fn an_unknown_permission_after_issuance_fails_the_list_users_read(app: Application) -> laravel::Result<()> {
-    let reader = User::factory().create().await?;
+    let reader = Account::verified().create().await?;
 
     assign_custom_reader(reader.id, "auditor").await?;
+    let login = reader.sign_in(&app).await?;
 
-    with_actor(&app, &reader, async move |app, actor| {
+    with_actor(&app, &login, async move |app, actor| {
         let permit = actor.permit::<ListUsers>(ListUsers { page: 1 }).await?;
 
         db::table("permissions")
@@ -310,9 +327,11 @@ async fn an_unknown_permission_after_issuance_fails_the_list_users_read(app: App
 /// Revoking the assignment or its permission lets an open page finish and denies the next read.
 #[laravel::test(app = revocation_app)]
 async fn revoking_users_list_allows_an_open_page_to_finish(app: Application) -> laravel::Result<()> {
-    let reader = User::query().first_or_fail().await?;
+    let reader = Account::by_email(REVOCATION_READER).await?;
+    let login = Arc::new(reader.sign_in(&app).await?);
+    let later_login = Arc::clone(&login);
 
-    with_actor(&app, &reader, async move |app, actor| {
+    with_actor(&app, &login, async move |app, actor| {
         let list_users = app.resolve::<ListUsersAction>().await;
 
         let url = connection::database_url().await?;
@@ -326,7 +345,7 @@ async fn revoking_users_list_allows_an_open_page_to_finish(app: Application) -> 
             (
                 "INSERT INTO user_roles (role, user_id) VALUES ('auditor', $1) ON CONFLICT DO NOTHING",
                 "DELETE FROM user_roles WHERE role = 'auditor' AND user_id = $1",
-                actor.user().id.to_string(),
+                actor.user().auth_id().to_string(),
             ),
             (
                 "INSERT INTO role_permissions (role, permission) VALUES ('archivist', $1) ON CONFLICT DO NOTHING",
@@ -349,7 +368,7 @@ async fn revoking_users_list_allows_an_open_page_to_finish(app: Application) -> 
 
             let ids: Vec<_> = page.map_ok(|user| user.id).try_collect().await?;
 
-            assert_eq!(ids, [actor.user().id]);
+            assert_eq!(ids, [reader.id]);
             read.rollback().await?;
 
             let mut later_read = db::begin().await?;
@@ -361,7 +380,7 @@ async fn revoking_users_list_allows_an_open_page_to_finish(app: Application) -> 
             later_read.rollback().await?;
 
             app.get(route!(Users::index)?)
-                .acting_as(actor.user())
+                .with_cookies_from(&later_login)
                 .await
                 .assert_forbidden()
                 .assert_json_missing_path("total")

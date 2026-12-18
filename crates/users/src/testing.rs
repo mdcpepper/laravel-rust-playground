@@ -3,6 +3,7 @@
 use laravel::{
     Application, db,
     foundation::{ApplicationBuilder, ServiceProvider},
+    testing::TestRequest,
 };
 use roles::RolesServiceProvider;
 
@@ -17,6 +18,14 @@ use crate::{
 #[path = "../tests/support/actor.rs"]
 mod actor;
 pub(crate) use actor::with_actor;
+
+/// Unit tests can exercise an account visible only in the caller's uncommitted transaction.
+type ActorAuth = User;
+
+/// Supplies the guard identity directly when a separate login cannot read that account.
+fn authenticate(request: TestRequest, auth: &ActorAuth) -> TestRequest {
+    request.acting_as(auth)
+}
 
 #[path = "../../../tests/support/database_url.rs"]
 mod connection;

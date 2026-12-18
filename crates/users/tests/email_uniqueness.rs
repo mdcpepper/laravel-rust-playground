@@ -1,7 +1,11 @@
 //! Database-backed account creation and email conflicts.
 
+#[path = "../../../tests/support/accounts.rs"]
+pub mod accounts;
+
 use std::time::Duration;
 
+use accounts::Account;
 use laravel::{db, testing::prelude::*, validation::InvalidInput};
 #[path = "../../../tests/support/database_url.rs"]
 mod connection;
@@ -41,13 +45,16 @@ async fn the_database_rejects_equivalent_account_emails(_app: Application) -> la
 
     tx.query("DROP INDEX users_normalized_email_unique").statement().await?;
 
-    tx.scope(async |_| User::factory().create().email("\u{a0}\tStraße@Example.test\n").await)
+    let legacy = "\u{a0}\tStraße@Example.test\n";
+    let stored = tx
+        .scope(async |_| Account::verified().email(legacy).create().await)
         .await?;
+    assert_eq!(stored.email, legacy);
 
     email_index::migrate(&mut tx).await?;
 
     let result = tx
-        .scope(async |_| User::factory().create().email("STRASSE@example.test").await)
+        .scope(async |_| Account::verified().email("STRASSE@example.test").create().await)
         .await;
 
     tx.rollback().await?;
