@@ -80,12 +80,15 @@
 //! [`ListUsersAction`](../users/struct.ListUsersAction.html) so the export
 //! reads only the approved page. For role assignments, use [`GrantRoleAction`].
 //!
-//! Run `just check-data-access` from the workspace root. CI runs the
-//! [same source check](../check_data_access/index.html) on pushes and pull
-//! requests. It catches common direct queries outside the persistence code.
-//! Code with database credentials can still issue SQL. In review, follow
-//! each entry point to the read or write and check where it verifies the
-//! actor and target, including calls hidden behind macros or dynamic dispatch.
+//! Run [`just check-data-access`](../check_data_access/index.html) from the
+//! workspace root. CI runs it on pushes and pull requests. It flags files
+//! missing from the module tree. Dylint then checks the functions and methods
+//! Rust resolves in production code, including calls expanded from macros.
+//!
+//! In review, follow each entry point to the read or write. Check that the
+//! permission covers the intended operation and that the transaction verifies
+//! the actor, credential and target. Review indirect calls and database
+//! privileges separately. A passing lint cannot establish those facts.
 
 #![cfg_attr(not(test), deny(clippy::missing_errors_doc, clippy::missing_panics_doc))]
 

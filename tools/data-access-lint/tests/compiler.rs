@@ -1,0 +1,140 @@
+//! Compile isolated production targets with the real database dependencies.
+//!
+//! Cargo builds a temporary workspace inside `target` using the root lockfile as the
+//! starting point for dependency resolution. The fixtures use existing checked queries
+//! and SQLx metadata. No database or edits to the application are required.
+
+use std::{
+    fs, io,
+    path::Path,
+    process::{Command, Output},
+};
+
+/// Test the same Dylint invocation as CI, including its diagnostics and exit status.
+///
+/// # Errors
+///
+/// Propagates errors creating the temporary workspace or launching Cargo.
+///
+/// # Panics
+///
+/// Panics if approved code fails or a violation produces unexpected diagnostics.
+#[test]
+fn protected_data_access() -> io::Result<()> {
+    let lint = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = lint.join("../..").canonicalize()?;
+    let target = root.join("target");
+    fs::create_dir_all(&target)?;
+    let fixture = tempfile::tempdir_in(&target)?;
+    fs::copy(root.join("Cargo.lock"), fixture.path().join("Cargo.lock"))?;
+    copy_fixtures(&lint.join("tests/fixtures"), fixture.path())?;
+
+    let compile = |args: &[&str]| {
+        Command::new("cargo")
+            .current_dir(fixture.path())
+            .env("CARGO_TARGET_DIR", &target)
+            .env("SQLX_OFFLINE", "true")
+            .env("SQLX_OFFLINE_DIR", root.join(".sqlx"))
+            .args(["dylint", "--path"])
+            .arg(lint)
+            .args(["--no-deps", "--fail-on-no-libraries", "--", "--color", "never"])
+            .args(args)
+            .output()
+    };
+    let clean = compile(&["--workspace", "--lib", "--bins"])?;
+    assert!(clean.status.success(), "{}", String::from_utf8_lossy(&clean.stderr));
+    assert_violations(
+        compile(&["-p", "users", "--lib", "--features", "violations"])?,
+        &[
+            "User::query",
+            "User::delete",
+            "User::update_values",
+            "User::find_or_fail",
+            "DirectoryRecord::all",
+            "laravel::db::table",
+            "Transaction::query",
+            "Connection::table",
+            "sqlx::query_as",
+            "sqlx::raw_sql",
+            "QueryBuilder::new",
+            "Executor::execute",
+            "Executor::fetch_many",
+            "Statement::query",
+            "sqlx::query",
+            "laravel::db::raw!",
+            "laravel::db::query!",
+            "laravel::model::update!",
+            "sqlx::query_file!",
+            "Transaction::query",
+            "kernel::query_file!",
+            "laravel::db::table",
+            "laravel::db::query!",
+            "Transaction::query",
+        ],
+        &[
+            "handler.rs:",
+            "acceptance.rs:",
+            "export.rs:",
+            "src/database/migrations/mod.rs:",
+            "src/database/seeders/mod.rs:",
+        ],
+    );
+    assert_violations(
+        compile(&["-p", "roles", "--lib", "--features", "violations"])?,
+        &["laravel::db::table"],
+        &["lib.rs:"],
+    );
+    assert_violations(
+        compile(&["-p", "users", "--bin", "users", "--features", "bin-bypass"])?,
+        &["laravel::db::table"],
+        &["main.rs:"],
+    );
+    Ok(())
+}
+
+/// Preserve package-relative source paths when compiling the fixture workspace.
+///
+/// # Errors
+///
+/// Propagates failures reading the fixtures or creating files in the temporary workspace.
+fn copy_fixtures(source: &Path, destination: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let mut path = destination.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            fs::create_dir(&path)?;
+            copy_fixtures(&entry.path(), &path)?;
+        } else {
+            if path.ends_with("Cargo.toml.in") {
+                path.set_file_name("Cargo.toml");
+            }
+            fs::copy(entry.path(), path)?;
+        }
+    }
+    Ok(())
+}
+
+/// Each direct operation should produce one diagnostic at its source with a remedy.
+///
+/// # Panics
+///
+/// Panics on an unexpected exit status, operation, source location or missing remedy.
+fn assert_violations(output: Output, expected: &[&str], files: &[&str]) {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "direct access allowed\n{stderr}");
+    let mut actual: Vec<_> = stderr
+        .lines()
+        .filter_map(|line| line.strip_prefix("error: direct data access via "))
+        .collect();
+    let mut expected = expected.to_vec();
+    actual.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(actual, expected, "{stderr}");
+    for file in files {
+        assert!(stderr.contains(file), "missing {file} in {stderr}");
+    }
+    assert!(
+        stderr.contains("ListUsersAction") && stderr.contains("GrantRoleAction"),
+        "{stderr}"
+    );
+}

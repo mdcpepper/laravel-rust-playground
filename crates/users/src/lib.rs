@@ -12,8 +12,10 @@
 //! The session and bearer guards use the same [identity](User). Its
 //! credentials support Laravel's session checks. Responses use [`UserData`]
 //! and explicit public resources. Rust visibility protects the typed API.
-//! Code with database credentials can still issue SQL directly and must be
-//! trusted to respect the same authorization checks.
+//! The [data access check](../check_data_access/index.html) flags direct
+//! database calls outside reviewed persistence code. Reviewers still need
+//! to check the authorization decision behind each read or write and the
+//! privileges granted to the application's database account.
 //!
 //! [Credential middleware](roles::api_credentials()) verifies the session or
 //! bearer token on each permit-protected route. For a read, [`ListUsers`]

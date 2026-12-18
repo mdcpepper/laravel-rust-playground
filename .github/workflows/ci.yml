@@ -13,6 +13,28 @@ concurrency:
     cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+    data-access:
+        name: Check protected data access
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v7
+            - uses: dtolnay/rust-toolchain@stable
+            - uses: extractions/setup-just@v3
+            - uses: Swatinem/rust-cache@v2
+              with:
+                  workspaces: |
+                      .
+                      tools/data-access-lint
+            - run: just setup-data-access
+            - name: Test and document the compiler lint
+              working-directory: tools/data-access-lint
+              run: |
+                  cargo fmt --check
+                  cargo clippy --locked --all-targets -- -D warnings
+                  cargo test --locked
+                  RUSTDOCFLAGS=-Dwarnings cargo doc --locked --no-deps --document-private-items
+            - run: just check-data-access
+
     verus:
         name: Verify workspace proofs
         runs-on: ubuntu-latest
@@ -69,9 +91,6 @@ jobs:
                   cache-on-failure: true
 
             - uses: extractions/setup-just@v3
-            - name: Check protected data access
-              run: just check-data-access
-
             - name: Migrate PostgreSQL
               env:
                   SQLX_OFFLINE: 'true'

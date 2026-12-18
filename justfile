@@ -9,9 +9,15 @@ default:
 docs:
     SQLX_OFFLINE=true cargo doc --workspace --no-deps --document-private-items --open
 
-# Check production Rust sources for direct queries outside trusted persistence code.
+# Install Dylint and the compiler pinned by the standalone lint library.
+setup-data-access:
+    cargo install --locked --version 6.7.0 cargo-dylint dylint-link
+    cd tools/data-access-lint && rustup toolchain install --no-self-update
+
+# Check module registration and lint direct data access in the production targets.
 check-data-access:
     cargo run --locked -p check-data-access
+    SQLX_OFFLINE=true cargo dylint --path tools/data-access-lint --fail-on-no-libraries --no-deps -p app -p roles -p users -- --locked --lib --bins
 
 # Check access to permit issuance and credential storage from sibling modules.
 check-permit-privacy:

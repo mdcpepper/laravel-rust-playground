@@ -1,0 +1,20 @@
+[workspace]
+
+[package]
+name = "data_access_lint"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+test = false
+
+[dependencies]
+dylint_linting = "=6.7.0"
+
+[dev-dependencies]
+tempfile = "3"
+
+[package.metadata.rust-analyzer]
+rustc_private = true

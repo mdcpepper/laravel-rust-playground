@@ -1,0 +1,23 @@
+[workspace]
+members = ["roles"]
+
+[workspace.dependencies]
+laravel-rust = { version = "0.3", default-features = false, features = ["database-postgres"] }
+
+[package]
+name = "users"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+violations = []
+bin-bypass = []
+
+[dependencies]
+kernel = { path = "../../crates/kernel" }
+laravel-rust.workspace = true
+sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio", "macros", "time", "json"] }
+
+[profile.dev.package."*"]
+debug = false

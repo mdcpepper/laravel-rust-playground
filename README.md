@@ -28,6 +28,15 @@ From the repository root, run `cargo test` to test the workspace or `cargo run -
 
 Account invitations created through `POST /api/invitations` are stored with the new account. Recipients accept the emailed code at `POST /api/invitations/accept`. Run `cargo run -p app -- schedule:work` or invoke `schedule:run` every minute to deliver invitations. Configure `MAIL_MAILER` with a delivery transport such as `resend`. Invitation delivery stays queued when a log mailer is configured. Keep the same `APP_KEY` available to the API and scheduler so the scheduler can decrypt queued codes.
 
+## Check protected data access
+
+Install the lint tools from the workspace root, then run the same check as CI. The lint has its own pinned nightly toolchain. The application stays on stable Rust.
+
+```sh
+just setup-data-access
+just check-data-access
+```
+
 ## Verify workspace proofs
 
 Run `just verify` from the workspace root. Install Rust with `rustup toolchain install 1.100.0`, unpack the [Verus 0.2026.11.22.1ce6a59 release](https://github.com/verus-lang/verus/releases/tag/release%2F0.2026.11.22.1ce6a59) for your platform, and add the directory containing `cargo-verus` and `verus` to your `PATH`.
