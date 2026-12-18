@@ -1,0 +1,10 @@
+[package]
+name = "reports"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+violations = []
+
+[dependencies]
+laravel-rust.workspace = true

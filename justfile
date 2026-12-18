@@ -17,15 +17,15 @@ setup-data-access:
 # Check module registration and lint direct and indirect database access in production.
 check-data-access:
     cargo run --locked -p check-data-access
-    SQLX_OFFLINE=true cargo dylint --path tools/data-access-lint --fail-on-no-libraries --no-deps -p app -p roles -p users -- --locked --lib --bins
+    SQLX_OFFLINE=true cargo dylint --path tools/data-access-lint --fail-on-no-libraries --no-deps -- --locked --workspace --lib --bins
 
 # Check access to permit issuance and credential storage from sibling modules.
 check-permit-privacy:
     SQLX_OFFLINE=true python3 tests/check_privacy.py
 
-# Regenerate the users and roles query metadata, or pass --check to verify it.
+# Regenerate workspace query metadata, or pass --check to verify it.
 sqlx-prepare *args:
-    cargo sqlx prepare --workspace "$@" -- --locked -p users -p roles
+    cargo sqlx prepare --workspace "$@" -- --locked --workspace
 
 # Run a Laravel command from the application directory.
 [working-directory("crates/app")]

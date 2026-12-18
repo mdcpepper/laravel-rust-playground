@@ -14,15 +14,51 @@ use std::{fs, io, path::Path, process::Command};
 fn check(files: &[(&str, &str)], success: bool) -> io::Result<String> {
     let workspace = tempfile::tempdir()?;
     let crates = workspace.path().join("crates");
-    for name in ["app", "roles", "users"] {
-        fs::create_dir_all(crates.join(name).join("src"))?;
-    }
     for (path, source) in files {
         let file = crates.join(path);
         fs::create_dir_all(file.parent().unwrap_or(&crates))?;
         fs::write(file, source)?;
     }
+    fs::write(
+        workspace.path().join("Cargo.toml"),
+        "[workspace]\nmembers = ['crates/*']\nresolver = '3'",
+    )?;
+    for entry in fs::read_dir(&crates)? {
+        let package = entry?;
+        let manifest = package.path().join("Cargo.toml");
+        if !manifest.exists() {
+            let name = package.file_name();
+            fs::write(
+                manifest,
+                format!(
+                    "[package]\nname = '{}'\nversion = '0.1.0'\nedition = '2024'",
+                    name.to_string_lossy()
+                ),
+            )?;
+        }
+    }
     run(workspace.path(), success)
+}
+
+/// Cargo determines membership and entry points, even when the package has a custom root.
+#[test]
+fn discovers_new_packages_and_uses_their_declared_targets() -> io::Result<()> {
+    let diagnostics = check(
+        &[
+            (
+                "reports/Cargo.toml",
+                "[package]\nname='reports'\nversion='0.1.0'\nautobins=false\n[lib]\npath='src/report.rs'",
+            ),
+            ("reports/src/report.rs", "mod details;"),
+            ("reports/src/details.rs", ""),
+            ("reports/src/bin/export.rs", ""),
+        ],
+        false,
+    )?;
+    assert!(diagnostics.contains("reports/src/bin/export.rs:1:1"), "{diagnostics}");
+    assert!(!diagnostics.contains("report.rs:"), "{diagnostics}");
+    assert!(!diagnostics.contains("details.rs:"), "{diagnostics}");
+    Ok(())
 }
 
 /// Assert the process exit status and preserve diagnostics for more specific assertions.
@@ -134,12 +170,18 @@ fn follows_both_module_bases_when_a_source_is_shared() -> io::Result<()> {
 fn rejects_missing_unreadable_or_invalid_sources() -> io::Result<()> {
     let empty = tempfile::tempdir()?;
     let missing = run(empty.path(), false)?;
-    assert!(missing.contains("crates/app/src"), "{missing}");
+    assert!(missing.contains("Cargo.toml"), "{missing}");
     fs::create_dir_all(empty.path().join("crates/app/src"))?;
+    fs::write(empty.path().join("Cargo.toml"), "[workspace]\nmembers=['crates/app']")?;
+    fs::write(
+        empty.path().join("crates/app/Cargo.toml"),
+        "[package]\nname='app'\nversion='0.1.0'",
+    )?;
+    fs::write(empty.path().join("crates/app/src/lib.rs"), "")?;
     fs::write(empty.path().join("crates/app/src/broken.rs"), [0xff])?;
     let unreadable = run(empty.path(), false)?;
     assert!(unreadable.contains("broken.rs"), "{unreadable}");
-    let invalid = check(&[("roles/src/bad.rs", "fn broken(")], false)?;
+    let invalid = check(&[("roles/src/lib.rs", ""), ("roles/src/bad.rs", "fn broken(")], false)?;
     assert!(invalid.contains("bad.rs:1"), "{invalid}");
     Ok(())
 }

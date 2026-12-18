@@ -99,7 +99,7 @@ jobs:
             - name: Check SQLx queries against PostgreSQL
               run: |
                   cargo install sqlx-cli --version 0.9.1 --locked --no-default-features --features postgres
-                  cargo sqlx prepare --check --workspace -- --locked -p users -p roles
+                  just sqlx-prepare --check
 
             - name: Lint
               run: cargo clippy --all-targets -- -D warnings

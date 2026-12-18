@@ -44,6 +44,11 @@ fn protected_data_access() -> io::Result<()> {
     let clean = compile(&["--workspace", "--lib", "--bins"])?;
     assert!(clean.status.success(), "{}", String::from_utf8_lossy(&clean.stderr));
     assert_violations(
+        compile(&["-p", "reports", "--lib", "--features", "violations"])?,
+        &["laravel::db::table"],
+        &["src/repository/mod.rs:"],
+    );
+    assert_violations(
         compile(&["-p", "users", "--lib", "--features", "violations"])?,
         &[
             "User::query",
@@ -51,6 +56,7 @@ fn protected_data_access() -> io::Result<()> {
             "User::update_values",
             "User::find_or_fail",
             "DirectoryRecord::all",
+            "Report::all",
             "laravel::db::table",
             "Transaction::query",
             "Connection::table",

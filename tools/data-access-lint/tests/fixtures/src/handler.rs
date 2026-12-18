@@ -16,6 +16,7 @@ pub fn export(mut person: crate::repository::User, ledger: &mut Transaction<'_>)
     let _ = Account::query();
     let _ = Account::find_or_fail(1_i64);
     let _ = crate::repository::DirectoryRecord::all();
+    let _ = reports::Report::all();
     let _ = person.update_values(laravel::db::values! { name: "New" });
     let _ = person.delete();
     let _ = ledger.query("SELECT * FROM users");

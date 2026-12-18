@@ -2,7 +2,7 @@
 //!
 //! Run `just setup-data-access` once, then `just check-data-access` from the repository
 //! root. After checking for unregistered files, the recipe loads this library on the
-//! pinned nightly to check production libraries and binaries. Rust excludes test items
+//! pinned nightly to check all workspace libraries and binaries. Rust excludes test items
 //! before this pass. Run `cargo test --locked` in this directory to compile approved
 //! and prohibited calls against the project's Laravel and SQLx APIs.
 //!
@@ -12,7 +12,9 @@
 //! one chain is reported at the constructor or macro invocation. When code obtains
 //! a query elsewhere, the pass checks the Laravel or SQLx execution method at the use site.
 //!
-//! Repository exceptions require both the library module and the source directory.
+//! Adding a workspace member automatically checks its code and references to its
+//! generated models from other crates. Repository exceptions require both the
+//! library module and the source directory.
 //! For example, `users::repository` may query accounts from `src/repository/`. A
 //! binary sharing the library's name or a file imported from outside that directory
 //! with `#[path]` cannot claim the exception. Library modules directly under the
@@ -24,9 +26,10 @@
 //! and `QueryScalar` in return types. This includes
 //! aliases, `async fn` or `impl Future` outputs and nested `Option` or `Result` values.
 //! A `pub(crate)` helper in a private submodule is still checked. Restrict it to the
-//! repository if it only builds queries for other storage code. Laravel generates
-//! `Model::query` for each model. The pass checks references to that method where
-//! it is used, so declaring the model inside a repository remains valid.
+//! repository if it only builds queries for other storage code. Laravel's model
+//! and factory macros generate calls between their own methods. The pass skips
+//! those generated calls and checks application references to the methods,
+//! including references from another workspace member.
 //!
 //! Keep exceptions in `trusted`. Document the proof consumed by each new storage
 //! boundary and include a fixture that fails in adjacent code. Review what a permit
@@ -94,7 +97,7 @@ impl<'tcx> LateLintPass<'tcx> for ProtectedDataAccess {
         }
 
         let name = tcx.item_name(id.to_def_id());
-        if name.as_str() == "query" && generated_by_model(tcx, id.to_def_id()) {
+        if name.as_str() == "query" && generated_by_model(tcx, tcx.def_span(id)) {
             return;
         }
         let ty = tcx.item_name(query);
@@ -112,6 +115,10 @@ impl<'tcx> LateLintPass<'tcx> for ProtectedDataAccess {
         let Some((access, span)) = access(cx, expr) else {
             return;
         };
+        // The model macro implements its own methods using other generated methods.
+        if generated_by_model(cx.tcx, span) {
+            return;
+        }
         let span = span.source_callsite();
 
         if trusted(cx.tcx, expr, span, &access) {
@@ -280,15 +287,6 @@ fn storage_macro(tcx: TyCtxt<'_>, span: Span) -> Option<Access> {
 
 /// Resolve the operation by its library and defining module, trait or inherent type.
 fn operation(tcx: TyCtxt<'_>, id: DefId) -> Option<Access> {
-    if !id.is_local()
-        && !matches!(
-            tcx.crate_name(id.krate).as_str(),
-            "laravel" | "sqlx_core" | "users" | "roles" | "app"
-        )
-    {
-        return None;
-    }
-
     let owner = match tcx.def_kind(id) {
         DefKind::Fn => tcx.parent(id),
         DefKind::AssocFn => tcx.trait_of_assoc(id).or_else(|| inherent_owner(tcx, id))?,
@@ -421,13 +419,12 @@ fn model_method(tcx: TyCtxt<'_>, id: DefId, owner: &str, name: &str) -> bool {
             | "load_missing"
             | "load_count"
             | "load_exists"
-    ) && (owner == "users::repository::authentication::user::User" || generated_by_model(tcx, id))
+    ) && (owner == "users::repository::authentication::user::User" || generated_by_model(tcx, tcx.def_span(id)))
 }
 
 /// Identify methods emitted by Laravel, independent of the application's model name.
-fn generated_by_model(tcx: TyCtxt<'_>, id: DefId) -> bool {
-    tcx.def_span(id)
-        .macro_backtrace()
+fn generated_by_model(tcx: TyCtxt<'_>, span: Span) -> bool {
+    span.macro_backtrace()
         .filter_map(|expansion| expansion.macro_def_id)
         .any(|id| {
             matches!(

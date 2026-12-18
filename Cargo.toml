@@ -1,11 +1,7 @@
 [workspace]
 members = [
-    "crates/api-docs",
+    "crates/*",
     "crates/api-docs/macros",
-    "crates/app",
-    "crates/kernel",
-    "crates/roles",
-    "crates/users",
     "tools/check-data-access",
 ]
 resolver = "3"

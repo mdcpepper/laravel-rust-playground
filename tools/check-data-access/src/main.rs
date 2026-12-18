@@ -3,8 +3,14 @@
 //! Run `just check-data-access` from the workspace root. CI runs the same two checks
 //! without a database or a working-copy diff.
 //!
-//! 1. This binary rejects unregistered Rust files in the `src` trees of app, roles and
-//!    users. Register a new file with a `mod` declaration reachable from a library or
+//! Cargo includes each package directly under `crates/` in the workspace. Both
+//! checks follow workspace membership, including nested members and tools. A new
+//! package needs no lint configuration. Run `cargo check` to update `Cargo.lock`
+//! before running the locked checks. A new repository needs explicit review
+//! before it can access protected data.
+//!
+//! 1. This binary rejects unregistered Rust files in each workspace member's `src`
+//!    tree. Register a new file with a `mod` declaration reachable from a library or
 //!    binary root. Even a test fixture needs a declaration, usually under `#[cfg(test)]`.
 //! 2. Dylint checks production libraries and binaries after macro expansion. It uses
 //!    Rust's resolved definitions and types, including aliases and re-exports.
@@ -49,7 +55,8 @@
 //!
 //! ## Limits
 //!
-//! The file check follows conventional Cargo roots, inline and file modules and literal
+//! The file check uses library and binary roots from `cargo metadata`, including custom
+//! paths. It follows inline and file modules and literal
 //! `#[path]` attributes. It reads declarations in all configurations. Use ordinary
 //! modules for source files under `src` since generated declarations and `include!`
 //! are invisible to this step. Only code compiled in the selected configuration reaches
@@ -64,7 +71,7 @@ use std::{
     fs,
     io::{self, Write},
     path::{Component, Path, PathBuf},
-    process::ExitCode,
+    process::{Command, ExitCode},
 };
 
 use syn::{Expr, Item, ext::IdentExt};
@@ -79,16 +86,27 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
     let mut sources = BTreeMap::new();
     let mut pending = Vec::new();
 
-    for root in ["crates/app/src", "crates/roles/src", "crates/users/src"] {
-        collect_sources(Path::new(root), &mut sources)?;
-
-        pending.extend(
-            sources
-                .keys()
-                .filter(|path| path.strip_prefix(root).is_ok_and(cargo_entry_point))
-                .cloned()
-                .map(Module::root),
-        );
+    let workspace = workspace()?;
+    for package in workspace.packages {
+        let manifest = package.manifest_path.strip_prefix(&workspace.workspace_root)?;
+        let root = manifest.with_file_name("src");
+        if root.try_exists()? {
+            collect_sources(&root, &mut sources)?;
+        }
+        for target in package.targets {
+            if target
+                .kind
+                .iter()
+                .any(|kind| matches!(kind.as_str(), "test" | "example" | "bench" | "custom-build"))
+            {
+                continue;
+            }
+            let file = target.src_path.strip_prefix(&workspace.workspace_root)?.to_owned();
+            if !sources.contains_key(&file) {
+                sources.insert(file.clone(), read_source(&file)?);
+            }
+            pending.push(Module::root(file));
+        }
     }
 
     // A #[path] import and a conventional import of the same source resolve children differently.
@@ -122,12 +140,46 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
     })
 }
 
-/// Cargo compiles these paths relative to a package's `src` directory independently.
-fn cargo_entry_point(file: &Path) -> bool {
-    file == Path::new("lib.rs")
-        || file == Path::new("main.rs")
-        || file.parent() == Some(Path::new("bin"))
-        || (file.ends_with("main.rs") && file.parent().and_then(Path::parent) == Some(Path::new("bin")))
+/// Workspace paths and members reported by Cargo without external dependencies.
+#[derive(serde::Deserialize)]
+struct Workspace {
+    /// Absolute base for diagnostics and module traversal.
+    workspace_root: PathBuf,
+    /// All members, including those outside the default build.
+    packages: Vec<Package>,
+}
+
+/// Paths needed to check a single workspace member.
+#[derive(serde::Deserialize)]
+struct Package {
+    /// Manifest next to the member's source tree.
+    manifest_path: PathBuf,
+    /// Includes both inferred and explicitly declared targets.
+    targets: Vec<Target>,
+}
+
+/// Cargo's description of a compilation root.
+#[derive(serde::Deserialize)]
+struct Target {
+    /// Identifies libraries and binaries separately from tests and build scripts.
+    kind: Vec<String>,
+    /// Entry point after applying manifest overrides.
+    src_path: PathBuf,
+}
+
+/// Discover the packages selected by `cargo check --workspace`.
+///
+/// # Errors
+///
+/// Propagates process errors, invalid manifests and malformed metadata.
+fn workspace() -> Result<Workspace, Box<dyn Error>> {
+    let output = Command::new(env!("CARGO"))
+        .args(["metadata", "--format-version=1", "--no-deps", "--offline"])
+        .output()?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).into_owned().into());
+    }
+    Ok(serde_json::from_slice(&output.stdout)?)
 }
 
 /// A source file and the directory Rust searches for its child modules.
@@ -218,13 +270,21 @@ fn collect_sources(root: &Path, sources: &mut BTreeMap<PathBuf, syn::File>) -> R
         if entry.file_type()?.is_dir() {
             collect_sources(&path, sources)?;
         } else if path.extension().is_some_and(|extension| extension == "rs") {
-            let source = fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-            let syntax = syn::parse_file(&source)
-                .map_err(|error| format!("{}:{}: {error}", path.display(), error.span().start().line))?;
-
+            let syntax = read_source(&path)?;
             sources.insert(path, syntax);
         }
     }
 
     Ok(())
+}
+
+/// Parse a module, including crate roots outside the conventional source directory.
+///
+/// # Errors
+///
+/// Reports the path and, for invalid syntax, the line to fix.
+fn read_source(path: &Path) -> Result<syn::File, Box<dyn Error>> {
+    let source = fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    Ok(syn::parse_file(&source)
+        .map_err(|error| format!("{}:{}: {error}", path.display(), error.span().start().line))?)
 }

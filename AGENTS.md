@@ -15,7 +15,7 @@ The root is a virtual Cargo workspace.
 
 ### Implementing a feature
 
-- Create a workspace crate under `crates/` for a new domain area. Add it to the root `Cargo.toml` and register its `ServiceProvider` in `crates/app/src/app.rs`. The provider registers the domain's actions, API routes, and migrations. Features within an established domain belong in the crate that owns its data and rules.
+- Create a workspace crate under `crates/` for a new domain area. Cargo includes direct children of `crates/` automatically. Register its `ServiceProvider` in `crates/app/src/app.rs`. The provider registers the domain's actions, API routes, and migrations. Features within an established domain belong in the crate that owns its data and rules.
 - Start with the actor, the operation, its result, and what must remain true on failure. Implement one operation through its normal entry point and add the pieces it needs. Check sibling files for local patterns and use `writing-laravel-rust-apps` to consult the installed framework docs before choosing Laravel APIs.
 - Give each business rule one implementation. Use a model method or domain function for a focused operation and a uniquely named action struct for an operation called by a handler, command, or job. Inject actions with `Inject<T>` and call their `.execute()` method. Keep repositories private and re-export the types other crates need from the crate root.
 - When storage needs both PostgreSQL and mock implementations, use a repository trait and static dispatch. Give each action one type parameter per repository it uses, with its PostgreSQL implementation as the default. Async trait methods return `impl Future<Output = laravel::Result<T>> + Send`. Avoid repository trait objects and enums that forward each method through a `match`.
@@ -52,7 +52,7 @@ The root is a virtual Cargo workspace.
 - Run `just docs` from the workspace root to build and open Rustdoc for all crates, including private items.
 - Run app commands with `cargo run -p app -- <command>` from the workspace root or `laravel <command>` from `crates/app/`.
 - Format with `cargo fmt` and lint with `cargo clippy --all-targets -- -D warnings`.
-- [Install Dylint](README.md#check-protected-data-access) and run `just check-data-access` as CI does. Register every Rust file in the app, users and roles `src` trees, including test modules. Dylint checks resolved calls, references to database functions and repository APIs that return executable Laravel or SQLx queries. Review inactive configurations, callbacks with unknown targets, database privileges and whether each operation checks the right actor, credential and target.
+- [Install Dylint](README.md#check-protected-data-access) and run `just check-data-access` as CI does. Register every Rust file in each workspace package’s `src` tree, including test modules. Dylint checks resolved calls, references to database functions and repository APIs that return executable Laravel or SQLx queries. Review inactive configurations, callbacks with unknown targets, database privileges and whether each operation checks the right actor, credential and target.
 - After changing a checked query or its schema, regenerate the SQLx metadata with `just sqlx-prepare` and verify it with `just sqlx-prepare --check`.
 
 ## Agent Skills
