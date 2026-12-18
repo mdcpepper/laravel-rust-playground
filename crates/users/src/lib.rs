@@ -5,8 +5,9 @@
 //! verifies the address and chooses a password. Acceptance assigns any requested
 //! roles after rechecking the inviter's authority and their reachable powers.
 //! After registration or acceptance, [start a session](http::handlers::sessions::store)
-//! to use the account's permissions on subsequent requests. CLI clients can issue
-//! [scoped personal access tokens](access_tokens) with their credentials.
+//! to use the account's permissions on subsequent requests. A verified password
+//! or a browser session can authorize [token issuance](access_tokens).
+//! Revocation requires the owner's browser session and a CSRF check.
 //!
 //! [Credential middleware](roles::api_credentials()) verifies the session or
 //! bearer token on each permit-protected route. For a read, [`ListUsers`]

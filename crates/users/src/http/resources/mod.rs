@@ -1,4 +1,4 @@
-//! JSON representations of user accounts.
+//! JSON representations of user accounts, invitations and personal access tokens.
 
 mod user;
 
@@ -6,7 +6,7 @@ pub(crate) use user::{CreatedAccount, CreatedInvitation, UserResource};
 
 use crate::access_tokens::IssuedToken;
 
-/// The secret is serialized exactly once, after issuance commits.
+/// The creation response exposes the secret only after the token and its scopes commit.
 #[derive(utoipa::ToSchema, serde::Serialize)]
 pub(crate) struct CreatedToken {
     /// Identifier the owner can use to revoke the credential.

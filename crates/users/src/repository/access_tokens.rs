@@ -5,22 +5,26 @@ use laravel::{db::Transaction, str::Ulid};
 
 use kernel::parse_ulid;
 
-use crate::User;
+use crate::{
+    User,
+    access_tokens::{SessionTokenOwner, TokenOwner},
+};
 
 use super::authentication::find_active_user_in;
 
 /// Persists token digests, resolves their active owners and removes owned credentials.
 pub trait AccessTokenRepository: Send + Sync + 'static {
-    /// Inserts a digest and its validated permission keys.
+    /// Stores the digest and validated scopes together for the [authenticated owner](TokenOwner).
+    /// The generated `id` identifies the new token.
     ///
     /// # Errors
     ///
-    /// Returns a storage or decoding error.
+    /// Returns a storage error if the token or any of its scopes cannot be inserted.
     fn create(
         &self,
         tx: &mut Transaction<'_>,
         id: Ulid,
-        owner: Ulid,
+        owner: TokenOwner,
         digest: &[u8],
         scopes: &[String],
     ) -> impl Future<Output = laravel::Result<()>> + Send;
@@ -29,22 +33,23 @@ pub trait AccessTokenRepository: Send + Sync + 'static {
     ///
     /// # Errors
     ///
-    /// Returns a storage or decoding error.
+    /// Returns a lookup error or a decoding error for the stored owner or scopes.
     fn find(
         &self,
         tx: &mut Transaction<'_>,
         digest: &[u8],
     ) -> impl Future<Output = laravel::Result<Option<(User, Vec<String>)>>> + Send;
 
-    /// Deletes the owner's token and reports whether a row was removed.
+    /// Deletes `id` only if it belongs to the [browser session owner](SessionTokenOwner).
+    /// Returns `false` for both a missing token and one belonging to another account.
     ///
     /// # Errors
     ///
-    /// Returns a storage or decoding error.
+    /// Returns a storage error if the delete fails.
     fn revoke(
         &self,
         tx: &mut Transaction<'_>,
-        owner: Ulid,
+        owner: SessionTokenOwner,
         id: Ulid,
     ) -> impl Future<Output = laravel::Result<bool>> + Send;
 }
@@ -58,7 +63,7 @@ impl AccessTokenRepository for DatabaseAccessTokenRepository {
         &self,
         tx: &mut Transaction<'_>,
         id: Ulid,
-        owner: Ulid,
+        owner: TokenOwner,
         digest: &[u8],
         scopes: &[String],
     ) -> laravel::Result<()> {
@@ -66,7 +71,7 @@ impl AccessTokenRepository for DatabaseAccessTokenRepository {
             postgres_transaction(tx)?,
             "database/queries/create_access_token.sql",
             id.to_string(),
-            owner.to_string(),
+            owner.id().to_string(),
             digest,
             laravel::db::Json(scopes)
         )
@@ -97,12 +102,12 @@ impl AccessTokenRepository for DatabaseAccessTokenRepository {
         Ok(find_active_user_in(tx, owner).await?.map(|user| (user, scopes)))
     }
 
-    async fn revoke(&self, tx: &mut Transaction<'_>, owner: Ulid, id: Ulid) -> laravel::Result<bool> {
+    async fn revoke(&self, tx: &mut Transaction<'_>, owner: SessionTokenOwner, id: Ulid) -> laravel::Result<bool> {
         let deleted = kernel::query_file!(
             postgres_transaction(tx)?,
             "database/queries/revoke_access_token.sql",
             id.to_string(),
-            owner.to_string()
+            owner.id().to_string()
         )
         .await?;
 

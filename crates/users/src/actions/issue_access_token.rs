@@ -16,7 +16,10 @@ pub(crate) struct IssueAccessTokenAction<R = DatabaseAccessTokenRepository> {
 }
 
 impl<R: AccessTokenRepository> IssueAccessTokenAction<R> {
-    /// Validates the scope set and stores a digest of the newly generated secret.
+    /// Validates the scope set and stores the secret's digest for the verified owner.
+    ///
+    /// Passes the [owner proof](TokenOwner) from password verification or a browser
+    /// session to the repository. The caller must commit before returning the secret.
     ///
     /// # Errors
     ///
@@ -39,7 +42,7 @@ impl<R: AccessTokenRepository> IssueAccessTokenAction<R> {
         let id = str::ulid();
 
         self.repository
-            .create(tx, id, owner.id(), &token_digest(&token), &scopes)
+            .create(tx, id, owner, &token_digest(&token), &scopes)
             .await?;
 
         Ok(IssuedToken { id, token })

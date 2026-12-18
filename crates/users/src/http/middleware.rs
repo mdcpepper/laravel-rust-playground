@@ -77,21 +77,26 @@ impl Middleware for GuestAttemptLimit {
     }
 }
 
-/// Account authenticated by the browser-only token management middleware.
-/// Revocation requires this session proof. The actor verified for a
-/// [permit-protected route](roles::api_credentials()) cannot substitute for it.
+/// Proof of browser session authentication for token management.
 ///
-/// ```compile_fail,E0308
+/// Browser token routes check CSRF separately. For revocation, the action
+/// passes this proof and the requested token ID to storage. PostgreSQL
+/// deletes a token only when both the account ID and token ID match.
+///
+/// An account ID alone cannot authorize revocation.
+///
+/// ```compile_fail,E0277
 /// # use laravel::str::Ulid;
 /// # use users::access_tokens::SessionTokenOwner;
-/// fn revoke_owner(id: Ulid) -> SessionTokenOwner { id }
+/// fn revoke_owner(id: Ulid) -> SessionTokenOwner { id.into() }
 /// ```
 ///
-/// Password verification supplies proof for issuance only.
+/// A session proof can become a [token issuance proof](crate::access_tokens::TokenOwner).
+/// The reverse conversion would let a password check authorize revocation.
 ///
-/// ```compile_fail,E0308
+/// ```compile_fail,E0277
 /// # use users::access_tokens::{TokenOwner, SessionTokenOwner};
-/// fn revoke_owner(password: TokenOwner) -> SessionTokenOwner { password }
+/// fn revoke_owner(password: TokenOwner) -> SessionTokenOwner { password.into() }
 /// ```
 #[derive(Clone, Debug)]
 pub struct SessionTokenOwner(str::Ulid);
@@ -103,11 +108,16 @@ impl SessionTokenOwner {
     }
 }
 
-/// Checks the browser identity before CSRF or input validation.
+/// Installs a [session proof](SessionTokenOwner) before CSRF or input validation.
+///
+/// An `Authorization` header takes precedence over cookies. The bearer
+/// lookup distinguishes invalid credentials from a valid token that cannot
+/// manage credentials. Neither outcome creates a session proof.
 ///
 /// # Errors
 ///
-/// Returns 401 for missing or invalid credentials, 403 for bearer authentication, or a lookup error.
+/// Returns 401 for missing or invalid credentials and 403 for a valid
+/// bearer token. Session and bearer lookup errors propagate.
 #[derive(Debug)]
 pub(crate) struct SessionOnly<R>(PhantomData<R>);
 

@@ -1,5 +1,9 @@
 //! Personal access token issuance and revocation endpoints.
 //!
+//! Password verification and browser authentication both supply a
+//! [`TokenOwner`] for issuance. Revocation keeps the [`SessionTokenOwner`]
+//! separate from the token ID parsed from the route. In each case the
+//! action passes the proof through to the database write.
 
 use laravel::{axum::Extension, db, http::header, prelude::*};
 
@@ -49,11 +53,22 @@ pub(crate) struct CredentialTokens;
 impl CredentialTokens {
     /// Issue a token with account credentials.
     ///
-    /// Verifies credentials without starting a browser session.
+    /// Send `email`, `password` and an array of permission keys in `scopes`
+    /// to `POST /api/credential-tokens`. Password verification identifies
+    /// the owner without starting a browser session. Repeated keys count
+    /// once. An empty array allows no permissions.
+    ///
+    /// Returns `201` with `Cache-Control: no-store`. Save the `token` secret
+    /// from this response and keep the `id` for revocation. The server
+    /// stores only the secret's digest.
     ///
     /// # Errors
     ///
-    /// Returns a credential or scope error, or propagates a storage failure.
+    /// Returns `422` for invalid credentials or input and `429` when the
+    /// shared sign-in limit is reached. The guest check returns `403` if
+    /// the host has already authenticated the request. This route does
+    /// not authenticate cookies or bearer headers. A failed write leaves
+    /// no token or scope rows.
     #[utoipa::path(
         post, path = "/api/credential-tokens", tag = "Users",
         operation_id = "issueCredentialToken",
@@ -82,13 +97,18 @@ pub(crate) struct PersonalTokens;
 impl PersonalTokens {
     /// Issue a token from a browser session.
     ///
-    /// Requires a CSRF-protected browser session. The new token can exercise
-    /// only the owner's current grants that fall within the supplied scopes.
+    /// `POST /api/tokens` takes the owner from a CSRF-protected browser session.
+    /// The body accepts only `scopes`, an array of permission keys. The new
+    /// token can exercise only the owner's current grants within those scopes.
+    ///
+    /// Returns `201` with `Cache-Control: no-store`. Keep the `id` for
+    /// revocation. The `token` secret is available only in this response.
     ///
     /// # Errors
     ///
     /// Returns `401` for missing or invalid credentials, `403` for a valid bearer
-    /// token or failed CSRF check, and `422` for invalid scopes. Storage failures propagate.
+    /// token or failed CSRF check, and `422` for invalid input. A failed
+    /// write leaves no token or scope rows.
     #[utoipa::path(
         post, path = "/api/tokens", tag = "Users",
         operation_id = "issuePersonalToken",
@@ -111,14 +131,16 @@ impl PersonalTokens {
 
     /// Revoke a personal access token.
     ///
-    /// Requires a CSRF-protected browser session. Atomically deletes only a
-    /// token belonging to that session's account.
+    /// Call `DELETE /api/tokens/{token}` with the `id` from the creation
+    /// response and the owner's CSRF-protected browser session.
+    /// Returns `204` after deleting the token and its scopes. Other tokens
+    /// and the browser session remain valid.
     ///
     /// # Errors
     ///
     /// Returns `401` for missing or invalid credentials, `403` for a valid bearer
-    /// token or failed CSRF check, and `404` for a malformed, missing or foreign
-    /// token ID. Storage failures propagate.
+    /// token or failed CSRF check, and `404` for a malformed, unknown,
+    /// already revoked or foreign token ID. Storage failures propagate.
     #[utoipa::path(
         delete, path = "/api/tokens/{token}", tag = "Users",
         operation_id = "revokePersonalToken",
@@ -144,7 +166,8 @@ impl PersonalTokens {
     }
 }
 
-/// Commits the token before exposing its secret to the client.
+/// Commits the token digest and its scopes together before returning
+/// the secret in a response marked `Cache-Control: no-store`.
 ///
 /// # Errors
 ///

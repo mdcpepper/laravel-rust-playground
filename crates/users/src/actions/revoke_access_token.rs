@@ -13,7 +13,8 @@ pub(crate) struct RevokeAccessTokenAction<R = DatabaseAccessTokenRepository> {
 }
 
 impl<R: AccessTokenRepository> RevokeAccessTokenAction<R> {
-    /// Removes the token only when it belongs to this owner.
+    /// Passes the [browser session owner](SessionTokenOwner) and the token ID
+    /// from the route to storage. The delete must match both.
     ///
     /// # Errors
     ///
@@ -24,7 +25,7 @@ impl<R: AccessTokenRepository> RevokeAccessTokenAction<R> {
         owner: SessionTokenOwner,
         id: Ulid,
     ) -> laravel::Result<()> {
-        if !self.repository.revoke(tx, owner.id(), id).await? {
+        if !self.repository.revoke(tx, owner, id).await? {
             return Err(laravel::abort(404));
         }
 

@@ -1,4 +1,4 @@
-//! The authenticatable user model and its factory.
+//! The authenticatable user model, token issuance proof and account factory.
 
 use laravel::{
     auth::{Auth, Authenticatable, RememberToken},
@@ -91,14 +91,27 @@ impl User {
     }
 }
 
-/// Proof of account ownership accepted by token issuance.
+/// The verified owner of a new personal access token.
 ///
-/// A bare account ID cannot supply the owner for issuance.
+/// For CLI requests, the server verifies the active account's password.
+/// For browser requests, the handler converts the [session proof](SessionTokenOwner)
+/// into the same issuance proof. The action passes this proof to storage,
+/// which uses it to set the token's owner.
 ///
-/// ```compile_fail,E0308
+/// ```
+/// use users::access_tokens::{SessionTokenOwner, TokenOwner};
+///
+/// fn issue_owner(session: SessionTokenOwner) -> TokenOwner {
+///     session.into()
+/// }
+/// ```
+///
+/// An account ID alone cannot supply the owner.
+///
+/// ```compile_fail,E0277
 /// # use laravel::str::Ulid;
 /// # use users::access_tokens::TokenOwner;
-/// fn issue_owner(id: Ulid) -> TokenOwner { id }
+/// fn issue_owner(id: Ulid) -> TokenOwner { id.into() }
 /// ```
 #[derive(Debug)]
 pub struct TokenOwner(Ulid);
@@ -115,7 +128,7 @@ impl TokenOwner {
         Ok(Self(user.id))
     }
 
-    /// Account that owns the newly issued token.
+    /// Account ID to bind when inserting the token.
     pub(crate) fn id(&self) -> Ulid {
         self.0
     }

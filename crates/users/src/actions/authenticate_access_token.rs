@@ -9,8 +9,11 @@ use crate::{
     repository::{AccessTokenRepository, DatabaseAccessTokenRepository},
 };
 
-/// Resolves an active account and its token's scope keys.
-/// The permit issuer checks current role grants separately.
+/// Resolves the active account and scopes for a bearer request.
+///
+/// The permit issuer checks current role grants separately. This lookup
+/// supplies neither the [issuance proof](crate::access_tokens::TokenOwner)
+/// nor the [revocation proof](crate::access_tokens::SessionTokenOwner).
 #[derive(Debug, Default)]
 pub(crate) struct AuthenticateAccessTokenAction<R = DatabaseAccessTokenRepository> {
     /// Storage for this operation.
@@ -18,11 +21,14 @@ pub(crate) struct AuthenticateAccessTokenAction<R = DatabaseAccessTokenRepositor
 }
 
 impl<R: AccessTokenRepository> AuthenticateAccessTokenAction<R> {
-    /// Returns the owner and recognized scopes for a valid bearer secret.
+    /// Looks up the secret's digest and decodes its scopes against the
+    /// permission catalog. Returns `None` for an unknown or revoked token
+    /// or when the account is no longer active.
     ///
     /// # Errors
     ///
-    /// Returns a failed lookup or account decoding error.
+    /// Propagates storage and account decoding errors. An undeclared scope
+    /// fails the entire lookup.
     pub(crate) async fn execute(
         &self,
         tx: &mut Transaction<'_>,

@@ -1,4 +1,8 @@
-//! Operations for registering and listing accounts and managing invitations.
+//! Account registration, user listing, invitations and personal access tokens.
+//!
+//! [Issuance](IssueAccessTokenAction) and [revocation](RevokeAccessTokenAction)
+//! pass the authenticated owner to storage. [Bearer authentication](AuthenticateAccessTokenAction)
+//! resolves the account and token scopes for protected requests.
 
 mod accept_invitation;
 mod acknowledge_invitation_delivery;

@@ -1,4 +1,7 @@
-//! Storage for accounts, session credentials and invitations.
+//! Storage for accounts, session credentials, invitations and personal access tokens.
+//!
+//! The [token repository](AccessTokenRepository) takes an authenticated owner
+//! for each write. A digest lookup returns the active account and scope keys.
 
 mod access_tokens;
 pub(super) mod authentication;
