@@ -86,6 +86,9 @@
 //! expanded from macros. It also flags [indirect access](../check_data_access/index.html#indirect-access)
 //! such as passing a query constructor as a callback or running a query
 //! object returned by a repository.
+//! The [workspace convention](../check_data_access/index.html#where-queries-belong)
+//! is narrower here. Only the PostgreSQL adapter under `src/repository/postgres/`
+//! and its children may issue repository queries.
 //!
 //! In review, follow each entry point to the read or write. Check that the
 //! permission covers the intended operation and that the transaction verifies

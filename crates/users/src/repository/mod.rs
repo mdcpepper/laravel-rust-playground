@@ -1,5 +1,9 @@
 //! Storage for accounts, session credentials, invitations and personal access tokens.
 //!
+//! This module follows the [workspace repository convention](../../check_data_access/index.html#where-queries-belong).
+//! Keep queries in this module tree under `src/repository/`. Return account data
+//! or domain results to callers and execute queries on the caller's transaction.
+//!
 //! The [token repository](AccessTokenRepository) takes an authenticated owner
 //! for each write. A digest lookup returns the active account and scope keys.
 

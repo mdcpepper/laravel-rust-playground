@@ -45,8 +45,12 @@ fn protected_data_access() -> io::Result<()> {
     assert!(clean.status.success(), "{}", String::from_utf8_lossy(&clean.stderr));
     assert_violations(
         compile(&["-p", "reports", "--lib", "--features", "violations"])?,
-        &["laravel::db::table"],
-        &["src/repository/mod.rs:"],
+        &["laravel::db::table", "report_query returning Builder"],
+        &[
+            "reports/src/repository/export.rs:",
+            "reports/src/repository/mod.rs:",
+            "return domain data",
+        ],
     );
     assert_violations(
         compile(&["-p", "users", "--lib", "--features", "violations"])?,
@@ -113,7 +117,12 @@ fn protected_data_access() -> io::Result<()> {
             "Query::scalar",
             "Query::cursor",
         ],
-        &["lib.rs:", "src/repository/postgres/mod.rs:", "return domain data"],
+        &[
+            "lib.rs:",
+            "src/repository/postgres/backup.rs:",
+            "src/repository/postgres/mod.rs:",
+            "return domain data",
+        ],
     );
     assert_violations(
         compile(&["-p", "users", "--bin", "users", "--features", "bin-bypass"])?,

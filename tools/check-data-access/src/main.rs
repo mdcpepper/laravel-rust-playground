@@ -6,8 +6,7 @@
 //! Cargo includes each package directly under `crates/` in the workspace. Both
 //! checks follow workspace membership, including nested members and tools. A new
 //! package needs no lint configuration. Run `cargo check` to update `Cargo.lock`
-//! before running the locked checks. A new repository needs explicit review
-//! before it can access protected data.
+//! before running the locked checks.
 //!
 //! 1. This binary rejects unregistered Rust files in each workspace member's `src`
 //!    tree. Register a new file with a `mod` declaration reachable from a library or
@@ -20,7 +19,17 @@
 //!
 //! ## Where queries belong
 //!
-//! Keep Laravel and `SQLx` access in `users::repository` or `roles::repository::postgres`.
+//! Put Laravel and `SQLx` access in a library's top-level `crate::repository` module.
+//! Declare `mod repository;` in `src/lib.rs` and put the implementation in
+//! `src/repository/mod.rs` and its child modules. Dylint checks both the module
+//! path and the resolved file location under `src/repository/`. A binary, a
+//! sibling module, or a file imported from outside that directory with `#[path]`
+//! does not qualify. No attribute or crate list is needed.
+//!
+//! In `roles`, only `roles::repository::postgres` and its descendants under
+//! `src/repository/postgres/` may issue repository queries. The parent defines
+//! the storage contract and stays subject to the lint.
+//!
 //! The invitation writer also uses `kernel::query_file!` in `InvitationAcceptance::prepare`
 //! and `activate` to lock and activate the pending account in the same transaction as
 //! its role grants. Package migrations and seeders may issue setup queries. Test-only
@@ -50,8 +59,9 @@
 //!
 //! Run `cargo test --locked -p check-data-access` to exercise module registration.
 //! Run `cargo test --locked` in `tools/data-access-lint` to test the compiler diagnostics.
-//! To add a trusted persistence location, document the proof it consumes in the lint
-//! and add a fixture showing that the same access still fails outside that location.
+//! Review the authorization checks for every new repository. For exceptions outside
+//! the convention, document the proof in the lint and add a fixture showing that
+//! adjacent code still fails.
 //!
 //! ## Limits
 //!

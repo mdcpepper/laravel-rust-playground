@@ -13,9 +13,9 @@
 //! a query elsewhere, the pass checks the Laravel or SQLx execution method at the use site.
 //!
 //! Adding a workspace member automatically checks its code and references to its
-//! generated models from other crates. Repository exceptions require both the
-//! library module and the source directory.
-//! For example, `users::repository` may query accounts from `src/repository/`. A
+//! generated models from other crates. A library's `crate::repository` module and
+//! its descendants may access data from `src/repository/`. In `roles`, only the
+//! `repository::postgres` subtree under `src/repository/postgres/` qualifies. A
 //! binary sharing the library's name or a file imported from outside that directory
 //! with `#[path]` cannot claim the exception. Library modules directly under the
 //! package's `database/migrations/` and `database/seeders/` may run setup queries.
@@ -209,7 +209,7 @@ fn path(tcx: TyCtxt<'_>, id: DefId) -> String {
     )
 }
 
-/// Account and role repositories persist data under their actions' permission checks.
+/// Repositories persist data under their actions' permission checks.
 /// The invitation writer may run checked queries when it locks and activates the
 /// pending account in the transaction holding its approved grants.
 fn trusted(tcx: TyCtxt<'_>, expr: &Expr<'_>, span: Span, access: &Access) -> bool {
@@ -241,15 +241,14 @@ fn trusted(tcx: TyCtxt<'_>, expr: &Expr<'_>, span: Span, access: &Access) -> boo
 
 /// Match both the repository's module tree and its source directory.
 fn repository(name: &str, file: &Path) -> bool {
-    [
-        ("users::repository", "src/repository"),
-        ("roles::repository::postgres", "src/repository/postgres"),
-    ]
-    .into_iter()
-    .any(|(module, directory)| {
-        file.starts_with(directory)
-            && (name == module || name.strip_prefix(module).is_some_and(|suffix| suffix.starts_with("::")))
-    })
+    let mut segments = name.split("::");
+    match (segments.next(), segments.next()) {
+        (Some("roles"), Some("repository")) => {
+            segments.next() == Some("postgres") && file.starts_with("src/repository/postgres")
+        }
+        (_, Some("repository")) => file.starts_with("src/repository"),
+        _ => false,
+    }
 }
 
 /// Resolve `#[path]` and symlinks so a trusted module cannot import an untrusted file.

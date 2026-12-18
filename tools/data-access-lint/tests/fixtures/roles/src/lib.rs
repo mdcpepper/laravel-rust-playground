@@ -15,10 +15,6 @@ pub mod repository {
 
     /// A similar module name confers no trust.
     #[cfg(feature = "violations")]
-    pub mod postgres_backup {
-        /// Attempt to change the grant table directly.
-        pub fn grant() {
-            let _ = laravel::db::table("user_roles").delete();
-        }
-    }
+    #[path = "postgres/backup.rs"]
+    pub mod postgres_backup;
 }

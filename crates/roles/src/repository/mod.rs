@@ -1,4 +1,9 @@
 //! Storage for role definitions and assignments.
+//!
+//! This module defines the repository contract. Keep database calls in
+//! [`postgres`] and its children under `src/repository/postgres/`. The
+//! [data access check](../../check_data_access/index.html#where-queries-belong)
+//! applies this narrower rule to the roles library.
 
 use laravel::{db::Transaction, str::Ulid};
 
