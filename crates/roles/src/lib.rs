@@ -91,7 +91,7 @@ mod repository;
 #[cfg(test)]
 mod testing;
 
-pub use actions::{GrantRoleAction, ResolvePermissionsAction, RevokeRoleAction};
+pub use actions::{GrantRoleAction, RevokeRoleAction};
 pub use data::{
     EditRole, GrantRecipient, GrantRoles, KeyArray, ManageRoles, PermissionCatalog, RequestedRole, RevokeRole,
     RoleGrantData, RoleKey, RolePolicy,

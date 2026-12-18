@@ -1,4 +1,4 @@
-//! Resolving account permissions through the registered role repository.
+//! Reading stored grants before the issuer applies the credential's scopes.
 
 use laravel::{db::Transaction, str::Ulid};
 
@@ -9,12 +9,10 @@ use crate::{
 
 /// Reads the permission keys supplied by an account’s assigned roles.
 ///
-/// This lookup takes an account ID and returns grants before token scopes
-/// are applied. For the permissions available to a request, extract an
-/// [`ActingUser`](crate::ActingUser) and call `permissions().await?`.
-/// Protected actions require a [permit](crate::Permit).
+/// Only the permit module can execute the lookup. [`Actor::permissions`](super::Actor::permissions)
+/// restricts the result to the verified credential before a policy sees it.
 #[derive(Debug, Default)]
-pub struct ResolvePermissionsAction<R = DatabaseRolesRepository> {
+pub(crate) struct ResolvePermissionsAction<R = DatabaseRolesRepository> {
     /// Storage for this operation.
     pub(crate) repository: R,
 }
@@ -25,7 +23,7 @@ impl<R: RolesRepository> ResolvePermissionsAction<R> {
     /// # Errors
     ///
     /// Returns an error if a permission key is unknown or the database read fails.
-    pub async fn execute(&self, tx: &mut Transaction<'_>, actor_id: Ulid) -> laravel::Result<Vec<Permission>> {
+    pub(super) async fn execute(&self, tx: &mut Transaction<'_>, actor_id: Ulid) -> laravel::Result<Vec<Permission>> {
         self.repository.permissions(tx, actor_id).await
     }
 }
@@ -35,8 +33,10 @@ impl<R: RolesRepository> ResolvePermissionsAction<R> {
 mod tests {
     use laravel::{db, http::StatusCode, testing::prelude::*};
 
+    use super::ResolvePermissionsAction;
     use crate::{
-        GrantRoles, ResolvePermissionsAction,
+        GrantRoles, ManageRoles,
+        permit::Actor,
         repository::MockRolesRepository,
         testing::{TestAccount, VIEW_REPORTS, allow_role_grants, mock_roles_app, roles_app},
     };
@@ -44,7 +44,8 @@ mod tests {
     /// A mocked request grant still requires a real grant in the protected transaction.
     #[laravel::test(app = mock_roles_app)]
     async fn mocked_request_permissions_still_require_a_database_grant(app: Application) -> laravel::Result<()> {
-        let actor_id = TestAccount::new().id;
+        let account = TestAccount::new();
+        let actor_id = account.id;
 
         let mut repository = MockRolesRepository::new();
 
@@ -52,30 +53,27 @@ mod tests {
             .expect_permissions()
             .withf(move |_, id| *id == actor_id)
             .once()
-            .return_once(|_, _| Ok(vec![VIEW_REPORTS]));
+            .return_once(|_, _| Ok(vec![ManageRoles::PERMISSION]));
 
         app.swap(ResolvePermissionsAction { repository });
 
-        let action = app.resolve::<ResolvePermissionsAction<MockRolesRepository>>().await;
+        Actor::<_, MockRolesRepository>::in_request(account, async |actor| {
+            let permit = actor.permit::<ManageRoles>(()).await?;
+            let mut tx = db::begin().await?;
 
-        assert_eq!(
-            db::transaction(async |tx| action.execute(tx, actor_id).await).await?,
-            [VIEW_REPORTS]
-        );
+            let denied = Some(StatusCode::FORBIDDEN);
+            assert_eq!(permit.require_in(&mut tx).await.err().map(|e| e.status()), denied);
+            assert_eq!(permit.lock_in(&mut tx).await.err().map(|e| e.status()), denied);
 
-        let mut tx = db::begin().await?;
-
-        let denied = VIEW_REPORTS.require_in(&mut tx, actor_id).await;
-
-        assert_eq!(denied.err().map(|e| e.status()), Some(StatusCode::FORBIDDEN));
-        assert!(!VIEW_REPORTS.lock_in(&mut tx, actor_id).await?);
-
-        Ok(())
+            tx.rollback().await
+        })
+        .await
     }
 
     /// A permission check sees grants and revocations in the caller's uncommitted transaction.
     #[laravel::test(app = roles_app)]
-    async fn transactional_permission_checks_use_the_callers_transaction(_app: Application) -> laravel::Result<()> {
+    async fn transactional_permission_checks_use_the_callers_transaction(app: Application) -> laravel::Result<()> {
+        let action = app.resolve::<ResolvePermissionsAction>().await;
         let mut tx = db::default_connection()?.outside_transaction().begin().await?;
 
         let account = tx
@@ -92,8 +90,7 @@ mod tests {
             })
             .await?;
 
-        let permission = GrantRoles::PERMISSION;
-        permission.require_in(&mut tx, account.id).await?;
+        assert_eq!(action.execute(&mut tx, account.id).await?, [GrantRoles::PERMISSION]);
 
         tx.scope(async |_| {
             db::table("user_roles")
@@ -105,9 +102,7 @@ mod tests {
         })
         .await?;
 
-        let denied = permission.require_in(&mut tx, account.id).await;
-
-        assert_eq!(denied.err().map(|e| e.status()), Some(StatusCode::FORBIDDEN));
+        assert_eq!(action.execute(&mut tx, account.id).await?, []);
 
         tx.rollback().await
     }
@@ -118,11 +113,9 @@ mod tests {
         let account = TestAccount::persist().await?;
 
         let action = app.resolve::<ResolvePermissionsAction>().await;
+        let stored_permissions = || db::transaction(async |tx| action.execute(tx, account.id).await);
 
-        assert_eq!(
-            db::transaction(async |tx| action.execute(tx, account.id).await).await?,
-            []
-        );
+        assert_eq!(stored_permissions().await?, []);
 
         app.get("/api/permission-check")
             .acting_as(&account)
@@ -137,6 +130,8 @@ mod tests {
                 .await?;
         }
 
+        assert_eq!(stored_permissions().await?, []);
+
         db::table("permissions")
             .insert(db::values! { key: VIEW_REPORTS.key() })
             .await?;
@@ -147,19 +142,13 @@ mod tests {
                 .await?;
         }
 
-        assert_eq!(
-            db::transaction(async |tx| action.execute(tx, account.id).await).await?,
-            [VIEW_REPORTS, GrantRoles::PERMISSION]
-        );
+        assert_eq!(stored_permissions().await?, [VIEW_REPORTS, GrantRoles::PERMISSION]);
 
         db::table("role_permissions")
             .insert(db::values! { role: "auditors", permission: "roles.grant" })
             .await?;
 
-        assert_eq!(
-            db::transaction(async |tx| action.execute(tx, account.id).await).await?,
-            [VIEW_REPORTS, GrantRoles::PERMISSION]
-        );
+        assert_eq!(stored_permissions().await?, [VIEW_REPORTS, GrantRoles::PERMISSION]);
 
         app.get("/api/permission-check").acting_as(&account).await.assert_ok();
 
@@ -170,6 +159,11 @@ mod tests {
         db::table("role_permissions")
             .insert(db::values! { role: "operators", permission: "unrecognized" })
             .await?;
+
+        assert!(
+            stored_permissions().await.is_err(),
+            "an unknown key must fail the whole lookup"
+        );
 
         app.get("/api/permission-check")
             .acting_as(&account)

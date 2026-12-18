@@ -16,7 +16,8 @@ impl Permissions {
     /// `GET /api/permissions` returns `200` with a sorted JSON array of permission keys.
     ///
     /// Requires `roles.manage` on the account and, for bearer requests, in the token's scopes.
-    /// The installed packages declare which keys can be selected when creating or editing a role.
+    /// The catalog lists all keys available when creating or editing a role.
+    /// It includes keys the caller cannot exercise with their own roles or token.
     /// The workspace application declares these keys.
     ///
     /// ```json

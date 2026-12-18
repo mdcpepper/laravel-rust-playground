@@ -30,12 +30,20 @@ async fn cli_token_lists_users_without_a_session(app: Application) -> laravel::R
         .assert_ok()
         .assert_header_missing("set-cookie");
 
-    app.post("/api/invitations")
-        .header("authorization", format!("Bearer {token}"))
-        .header("sec-fetch-site", "cross-site")
-        .json(json!({}))
-        .await
-        .assert_forbidden();
+    for body in [
+        json!({}),
+        json!({ "name": "Recipient", "email": "recipient@example.test" }),
+    ] {
+        app.post("/api/invitations")
+            .header("authorization", format!("Bearer {token}"))
+            .header("sec-fetch-site", "cross-site")
+            .json(body)
+            .await
+            .assert_forbidden();
+    }
+
+    app.assert_database_count("users", 1).await;
+    app.assert_database_empty("invitations").await;
 
     app.get("/api/users")
         .with_cookies_from(&issued)

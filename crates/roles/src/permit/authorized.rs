@@ -107,7 +107,8 @@ mod tests {
     use laravel::testing::prelude::*;
 
     use crate::{
-        GrantRoles, ResolvePermissionsAction,
+        GrantRoles,
+        permit::ResolvePermissionsAction,
         repository::MockRolesRepository,
         testing::{OtherAccount, TestAccount, management_account, mock_roles_app, roles_app},
     };

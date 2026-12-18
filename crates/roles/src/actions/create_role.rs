@@ -38,9 +38,10 @@ mod tests {
     use laravel::{db, http::StatusCode, routing::Params, testing::prelude::*, validation::Sometimes::Present};
 
     use crate::{
-        ActingUser, EditRole, GrantRoles, ManageRoles, ResolvePermissionsAction, RoleKey,
+        ActingUser, EditRole, GrantRoles, ManageRoles, RoleKey,
         actions::{CreateRoleAction, EditRoleAction},
         data::{RoleChanges, RoleDefinition},
+        permit::ResolvePermissionsAction,
         repository::MockRolesRepository,
         testing::{TestAccount, management_account, roles_app},
     };
@@ -201,12 +202,9 @@ mod tests {
             app.assert_database_has("user_roles", json!({"user_id":account.id,"role":"reviewers"}))
                 .await;
 
-            let permissions = app.resolve::<ResolvePermissionsAction>().await;
-
-            assert_eq!(
-                db::transaction(async |tx| permissions.execute(tx, account.id).await).await?,
-                [GrantRoles::PERMISSION]
-            );
+            let permissions = actor.permissions().await?;
+            assert!(permissions.has(GrantRoles::PERMISSION));
+            assert!(!permissions.has(ManageRoles::PERMISSION));
 
             Ok(())
         })

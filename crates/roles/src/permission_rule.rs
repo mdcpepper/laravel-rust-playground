@@ -13,6 +13,29 @@ use vstd::prelude::*;
 verus! {
 
 /// A stable permission key declared by the package that authorizes the operation.
+///
+/// A key names an ability. An account ID alone cannot establish which
+/// credential is acting. For a read, use [`Permit::require_in`](crate::Permit::require_in)
+/// on the [authenticated actor's permit](crate::ActingUser).
+///
+/// ```compile_fail,E0599
+/// # use laravel::{db::Transaction, str::Ulid};
+/// # use roles::ManageRoles;
+/// async fn read(tx: &mut Transaction<'_>, id: Ulid) {
+///     let _ = ManageRoles::PERMISSION.require_in(tx, id).await;
+/// }
+/// ```
+///
+/// For a write, [`Permit::lock_in`](crate::Permit::lock_in) locks the grants
+/// that support the action within the credential's scopes.
+///
+/// ```compile_fail,E0599
+/// # use laravel::{db::Transaction, str::Ulid};
+/// # use roles::ManageRoles;
+/// async fn write(tx: &mut Transaction<'_>, id: Ulid) {
+///     let _ = ManageRoles::PERMISSION.lock_in(tx, id).await;
+/// }
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Permission(&'static str);
 

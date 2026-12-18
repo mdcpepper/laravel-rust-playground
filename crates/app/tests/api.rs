@@ -388,24 +388,23 @@ async fn api_preflights_have_zero_max_age(app: Application) {
         .assert_header("access-control-max-age", "0");
 }
 
-/// Holding a directory grant must allow listing and promptly deny an invitation lock.
+/// Directory readers can list accounts but cannot reserve one for an invitee.
 #[laravel::test]
-async fn a_user_listing_grant_cannot_lock_invitation_authority(_app: Application) -> laravel::Result<()> {
+async fn a_directory_reader_can_list_users_but_cannot_invite(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
 
     assign_role(&user, "readers", &[ListUsers::PERMISSION]).await?;
 
-    let mut tx = db::begin().await?;
+    app.get(route!(Users::index)?).acting_as(&user).await.assert_ok();
 
-    assert!(ListUsers::PERMISSION.lock_in(&mut tx, user.id).await?);
+    app.post("/api/invitations")
+        .acting_as(&user)
+        .json(json!({ "name": "Recipient", "email": "recipient@example.test" }))
+        .await
+        .assert_forbidden();
 
-    let can_invite = tokio::time::timeout(
-        std::time::Duration::from_secs(5),
-        InviteUsers::PERMISSION.lock_in(&mut tx, user.id),
-    )
-    .await??;
+    app.assert_database_count("users", 1).await;
+    app.assert_database_empty("invitations").await;
 
-    assert!(!can_invite);
-
-    tx.rollback().await
+    Ok(())
 }

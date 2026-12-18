@@ -26,6 +26,11 @@ impl Permission {
 /// Providers register keys in configuration and package migrations install
 /// them in PostgreSQL. A stored grant for an undeclared key causes permission
 /// resolution to fail.
+///
+/// Catalog membership only means a key is available for role definitions.
+/// For the [effective permissions](crate::UserPermissions) of the current
+/// request, call `permissions().await?` on an [`ActingUser`](crate::ActingUser).
+/// A protected operation requires its own [permit](crate::Permit).
 #[derive(Clone, Debug)]
 pub struct PermissionCatalog(BTreeSet<&'static str>);
 
@@ -53,7 +58,7 @@ impl PermissionCatalog {
         Ok(keys)
     }
 
-    /// Looks up a stored grant among the declarations known to this host.
+    /// Resolves a stored key to a declaration without reading any account's assignments.
     ///
     /// # Errors
     ///

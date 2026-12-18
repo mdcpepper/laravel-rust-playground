@@ -17,6 +17,7 @@
 mod api_credentials;
 mod authorized;
 mod requirement;
+mod resolve_permissions;
 #[cfg(test)]
 pub(crate) mod testing;
 mod transaction;
@@ -26,6 +27,7 @@ pub use api_credentials::{BearerLookup, BearerProvider, api_credentials, browser
 pub use authorized::Authorized;
 pub(crate) use authorized::AuthorizedUser;
 pub use requirement::{And, Or, PermissionKey, PermissionRequirement};
+pub(crate) use resolve_permissions::ResolvePermissionsAction;
 pub use transaction::{ReadPermit, TransactionPermit, WritePermit};
 
 use kernel::database::postgres_transaction;
@@ -40,7 +42,7 @@ use laravel::{
 use tokio::sync::OnceCell;
 
 use crate::{
-    Permission, PermissionRule, ResolvePermissionsAction, RolePolicy,
+    Permission, PermissionRule, RolePolicy,
     repository::{DatabaseRolesRepository, RolesRepository},
 };
 
@@ -531,6 +533,34 @@ impl Authorizable for UserPermissions {}
 /// account verified by [`api_credentials`](crate::api_credentials()). Both
 /// return `403` if the middleware is missing or the account type differs.
 /// Replacing Laravel's public user cannot change the verified actor.
+///
+/// A stored role assignment tells you what the account holds. The request
+/// can use only the grants allowed by its credential. For example, a token
+/// scoped to `users.list` cannot inspect roles even when its owner holds
+/// `roles.manage`. Use `actor.permissions().await?` for a snapshot of the
+/// effective permissions. For a protected read, request a permit and
+/// recheck it in the transaction that reads the data.
+///
+/// ```no_run
+/// use laravel::{auth::Authenticatable, db::Transaction, str::Ulid};
+/// use roles::{ActingUser, ManageRoles, ReadPermit};
+///
+/// async fn checked_manager<U: Authenticatable<Id = Ulid>>(
+///     actor: &ActingUser<U>,
+///     tx: &mut Transaction<'_>,
+/// ) -> laravel::Result<Ulid> {
+///     let permit = actor.permit::<ManageRoles>(()).await?;
+///     let read = ReadPermit::check(&permit, tx).await?;
+///     let (_, manager) = read.into_parts()?;
+///     Ok(manager.actor_id)
+/// }
+/// ```
+///
+/// The lookup that reads all of an account's grants stays internal.
+///
+/// ```compile_fail,E0432
+/// use roles::ResolvePermissionsAction;
+/// ```
 ///
 /// The actor constructor is private, even to handlers in the roles crate.
 ///

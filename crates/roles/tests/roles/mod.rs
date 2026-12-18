@@ -6,7 +6,7 @@ mod support;
 
 use laravel::{db, testing::prelude::*};
 
-use roles::{GrantRoles, PermissionCatalog, ResolvePermissionsAction, RolesServiceProvider};
+use roles::{GrantRoles, PermissionCatalog, RolesServiceProvider};
 use support::{TestAccount, allow_role_grants};
 
 /// Runs endpoint tests with roles chosen by the test host.
@@ -702,11 +702,19 @@ async fn a_custom_role_with_grant_permission_can_assign_roles(app: Application) 
         app.assert_database_has("user_roles", assignment).await;
     }
 
-    let lookup = app.resolve::<ResolvePermissionsAction>().await;
-    let permissions = db::transaction(async |tx| lookup.execute(tx, target.id).await).await?;
+    app.get("/api/roles/grantable")
+        .acting_as(&target)
+        .await
+        .assert_forbidden();
 
-    assert!(permissions.is_empty(), "none of the assigned roles can grant roles");
+    app.post(format!("/api/users/{}/roles", actor.id))
+        .acting_as(&target)
+        .json(json!({ "role": "reviewers" }))
+        .await
+        .assert_forbidden();
 
+    app.assert_database_missing("user_roles", json!({ "user_id": actor.id, "role": "reviewers" }))
+        .await;
     app.assert_database_count("user_roles", 4).await;
 
     Ok(())

@@ -170,10 +170,15 @@ fn snapshot_rows(graph: &BTreeMap<RoleKey, Powers>) -> Vec<RolePowers<'_>> {
 }
 
 /// Holds the transaction and exact assignments approved for an activating invitation.
-/// The account host exposes the locked pending invitation only to the transaction
-/// that validated its code, recipient and original address.
 ///
-/// The writer takes no caller-supplied recipient or roles.
+/// A guest accepts an invitation with a single-use code. The host exposes
+/// the locked invitation through `activating_role_invitations` only to the
+/// transaction that validated the code, recipient and original address.
+/// [`Self::lock`] checks the stored inviter's current grants in that transaction.
+/// Neither account needs to sign in for this check.
+///
+/// [`Self::assign`] takes the recipient and roles from the invitation.
+/// The caller cannot redirect the assignment to another account.
 ///
 /// ```compile_fail,E0061
 /// # use roles::InvitationGrantPermit;

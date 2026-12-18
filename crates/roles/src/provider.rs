@@ -14,11 +14,11 @@ use crate::{
     GrantRoles, ManageRoles,
     actions::{
         BootstrapRoleAction, CreateRoleAction, EditRoleAction, GrantRoleAction, ListGrantableRolesAction,
-        ListRolesAction, ResolvePermissionsAction, RevokeRoleAction,
+        ListRolesAction, RevokeRoleAction,
     },
     api_credentials,
     http::handlers::{GrantableRoles, Permissions, RoleAssignments, RoleGrants, Roles},
-    permit::register_request_scope,
+    permit::{ResolvePermissionsAction, register_request_scope},
     repository::{DatabaseRolesRepository, RolesRepository},
 };
 

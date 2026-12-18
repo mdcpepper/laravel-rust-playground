@@ -1,38 +1,9 @@
-//! Effective permissions and row locks supporting protected writes.
+//! Stored role grants and transaction checks for protected operations.
 
 use kernel::database::postgres_transaction;
 use laravel::{db::Transaction, str::Ulid};
 
 use crate::{Permission, PermissionCatalog, PermissionRule};
-
-impl Permission {
-    /// Requires the account to hold this permission in the caller's transaction.
-    ///
-    /// Reads PostgreSQL even when the caller uses mock storage. The grant stays
-    /// unlocked, so a read already in progress can finish after revocation.
-    /// This account lookup does not check a request or token scopes. For a
-    /// protected read use [`Permit::require_in`](crate::Permit::require_in).
-    ///
-    /// # Errors
-    ///
-    /// Returns 403 for a missing permission. Storage and catalog errors propagate.
-    pub async fn require_in(self, tx: &mut Transaction<'_>, actor_id: Ulid) -> laravel::Result<()> {
-        PermissionRule::Key(self).require_in(tx, actor_id, None).await
-    }
-
-    /// Locks one supporting assignment and permission mapping until the caller's transaction ends.
-    ///
-    /// Returns `false` if the account has no such grant. This account lookup
-    /// does not check a request or token scopes. For a protected write use
-    /// [`Permit::lock_in`](crate::Permit::lock_in) on the same transaction.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error if the grant cannot be locked.
-    pub async fn lock_in(self, tx: &mut Transaction<'_>, actor_id: Ulid) -> laravel::Result<bool> {
-        lock(postgres_transaction(tx)?, actor_id, self).await
-    }
-}
 
 impl PermissionRule {
     /// Checks the full rule against the permissions from one database statement.
@@ -135,6 +106,10 @@ fn decode_permissions(keys: &[String]) -> laravel::Result<Vec<Permission>> {
 
 /// Locks one supporting assignment and permission mapping until this transaction ends.
 ///
+/// Returns `false` when the grant is absent. A request permit first checks
+/// the credential's scope. Guest activation instead checks the stored
+/// inviter in the transaction that validated the invitation.
+///
 /// # Errors
 ///
 /// Returns a storage error if the grant cannot be checked.
@@ -171,4 +146,32 @@ pub(super) async fn lock(tx: &mut Transaction<'_>, actor_id: Ulid, permission: P
 /// Propagates a failed permission lookup.
 async fn account_keys(tx: &mut Transaction<'_>, actor: Ulid) -> laravel::Result<Vec<String>> {
     kernel::query_file!(tx, "database/queries/account_permissions.sql", actor.to_string(); select_as<String>).await
+}
+
+/// PostgreSQL grant locking and termination of the retry loop.
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use laravel::{db, testing::prelude::*};
+
+    use super::lock;
+    use crate::{
+        GrantRoles, ManageRoles,
+        testing::{management_account, roles_app},
+    };
+
+    /// An unrelated grant must not keep the retry loop alive after a missed lock.
+    #[laravel::test(app = roles_app)]
+    async fn locking_a_missing_grant_stops_even_when_another_is_held(_app: Application) -> laravel::Result<()> {
+        let manager = management_account().await?;
+        let mut tx = db::begin().await?;
+
+        assert!(lock(&mut tx, manager.id, ManageRoles::PERMISSION).await?);
+
+        let missing = lock(&mut tx, manager.id, GrantRoles::PERMISSION);
+        assert!(!tokio::time::timeout(Duration::from_secs(5), missing).await??);
+
+        tx.rollback().await
+    }
 }

@@ -182,7 +182,7 @@ mod tests {
             .once()
             .return_once(|_, _| Ok(vec![crate::GrantRoles::PERMISSION]));
 
-        app.swap(crate::ResolvePermissionsAction {
+        app.swap(crate::permit::ResolvePermissionsAction {
             repository: permissions,
         });
 

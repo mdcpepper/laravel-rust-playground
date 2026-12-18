@@ -5,9 +5,11 @@
 //! [invitation cancellation](users::CancelInvitation) from the verified
 //! session or bearer token to the database write.
 //!
-//! Browse the [role and permission handlers](../roles/http/handlers/index.html)
-//! and [account and invitation handlers](../users/http/handlers/index.html)
-//! in the workspace documentation.
+//! The [permission catalog](roles::PermissionCatalog) lists the keys available
+//! for role definitions. The [acting user](roles::ActingUser) example shows
+//! which grants a request can exercise and how to check a permit in a transaction.
+//! See the [account and invitation handlers](users::http::handlers) for the
+//! routes that use those checks.
 //!
 //! See the [console guide](console) to bootstrap or recover role management
 //! and schedule invitation delivery.

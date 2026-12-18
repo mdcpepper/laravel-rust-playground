@@ -159,8 +159,7 @@ mod tests {
     use laravel::{http::StatusCode, routing::Params, testing::prelude::*};
 
     use crate::{
-        ResolvePermissionsAction,
-        permit::Actor,
+        permit::{Actor, ResolvePermissionsAction},
         repository::MockRolesRepository,
         testing::{TestAccount, VIEW_REPORTS, mock_roles_app},
     };

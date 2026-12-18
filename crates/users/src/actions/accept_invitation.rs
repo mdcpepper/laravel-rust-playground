@@ -8,7 +8,11 @@ use crate::{
     repository::{DatabaseInvitationRepository, InvitationRepository},
 };
 
-/// Accepts an invitation through the selected invitation repository.
+/// Activates a pending account for a guest who presents the invitation code.
+///
+/// The invitation identifies the original inviter. The activation transaction
+/// [checks that account's current grants](roles::InvitationGrantPermit::lock)
+/// without signing in as the inviter or requiring a session from the recipient.
 #[derive(Debug, Default)]
 pub struct AcceptInvitationAction<I = DatabaseInvitationRepository> {
     /// Storage for pending invitations.
@@ -21,7 +25,9 @@ impl<I: InvitationRepository> AcceptInvitationAction<I> {
     ///
     /// # Errors
     ///
-    /// Returns a token field error for an unusable code or lost grant authority, or a storage error.
+    /// Returns a token field error for an unusable code, lost grant authority
+    /// or expanded role powers. Storage errors propagate. The caller must
+    /// roll back on any error to discard assignments staged before activation.
     pub async fn execute(
         &self,
         tx: &mut Transaction<'_>,
