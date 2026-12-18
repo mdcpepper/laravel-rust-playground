@@ -14,7 +14,7 @@ setup-data-access:
     cargo install --locked --version 6.7.0 cargo-dylint dylint-link
     cd tools/data-access-lint && rustup toolchain install --no-self-update
 
-# Check module registration and lint direct data access in the production targets.
+# Check module registration and lint direct and indirect database access in production.
 check-data-access:
     cargo run --locked -p check-data-access
     SQLX_OFFLINE=true cargo dylint --path tools/data-access-lint --fail-on-no-libraries --no-deps -p app -p roles -p users -- --locked --lib --bins

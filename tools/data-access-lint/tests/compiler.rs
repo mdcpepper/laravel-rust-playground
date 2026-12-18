@@ -60,6 +60,21 @@ fn protected_data_access() -> io::Result<()> {
             "Executor::execute",
             "Executor::fetch_many",
             "Statement::query",
+            "sqlx::raw_sql",
+            "RawSql::execute",
+            "sqlx::raw_sql",
+            "RawSql::execute",
+            "User::query",
+            "Builder::increment",
+            "Builder::decrement",
+            "Builder::paginate",
+            "RawSql::fetch_all",
+            "Query::execute",
+            "Map::fetch_one",
+            "QueryAs::fetch",
+            "QueryScalar::fetch_optional",
+            "report returning RawSql",
+            "count_query returning QueryScalar",
             "sqlx::query",
             "laravel::db::raw!",
             "laravel::db::query!",
@@ -73,16 +88,26 @@ fn protected_data_access() -> io::Result<()> {
         ],
         &[
             "handler.rs:",
+            "src/repository/mod.rs:",
             "acceptance.rs:",
             "export.rs:",
             "src/database/migrations/mod.rs:",
             "src/database/seeders/mod.rs:",
+            "return domain data",
         ],
     );
     assert_violations(
         compile(&["-p", "roles", "--lib", "--features", "violations"])?,
-        &["laravel::db::table"],
-        &["lib.rs:"],
+        &[
+            "laravel::db::table",
+            "assignments returning Builder",
+            "role_count returning Query",
+            "Builder::delete",
+            "Builder::count",
+            "Query::scalar",
+            "Query::cursor",
+        ],
+        &["lib.rs:", "src/repository/postgres/mod.rs:", "return domain data"],
     );
     assert_violations(
         compile(&["-p", "users", "--bin", "users", "--features", "bin-bypass"])?,
@@ -114,12 +139,12 @@ fn copy_fixtures(source: &Path, destination: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Each direct operation should produce one diagnostic at its source with a remedy.
+/// Each prohibited operation should produce one diagnostic at its source with a remedy.
 ///
 /// # Panics
 ///
 /// Panics on an unexpected exit status, operation, source location or missing remedy.
-fn assert_violations(output: Output, expected: &[&str], files: &[&str]) {
+fn assert_violations(output: Output, expected: &[&str], details: &[&str]) {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success(), "direct access allowed\n{stderr}");
     let mut actual: Vec<_> = stderr
@@ -130,8 +155,8 @@ fn assert_violations(output: Output, expected: &[&str], files: &[&str]) {
     actual.sort_unstable();
     expected.sort_unstable();
     assert_eq!(actual, expected, "{stderr}");
-    for file in files {
-        assert!(stderr.contains(file), "missing {file} in {stderr}");
+    for detail in details {
+        assert!(stderr.contains(detail), "missing {detail} in {stderr}");
     }
     assert!(
         stderr.contains("ListUsersAction") && stderr.contains("GrantRoleAction"),

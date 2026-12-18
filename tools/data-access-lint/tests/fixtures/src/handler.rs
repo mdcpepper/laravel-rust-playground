@@ -1,8 +1,14 @@
-//! Direct database calls surrounding test-only fixtures.
+//! Direct and indirect database access alongside approved application code.
 
 use crate::facade::*;
 #[cfg(feature = "violations")]
 use crate::repository::User as Account;
+#[cfg(feature = "violations")]
+use sqlx::{
+    Postgres,
+    postgres::PgArguments,
+    query::{Query, QueryAs, QueryScalar},
+};
 
 /// Attempt unrestricted access through the model and a local transaction.
 #[cfg(feature = "violations")]
@@ -42,9 +48,58 @@ pub fn grant(backend: &sqlx::PgPool, statement: &'static str, prepared: sqlx::po
     let _ = prepared.query();
 }
 
+/// Indirect calls can erase the identity of a storage function.
+///
+/// # Errors
+///
+/// Propagates errors executing the queries.
+#[cfg(feature = "violations")]
+pub async fn indirect(pool: &sqlx::PgPool) -> sqlx::Result<()> {
+    let build: fn(&'static str) -> sqlx::RawSql = sqlx::raw_sql;
+    build("SELECT 1").execute(pool).await?;
+    let query = Some("SELECT 1").map(sqlx::raw_sql);
+    if let Some(query) = query {
+        query.execute(pool).await?;
+    }
+    let _ = &Account::query;
+    Ok(())
+}
+
+/// A model builder can start reads and writes without a visible constructor.
+#[cfg(feature = "violations")]
+pub fn use_builder(builder: laravel::db::Builder<crate::repository::DirectoryRecord>) {
+    use crate::repository::DirectoryRecord;
+
+    let _ = builder.increment(DirectoryRecord::id, 1);
+    let _ = builder.decrement(DirectoryRecord::id, 1);
+    let _ = builder.limit(10).paginate(5);
+}
+
+/// Run queries built elsewhere, including a query leaked by a repository.
+///
+/// # Errors
+///
+/// Propagates errors executing the queries.
+#[cfg(feature = "violations")]
+pub async fn consume(
+    pool: &sqlx::PgPool,
+    query: Query<'_, Postgres, PgArguments>,
+    mapped: Query<'_, Postgres, PgArguments>,
+    rows: QueryAs<'_, Postgres, (i64,), PgArguments>,
+    scalar: QueryScalar<'_, Postgres, i64, PgArguments>,
+) -> sqlx::Result<()> {
+    crate::repository::report().fetch_all(pool).await?;
+    let _ = crate::repository::DirectoryRecord::count_query().await?;
+    query.bind(1_i64).execute(pool).await?;
+    mapped.map(|_| ()).fetch_one(pool).await?;
+    let _ = QueryAs::fetch(rows, pool);
+    scalar.fetch_optional(pool).await?;
+    Ok(())
+}
+
 /// Observe generated calls at the original invocation sites.
 #[cfg(feature = "violations")]
-pub fn expand(mut person: crate::repository::User) {
+pub fn expand(mut person: crate::repository::User, pool: &sqlx::PgPool) {
     use laravel::model::update as rename;
     use sqlx::query_file as run;
 
@@ -55,13 +110,13 @@ pub fn expand(mut person: crate::repository::User) {
         };
     }
 
-    let _ = export!();
+    let _ = export!().bind(1_i64).fetch_all(pool);
     let _ = raw!("name");
     let _ = query!("DELETE FROM user_roles");
     let _ = rename!(person {
         name: "New".to_string()
     });
-    let _ = run!("../../crates/roles/database/queries/rename_role.sql", "staff", "Staff");
+    let _ = run!("../../crates/roles/database/queries/rename_role.sql", "staff", "Staff").execute(pool);
 }
 
 /// The same type name as the account model, with no storage operations.
@@ -100,6 +155,8 @@ pub async fn list(user: Action, uri: laravel::axum::http::Uri) -> laravel::Resul
     user.delete();
 
     User::query();
+    let _ = &User::query;
+    let _ = Some(&user).map(Action::delete);
 
     let _ = uri.query();
 

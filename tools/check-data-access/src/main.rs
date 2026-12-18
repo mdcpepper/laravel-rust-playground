@@ -6,9 +6,9 @@
 //! 1. This binary rejects unregistered Rust files in the `src` trees of app, roles and
 //!    users. Register a new file with a `mod` declaration reachable from a library or
 //!    binary root. Even a test fixture needs a declaration, usually under `#[cfg(test)]`.
-//! 2. Dylint runs on the production libraries and binaries. Rust resolves calls after
-//!    macro expansion, including imported aliases, re-exports and methods. A handler
-//!    may open a transaction and pass it with the permit to the
+//! 2. Dylint checks production libraries and binaries after macro expansion. It uses
+//!    Rust's resolved definitions and types, including aliases and re-exports.
+//!    A handler may open a transaction and pass it with the permit to the
 //!    [directory action](../users/struct.ListUsersAction.html) or the
 //!    [role grant action](../roles/struct.GrantRoleAction.html).
 //!
@@ -19,6 +19,23 @@
 //! and `activate` to lock and activate the pending account in the same transaction as
 //! its role grants. Package migrations and seeders may issue setup queries. Test-only
 //! fixtures stay outside the production build.
+//!
+//! ## Indirect access
+//!
+//! Outside trusted storage, the lint flags references to known database functions
+//! even when another function will call them later. For example, it flags the use
+//! of `sqlx::raw_sql` in a function pointer assignment or as an `Option::map` callback.
+//!
+//! Keep executable Laravel and `SQLx` queries inside the repository. The lint checks
+//! the return types of functions and methods declared visible outside the repository.
+//! For example, a public function returning `sqlx::RawSql` or `laravel::db::Builder`
+//! would let a handler decide how to use the query. The lint also flags execution
+//! methods such as `RawSql::fetch_all` and `Builder::delete` in the handler, even
+//! if the query came from a dependency.
+//!
+//! Return a domain result such as a [page of users](../users/struct.UsersPage.html).
+//! The page streams approved rows using the caller's transaction without exposing
+//! the underlying query.
 //!
 //! ## Running the checks
 //!
@@ -36,9 +53,10 @@
 //! `#[path]` attributes. It reads declarations in all configurations. Use ordinary
 //! modules for source files under `src` since generated declarations and `include!`
 //! are invisible to this step. Only code compiled in the selected configuration reaches
-//! the lint. Calls through function pointers, other database clients and code in
-//! dependencies can still reach storage. Review the authorization decision and
-//! database privileges separately.
+//! the lint. A function pointer supplied by a dependency may arrive without a
+//! visible reference to the original function. Review callbacks with unknown
+//! targets, custom wrappers that hide queries and other database clients. Reviewers also
+//! need to verify the authorization decision and database privileges.
 
 use std::{
     collections::{BTreeMap, HashSet},

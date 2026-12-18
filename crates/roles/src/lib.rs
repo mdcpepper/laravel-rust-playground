@@ -82,13 +82,15 @@
 //!
 //! Run [`just check-data-access`](../check_data_access/index.html) from the
 //! workspace root. CI runs it on pushes and pull requests. It flags files
-//! missing from the module tree. Dylint then checks the functions and methods
-//! Rust resolves in production code, including calls expanded from macros.
+//! missing from the module tree. Dylint checks database calls, including calls
+//! expanded from macros. It also flags [indirect access](../check_data_access/index.html#indirect-access)
+//! such as passing a query constructor as a callback or running a query
+//! object returned by a repository.
 //!
 //! In review, follow each entry point to the read or write. Check that the
 //! permission covers the intended operation and that the transaction verifies
-//! the actor, credential and target. Review indirect calls and database
-//! privileges separately. A passing lint cannot establish those facts.
+//! the actor, credential and target. Trace callbacks whose targets are
+//! unknown to the lint and check the database account's privileges.
 
 #![cfg_attr(not(test), deny(clippy::missing_errors_doc, clippy::missing_panics_doc))]
 

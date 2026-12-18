@@ -12,10 +12,12 @@
 //! The session and bearer guards use the same [identity](User). Its
 //! credentials support Laravel's session checks. Responses use [`UserData`]
 //! and explicit public resources. Rust visibility protects the typed API.
-//! The [data access check](../check_data_access/index.html) flags direct
-//! database calls outside reviewed persistence code. Reviewers still need
-//! to check the authorization decision behind each read or write and the
-//! privileges granted to the application's database account.
+//! [`ListUsersAction`] returns a [`UsersPage`] that streams approved rows on
+//! the caller's transaction. Returning an executable query would let the caller
+//! run it on another connection. The [data access check](../check_data_access/index.html#indirect-access)
+//! flags repository functions that expose executable Laravel or `SQLx` queries.
+//! Reviewers still need to verify the authorization decision and the database
+//! account's privileges.
 //!
 //! [Credential middleware](roles::api_credentials()) verifies the session or
 //! bearer token on each permit-protected route. For a read, [`ListUsers`]
