@@ -1,18 +1,20 @@
 //! Feature tests for listing users.
 
+#[path = "../../../tests/support/accounts.rs"]
+pub mod accounts;
 mod support;
 
-use laravel::{axum::http::Uri, db, http::StatusCode, prelude::route, stream::TryStreamExt, testing::prelude::*};
+use accounts::Account;
+use laravel::{
+    axum::http::Uri, db, http::StatusCode, prelude::route, str::Ulid, stream::TryStreamExt, testing::prelude::*,
+};
 #[path = "../../../tests/support/database_url.rs"]
 mod connection;
 use sqlx::{Connection, PgConnection};
 
 use support::{assign_new_role, domain_app, revocation_app, with_actor};
 
-use users::{
-    ListUsers, ListUsersAction, User, UserFactory,
-    http::handlers::{Users, sessions},
-};
+use users::{ListUsers, ListUsersAction, User, http::handlers::Users};
 
 /// A guest who tries to list users receives a 401 response without user data.
 #[laravel::test(app = domain_app)]
@@ -30,20 +32,33 @@ async fn guests_cannot_list_users(app: Application) -> laravel::Result<()> {
     Ok(())
 }
 
-/// A signed-in user with no role assignments cannot list users.
+/// A roleless session cannot list users until the account receives a directory role.
 #[laravel::test(app = domain_app)]
 async fn users_without_roles_cannot_list_users(app: Application) -> laravel::Result<()> {
-    let user = User::factory().create().await?;
+    let user = Account::verified().create().await?;
+    let login = user.sign_in(&app).await?;
 
     app.assert_database_missing("user_roles", json!({ "user_id": user.id }))
         .await;
 
     app.get(route!(Users::index)?)
-        .acting_as(&user)
+        .with_cookies_from(&login)
         .await
         .assert_forbidden()
         .assert_json_missing_path("data")
         .assert_json_missing_path("total");
+
+    assign_custom_reader(user.id, "auditor").await?;
+
+    app.get(route!(Users::index)?)
+        .with_cookies_from(&login)
+        .await
+        .assert_ok()
+        .assert_json_path("total", 1)
+        .assert_json_path(
+            "data",
+            json!([{ "id": user.id, "name": user.name, "email": user.email }]),
+        );
 
     Ok(())
 }
@@ -53,7 +68,7 @@ async fn users_without_roles_cannot_list_users(app: Application) -> laravel::Res
 async fn role_membership_alone_does_not_grant_users_list(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
 
-    assign_new_role(&user, "reviewers").await?;
+    assign_new_role(user.id, "reviewers").await?;
 
     app.get(route!(Users::index)?)
         .acting_as(&user)
@@ -74,7 +89,7 @@ async fn a_new_grant_allows_the_actor_to_list_users_in_the_same_request(app: App
         let denied = actor.permit::<ListUsers>(ListUsers { page: 2 }).await;
         assert_eq!(denied.err().map(|error| error.status()), Some(StatusCode::FORBIDDEN));
 
-        assign_custom_reader(actor.user(), "auditor").await?;
+        assign_custom_reader(actor.user().id, "auditor").await?;
 
         let permit = actor.permit::<ListUsers>(ListUsers { page: 2 }).await?;
         let list = app.resolve::<ListUsersAction>().await;
@@ -94,7 +109,7 @@ async fn a_new_grant_allows_the_actor_to_list_users_in_the_same_request(app: App
 async fn listing_rejects_an_overflowing_stored_id(app: Application) -> laravel::Result<()> {
     let reader = User::factory().create().await?;
 
-    assign_custom_reader(&reader, "auditor").await?;
+    assign_custom_reader(reader.id, "auditor").await?;
 
     let account = User::factory().create().await?;
 
@@ -115,11 +130,16 @@ async fn listing_rejects_an_overflowing_stored_id(app: Application) -> laravel::
 /// Reuses the session cookie from login to read two consecutive pages of users.
 #[laravel::test(app = domain_app)]
 async fn a_custom_role_with_users_list_can_read_consecutive_pages(app: Application) -> laravel::Result<()> {
-    let reader = User::factory().create().email("reader@example.com").await?;
+    let reader = Account::verified().email("reader@example.com").create().await?;
+    let mut accounts = Account::create_verified(15).await?;
 
-    assign_custom_reader(&reader, "night-auditor").await?;
+    assert!(reader.email_verified_at.is_some());
+    assert_eq!(Account::by_email("reader@example.com").await?, reader);
+    app.assert_database_empty("user_roles").await;
+    app.assert_database_empty("sessions").await;
 
-    let mut accounts = User::factory().count(15).create().await?;
+    assign_custom_reader(reader.id, "night-auditor").await?;
+    let login = reader.sign_in(&app).await?;
 
     accounts.push(reader);
     accounts.sort_by_key(|account| account.id);
@@ -130,13 +150,6 @@ async fn a_custom_role_with_users_list_can_read_consecutive_pages(app: Applicati
         .collect();
 
     let (first_page, second_page) = expected_users.split_at(15);
-
-    let login = app
-        .post(route!(sessions::store)?)
-        .json(json!({ "email": "reader@example.com", "password": UserFactory::PASSWORD }))
-        .await;
-
-    login.assert_no_content();
 
     app.get(route!(Users::index)?)
         .with_cookies_from(&login)
@@ -156,8 +169,8 @@ async fn a_custom_role_with_users_list_can_read_consecutive_pages(app: Applicati
 }
 
 /// Grants permission to list users through a newly created role.
-async fn assign_custom_reader(user: &User, role: &str) -> laravel::Result<()> {
-    assign_new_role(user, role).await?;
+async fn assign_custom_reader(user_id: Ulid, role: &str) -> laravel::Result<()> {
+    assign_new_role(user_id, role).await?;
 
     db::table("role_permissions")
         .insert(db::values! { role: role, permission: ListUsers::PERMISSION.key() })
@@ -171,7 +184,7 @@ async fn assign_custom_reader(user: &User, role: &str) -> laravel::Result<()> {
 async fn an_empty_page_stays_empty_after_an_insert(app: Application) -> laravel::Result<()> {
     let reader = User::factory().create().await?;
 
-    assign_custom_reader(&reader, "auditor").await?;
+    assign_custom_reader(reader.id, "auditor").await?;
 
     User::factory().count(14).create().await?;
 
@@ -209,7 +222,7 @@ async fn directory_authority_belongs_to_the_authenticated_request(app: Applicati
     let reader = User::factory().create().await?;
     let other = User::factory().create().await?;
 
-    assign_custom_reader(&reader, "auditor").await?;
+    assign_custom_reader(reader.id, "auditor").await?;
 
     let (mut reader_actor, mut permit) = with_actor(&app, &reader, async move |app, actor| {
         let list_users = app.resolve::<ListUsersAction>().await;
@@ -265,7 +278,7 @@ async fn directory_authority_belongs_to_the_authenticated_request(app: Applicati
 async fn an_unknown_permission_after_issuance_fails_the_list_users_read(app: Application) -> laravel::Result<()> {
     let reader = User::factory().create().await?;
 
-    assign_custom_reader(&reader, "auditor").await?;
+    assign_custom_reader(reader.id, "auditor").await?;
 
     with_actor(&app, &reader, async move |app, actor| {
         let permit = actor.permit::<ListUsers>(ListUsers { page: 1 }).await?;

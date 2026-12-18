@@ -1,5 +1,9 @@
 //! Public account registration through the application's API and session guard.
 
+#[path = "../../../tests/support/accounts.rs"]
+pub mod accounts;
+
+use accounts::Account;
 use laravel::{db, mail, prelude::*, testing::prelude::*};
 use users::{
     User, UserFactory,
@@ -71,14 +75,17 @@ async fn a_guest_registers_one_unverified_roleless_account(app: Application) -> 
 /// A session cookie identifies the caller before the registration body is validated.
 #[laravel::test(app = session_app)]
 async fn a_signed_in_caller_keeps_their_session_and_cannot_register(app: Application) -> laravel::Result<()> {
-    let user = User::factory().create().await?;
+    let email = " Reader@Example.test ";
+    let user = Account::unverified().email(email).create().await?;
+    let stored = Account::by_email(email).await?;
 
-    let login = app
-        .post(route!(sessions::store)?)
-        .json(json!({ "email": user.email, "password": UserFactory::PASSWORD }))
-        .await;
+    assert_eq!(stored.id, user.id);
+    assert_eq!(stored.email, email);
+    assert!(stored.email_verified_at.is_none());
+    assert!(stored.invitation_accepted_at.is_none());
+    app.assert_database_empty("user_roles").await;
 
-    login.assert_no_content();
+    let login = user.sign_in(&app).await?;
 
     let denied = app
         .post("/api/register")
@@ -86,14 +93,16 @@ async fn a_signed_in_caller_keeps_their_session_and_cannot_register(app: Applica
         .json(json!({}))
         .await;
 
-    denied.assert_forbidden().assert_authenticated_as(&user);
+    denied.assert_forbidden();
+    user.assert_authenticated(&denied);
 
-    app.get(route!(Users::index)?)
-        .with_cookies_from(&denied)
-        .await
-        .assert_authenticated_as(&user);
+    let listing = app.get(route!(Users::index)?).with_cookies_from(&denied).await;
+
+    listing.assert_forbidden();
+    user.assert_authenticated(&listing);
 
     app.assert_database_count("users", 1).await;
+    assert_eq!(Account::by_id(user.id).await?, stored);
 
     Ok(())
 }

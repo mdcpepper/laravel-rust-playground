@@ -4,6 +4,7 @@ use laravel::{
     Application,
     db::{self, values},
     foundation::ApplicationBuilder,
+    str::Ulid,
 };
 use roles::RolesServiceProvider;
 use users::{ListUsers, User, UsersServiceProvider, configure_session_auth};
@@ -63,11 +64,11 @@ fn configure() -> ApplicationBuilder {
 /// # Errors
 ///
 /// Returns a database error if creating or assigning the role fails.
-pub(super) async fn assign_new_role(user: &User, role: &str) -> laravel::Result<()> {
+pub(super) async fn assign_new_role(user_id: Ulid, role: &str) -> laravel::Result<()> {
     db::table("roles").insert(values! { key: role, name: role }).await?;
 
     db::table("user_roles")
-        .insert(values! { user_id: user.id, role: role })
+        .insert(values! { user_id: user_id, role: role })
         .await?;
 
     Ok(())
