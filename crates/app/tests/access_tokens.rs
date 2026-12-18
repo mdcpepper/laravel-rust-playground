@@ -1,40 +1,36 @@
 //! Scoped personal access tokens through the production API.
 
-#[path = "../../../tests/support/accounts.rs"]
-pub mod accounts;
+pub mod common;
 
-use ::roles::GrantRoles;
-use accounts::Account;
 use laravel::{
     db,
     prelude::route,
     str::Ulid,
     testing::{TestResponse, prelude::*},
 };
+use roles::GrantRoles;
+use test_accounts::{Account, PASSWORD};
 use users::{
     InviteUsers, ListUsers,
     http::handlers::{Users, sessions},
 };
 
-#[path = "support/roles.rs"]
-mod roles;
-
 /// Browser token collection exposed by the application's HTTP API.
 const PERSONAL_TOKENS: &str = "/api/tokens";
 
 /// The owner signs in from a CLI and uses the returned credential without cookies.
-#[laravel::test]
+#[laravel::test(app = common::create)]
 async fn cli_token_lists_users_without_a_session(app: Application) -> laravel::Result<()> {
     let owner = Account::verified().create().await?;
 
-    roles::assign_role(&owner, "readers", &[ListUsers::PERMISSION, InviteUsers::PERMISSION]).await?;
+    common::assign_role(&owner, "readers", &[ListUsers::PERMISSION, InviteUsers::PERMISSION]).await?;
 
     let issued = app
         .post("/api/credential-tokens")
         .header("sec-fetch-site", "cross-site")
         .json(json!({
             "email": owner.email.to_uppercase(),
-            "password": accounts::PASSWORD,
+            "password": PASSWORD,
             "scopes": ["users.list", "users.list"]
         }))
         .await;
@@ -97,12 +93,12 @@ async fn cli_token_lists_users_without_a_session(app: Application) -> laravel::R
 }
 
 /// A real session manages its own tokens, including while another token remains active.
-#[laravel::test]
+#[laravel::test(app = common::create)]
 async fn tokens_are_scoped_and_independently_revocable(app: Application) -> laravel::Result<()> {
     let owner = Account::verified().create().await?;
     let other = Account::verified().create().await?;
 
-    roles::assign_role(&owner, "readers", &[ListUsers::PERMISSION]).await?;
+    common::assign_role(&owner, "readers", &[ListUsers::PERMISSION]).await?;
 
     let login = owner.sign_in(&app).await?;
 
@@ -158,7 +154,7 @@ async fn tokens_are_scoped_and_independently_revocable(app: Application) -> lara
 
     let foreign = app
         .post("/api/credential-tokens")
-        .json(json!({"email":other.email,"password":accounts::PASSWORD,"scopes":["users.list"]}))
+        .json(json!({"email":other.email,"password":PASSWORD,"scopes":["users.list"]}))
         .await;
 
     foreign.assert_created();
@@ -225,7 +221,7 @@ async fn tokens_are_scoped_and_independently_revocable(app: Application) -> lara
 }
 
 /// Missing credentials and an invalid bearer header both prevent browser token writes.
-#[laravel::test]
+#[laravel::test(app = common::create)]
 async fn token_management_rejects_missing_or_invalid_credentials(app: Application) -> laravel::Result<()> {
     let owner = Account::verified().create().await?;
     let login = owner.sign_in(&app).await?;
@@ -261,7 +257,7 @@ async fn token_management_rejects_missing_or_invalid_credentials(app: Applicatio
 }
 
 /// A declared scope missing from PostgreSQL fails the write after input validation.
-#[laravel::test]
+#[laravel::test(app = common::create)]
 async fn a_failed_scope_insert_leaves_no_token_or_scopes(app: Application) -> laravel::Result<()> {
     let owner = Account::verified().create().await?;
 
@@ -336,7 +332,7 @@ async fn assert_reader_token(issued: &TestResponse, owner: &Account) -> laravel:
 }
 
 /// Browserless credential failures share the session error and throttle.
-#[laravel::test]
+#[laravel::test(app = common::create)]
 async fn cli_attempts_share_the_sign_in_limit(app: Application) -> laravel::Result<()> {
     let owner = Account::verified().create().await?;
 
@@ -346,20 +342,20 @@ async fn cli_attempts_share_the_sign_in_limit(app: Application) -> laravel::Resu
 
     let wrong = app
         .post(url)
-        .json(json!({"email":owner.email,"password":format!(" {}",accounts::PASSWORD),"scopes":[]}))
+        .json(json!({"email":owner.email,"password":format!(" {}",PASSWORD),"scopes":[]}))
         .await;
 
     wrong.assert_unprocessable().assert_invalid(&["email"]);
 
     let unknown = app
         .post(url)
-        .json(json!({"email":"unknown@example.test","password":accounts::PASSWORD,"scopes":[]}))
+        .json(json!({"email":"unknown@example.test","password":PASSWORD,"scopes":[]}))
         .await;
 
     assert_eq!(wrong.json(), unknown.json());
 
     app.post(url)
-        .json(json!({"email":owner.email,"password":accounts::PASSWORD,"scopes":["unknown"]}))
+        .json(json!({"email":owner.email,"password":PASSWORD,"scopes":["unknown"]}))
         .await
         .assert_unprocessable()
         .assert_invalid(&["scopes"]);
@@ -381,11 +377,11 @@ async fn cli_attempts_share_the_sign_in_limit(app: Application) -> laravel::Resu
 }
 
 /// Resending staged assignments needs the grant scope as well as invitation authority.
-#[laravel::test]
+#[laravel::test(app = common::create)]
 async fn role_bearing_resends_require_the_grant_scope(app: Application) -> laravel::Result<()> {
     let owner = Account::verified().create().await?;
 
-    roles::assign_role(&owner, "sponsors", &[InviteUsers::PERMISSION, GrantRoles::PERMISSION]).await?;
+    common::assign_role(&owner, "sponsors", &[InviteUsers::PERMISSION, GrantRoles::PERMISSION]).await?;
 
     db::table("roles")
         .insert(db::values! {key:"reader", name:"Reader"})
@@ -400,7 +396,7 @@ async fn role_bearing_resends_require_the_grant_scope(app: Application) -> larav
     for scopes in [json!(["users.invite"]), json!(["users.invite", "roles.grant"])] {
         let issued = app
             .post("/api/credential-tokens")
-            .json(json!({"email":owner.email,"password":accounts::PASSWORD,"scopes":scopes}))
+            .json(json!({"email":owner.email,"password":PASSWORD,"scopes":scopes}))
             .await;
 
         issued.assert_created();
@@ -432,11 +428,11 @@ async fn role_bearing_resends_require_the_grant_scope(app: Application) -> larav
 
     let unknown = app
         .post("/api/credential-tokens")
-        .json(json!({"email":"unknown@example.test","password":accounts::PASSWORD,"scopes":[]}))
+        .json(json!({"email":"unknown@example.test","password":PASSWORD,"scopes":[]}))
         .await;
 
     app.post("/api/credential-tokens")
-        .json(json!({"email":"pending@example.test","password":accounts::PASSWORD,"scopes":[]}))
+        .json(json!({"email":"pending@example.test","password":PASSWORD,"scopes":[]}))
         .await
         .assert_unprocessable()
         .assert_exact_json(unknown.json());

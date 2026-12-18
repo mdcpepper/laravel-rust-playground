@@ -1,33 +1,17 @@
 //! Database-backed account creation and email conflicts.
 
-#[path = "../../../tests/support/accounts.rs"]
-pub mod accounts;
+pub mod common;
 
 use std::time::Duration;
 
-use accounts::Account;
 use laravel::{db, testing::prelude::*, validation::InvalidInput};
-#[path = "../../../tests/support/database_url.rs"]
-mod connection;
 use sqlx::{Connection, PgConnection};
+use test_accounts::Account;
 
-use roles::RolesServiceProvider;
-use users::{CreateAccountAction, NewAccount, User, UsersServiceProvider};
+use users::{CreateAccountAction, NewAccount};
 
 #[path = "../database/migrations/2026_12_03_000003_enforce_normalized_email_uniqueness.rs"]
 mod email_index;
-
-/// Boots the account schema in an isolated PostgreSQL test database.
-fn accounts_app() -> Application {
-    Application::configure()
-        .for_testing(env!("CARGO_MANIFEST_DIR"))
-        .with_providers(|providers| {
-            providers.add(UsersServiceProvider::default());
-            providers.add(RolesServiceProvider::for_user::<User>());
-        })
-        .refresh_database()
-        .create()
-}
 
 /// An unverified account with a credential that cannot authenticate.
 fn account(email: &str) -> NewAccount {
@@ -39,7 +23,7 @@ fn account(email: &str) -> NewAccount {
 }
 
 /// The index covers legacy spellings even when both writers bypass the action.
-#[laravel::test(app = accounts_app)]
+#[laravel::test(app = common::accounts_app)]
 async fn the_database_rejects_equivalent_account_emails(_app: Application) -> laravel::Result<()> {
     let mut tx = db::begin().await?;
 
@@ -68,12 +52,12 @@ async fn the_database_rejects_equivalent_account_emails(_app: Application) -> la
 }
 
 /// The losing insert waits for the winning transaction and returns a field error on commit.
-#[laravel::test(app = accounts_app)]
+#[laravel::test(app = common::accounts_app)]
 async fn competing_account_creations_report_a_duplicate_email(app: Application) -> laravel::Result<()> {
     let create = app.resolve::<CreateAccountAction>().await;
 
     // A native session can commit while Laravel's refresh_database transactions stay open.
-    let url = connection::database_url().await?;
+    let url = test_postgres::database_url().await?;
 
     let mut connection = PgConnection::connect(&url).await?;
 
@@ -127,7 +111,7 @@ async fn competing_account_creations_report_a_duplicate_email(app: Application) 
 }
 
 /// Exact duplicates are field errors too, while a distinct address can be stored.
-#[laravel::test(app = accounts_app)]
+#[laravel::test(app = common::accounts_app)]
 async fn distinct_emails_create_separate_accounts(app: Application) -> laravel::Result<()> {
     let create = app.resolve::<CreateAccountAction>().await;
 
@@ -160,7 +144,7 @@ fn assert_email_conflict(result: &laravel::Result<users::UserData>) {
 }
 
 /// Unique constraints on other fields retain the underlying storage error.
-#[laravel::test(app = accounts_app)]
+#[laravel::test(app = common::accounts_app)]
 async fn a_non_email_collision_is_a_storage_error(app: Application) -> laravel::Result<()> {
     let create = app.resolve::<CreateAccountAction>().await;
 

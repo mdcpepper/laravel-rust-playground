@@ -1,16 +1,11 @@
 //! Public account registration through the application's API and session guard.
 
-#[path = "../../../tests/support/accounts.rs"]
-pub mod accounts;
+pub mod common;
 
-use accounts::Account;
+use common::session_app;
 use laravel::{db, mail, prelude::*, testing::prelude::*};
+use test_accounts::{Account, PASSWORD};
 use users::http::handlers::{Users, sessions};
-
-#[path = "support/sessions.rs"]
-mod session_fixtures;
-
-use session_fixtures::session_app;
 
 /// A guest chooses a password and must sign in separately to use the account.
 #[laravel::test(app = session_app)]
@@ -106,7 +101,7 @@ async fn a_signed_in_caller_keeps_their_session_and_cannot_register(app: Applica
 }
 
 /// Even empty or null values on an unexpected key are field errors.
-#[laravel::test]
+#[laravel::test(app = common::create)]
 async fn registration_rejects_unknown_fields(app: Application) {
     for (key, value) in [
         ("roles", json!([])),
@@ -114,7 +109,7 @@ async fn registration_rejects_unknown_fields(app: Application) {
         ("nickname", json!(null)),
     ] {
         app.post("/api/register")
-            .json(json!({ "name": "Reader", "email": "reader@example.test", "password": accounts::PASSWORD, (key): value }))
+            .json(json!({ "name": "Reader", "email": "reader@example.test", "password": PASSWORD, (key): value }))
             .await
             .assert_unprocessable()
             .assert_invalid(&[key]);
@@ -125,16 +120,16 @@ async fn registration_rejects_unknown_fields(app: Application) {
 }
 
 /// All fields are required, and invalid input is reported on the submitted field.
-#[laravel::test]
+#[laravel::test(app = common::create)]
 async fn invalid_registration_details_create_no_account(app: Application) {
     let cases = [
         (json!({}), vec!["name", "email", "password"]),
         (
-            json!({ "name": "   ", "email": "not-an-email", "password": accounts::PASSWORD }),
+            json!({ "name": "   ", "email": "not-an-email", "password": PASSWORD }),
             vec!["name", "email"],
         ),
         (
-            json!({ "name": "界".repeat(256), "email": long_email(64), "password": accounts::PASSWORD }),
+            json!({ "name": "界".repeat(256), "email": long_email(64), "password": PASSWORD }),
             vec!["name", "email"],
         ),
         (
@@ -171,7 +166,7 @@ fn long_email(local_length: usize) -> String {
 }
 
 /// Length limits apply to the trimmed name and email, and count Unicode characters.
-#[laravel::test]
+#[laravel::test(app = common::create)]
 async fn registration_accepts_the_name_and_email_length_limits(app: Application) {
     app.post("/api/register")
         .json(json!({ "name": format!(" {} ", "界".repeat(255)), "email": format!(" {} ", long_email(63)), "password": " ".repeat(15) }))
@@ -209,11 +204,11 @@ async fn an_equivalent_email_preserves_the_existing_account(app: Application) ->
 }
 
 /// Failed and successful submissions share the five attempts available to one IP in an hour.
-#[laravel::test]
+#[laravel::test(app = common::create)]
 async fn registration_limits_attempts_for_a_full_hour_per_ip(app: Application) {
     app.freeze_time();
 
-    let body = json!({ "name": "Reader", "email": "reader@example.test", "password": accounts::PASSWORD });
+    let body = json!({ "name": "Reader", "email": "reader@example.test", "password": PASSWORD });
 
     app.post("/api/register").json(body).await.assert_status(201);
 
@@ -223,7 +218,7 @@ async fn registration_limits_attempts_for_a_full_hour_per_ip(app: Application) {
 
     app.travel(30.minutes());
 
-    let other = json!({ "name": "Other", "email": "other@example.test", "password": accounts::PASSWORD });
+    let other = json!({ "name": "Other", "email": "other@example.test", "password": PASSWORD });
 
     app.post("/api/register")
         .json(&other)

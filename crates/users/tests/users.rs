@@ -1,26 +1,21 @@
 //! Feature tests for listing users.
 
-#[path = "../../../tests/support/accounts.rs"]
-pub mod accounts;
-mod support;
+pub mod common;
 
 use std::sync::Arc;
 
-use accounts::Account;
+use common::{REVOCATION_READER, assign_new_role, with_actor};
 use laravel::{
     auth::Authenticatable, axum::http::Uri, db, http::StatusCode, prelude::route, str::Ulid, stream::TryStreamExt,
     testing::prelude::*,
 };
-#[path = "../../../tests/support/database_url.rs"]
-mod connection;
 use sqlx::{Connection, PgConnection};
-
-use support::{REVOCATION_READER, assign_new_role, domain_app, revocation_app, with_actor};
+use test_accounts::Account;
 
 use users::{ListUsers, ListUsersAction, http::handlers::Users};
 
 /// A guest who tries to list users receives a 401 response without user data.
-#[laravel::test(app = domain_app)]
+#[laravel::test(app = common::create)]
 async fn guests_cannot_list_users(app: Application) -> laravel::Result<()> {
     let url = route!(Users::index)?;
 
@@ -36,7 +31,7 @@ async fn guests_cannot_list_users(app: Application) -> laravel::Result<()> {
 }
 
 /// A roleless session cannot list users until the account receives a directory role.
-#[laravel::test(app = domain_app)]
+#[laravel::test(app = common::create)]
 async fn users_without_roles_cannot_list_users(app: Application) -> laravel::Result<()> {
     let user = Account::verified().create().await?;
     let login = user.sign_in(&app).await?;
@@ -67,7 +62,7 @@ async fn users_without_roles_cannot_list_users(app: Application) -> laravel::Res
 }
 
 /// A role with no listing permission confers no access to the list.
-#[laravel::test(app = domain_app)]
+#[laravel::test(app = common::create)]
 async fn role_membership_alone_does_not_grant_users_list(app: Application) -> laravel::Result<()> {
     let user = Account::verified().create().await?;
 
@@ -85,7 +80,7 @@ async fn role_membership_alone_does_not_grant_users_list(app: Application) -> la
 }
 
 /// Explicit permit requests see an assignment added during the same authenticated request.
-#[laravel::test(app = domain_app)]
+#[laravel::test(app = common::create)]
 async fn a_new_grant_allows_the_actor_to_list_users_in_the_same_request(app: Application) -> laravel::Result<()> {
     let reader = Account::verified().create().await?;
     let login = reader.sign_in(&app).await?;
@@ -112,7 +107,7 @@ async fn a_new_grant_allows_the_actor_to_list_users_in_the_same_request(app: App
 }
 
 /// An invalid stored ID fails the page before any account data is returned.
-#[laravel::test(app = domain_app)]
+#[laravel::test(app = common::create)]
 async fn listing_rejects_an_overflowing_stored_id(app: Application) -> laravel::Result<()> {
     let reader = Account::verified().create().await?;
 
@@ -137,7 +132,7 @@ async fn listing_rejects_an_overflowing_stored_id(app: Application) -> laravel::
 }
 
 /// Reuses the session cookie from login to read two consecutive pages of users.
-#[laravel::test(app = domain_app)]
+#[laravel::test(app = common::create)]
 async fn a_custom_role_with_users_list_can_read_consecutive_pages(app: Application) -> laravel::Result<()> {
     let reader = Account::verified().email("reader@example.com").create().await?;
     let mut accounts = Account::create_verified(15).await?;
@@ -189,7 +184,7 @@ async fn assign_custom_reader(user_id: Ulid, role: &str) -> laravel::Result<()> 
 }
 
 /// A page opened at the end of the directory stays empty if an account arrives before polling.
-#[laravel::test(app = domain_app)]
+#[laravel::test(app = common::create)]
 async fn an_empty_page_stays_empty_after_an_insert(app: Application) -> laravel::Result<()> {
     let reader = Account::verified().create().await?;
 
@@ -226,7 +221,7 @@ async fn an_empty_page_stays_empty_after_an_insert(app: Application) -> laravel:
 }
 
 /// A directory permit can be used in its issuing request while the reader retains access.
-#[laravel::test(app = domain_app)]
+#[laravel::test(app = common::create)]
 async fn directory_authority_belongs_to_the_authenticated_request(app: Application) -> laravel::Result<()> {
     let reader = Account::verified().create().await?;
     let other = Account::verified().create().await?;
@@ -290,7 +285,7 @@ async fn directory_authority_belongs_to_the_authenticated_request(app: Applicati
 }
 
 /// A catalog change that would fail permit issuance also fails an already approved read.
-#[laravel::test(app = domain_app)]
+#[laravel::test(app = common::create)]
 async fn an_unknown_permission_after_issuance_fails_the_list_users_read(app: Application) -> laravel::Result<()> {
     let reader = Account::verified().create().await?;
 
@@ -325,7 +320,7 @@ async fn an_unknown_permission_after_issuance_fails_the_list_users_read(app: App
 }
 
 /// Revoking the assignment or its permission lets an open page finish and denies the next read.
-#[laravel::test(app = revocation_app)]
+#[laravel::test(app = common::revocation_app)]
 async fn revoking_users_list_allows_an_open_page_to_finish(app: Application) -> laravel::Result<()> {
     let reader = Account::by_email(REVOCATION_READER).await?;
     let login = Arc::new(reader.sign_in(&app).await?);
@@ -334,7 +329,7 @@ async fn revoking_users_list_allows_an_open_page_to_finish(app: Application) -> 
     with_actor(&app, &login, async move |app, actor| {
         let list_users = app.resolve::<ListUsersAction>().await;
 
-        let url = connection::database_url().await?;
+        let url = test_postgres::database_url().await?;
 
         // A separate SQLx session can commit a revocation outside Laravel's per-test rollback.
         let mut writer = PgConnection::connect(&url).await?;

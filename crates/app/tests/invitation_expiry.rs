@@ -1,16 +1,12 @@
 //! Reclaiming an expired account reservation through the public API.
 
-#[path = "../../../tests/support/accounts.rs"]
-pub mod accounts;
+pub mod common;
 
-use accounts::Account;
 use laravel::{
     db,
     testing::{TestResponse, prelude::*},
 };
-
-#[path = "support/inviters.rs"]
-mod invite_fixtures;
+use test_accounts::{Account, PASSWORD};
 
 /// Stored spelling of the reserved address.
 const EMAIL: &str = "Straße@example.test";
@@ -18,7 +14,7 @@ const EMAIL: &str = "Straße@example.test";
 /// A guest requests a new account using an equivalent address.
 async fn register(app: &Application) -> TestResponse {
     app.post("/api/register")
-        .json(json!({"name": "Registrant", "email": " STRASSE@EXAMPLE.TEST ", "password": accounts::PASSWORD}))
+        .json(json!({"name": "Registrant", "email": " STRASSE@EXAMPLE.TEST ", "password": PASSWORD}))
         .await
 }
 
@@ -31,11 +27,11 @@ async fn invite(app: &Application, login: &TestResponse, email: &str) -> TestRes
 }
 
 /// Neither creation path can take a live address. At the deadline a guest can reclaim it.
-#[laravel::test]
+#[laravel::test(app = common::create)]
 async fn registration_reclaims_the_reservation_at_expiry(app: Application) -> laravel::Result<()> {
     app.freeze_second();
 
-    let inviter = invite_fixtures::inviter().await?;
+    let inviter = common::inviter().await?;
     let login = inviter.sign_in(&app).await?;
 
     let pending = invite(&app, &login, EMAIL).await;
@@ -83,9 +79,9 @@ async fn registration_reclaims_the_reservation_at_expiry(app: Application) -> la
 }
 
 /// A stale invitation cannot release an account whose stored address or pending state has changed.
-#[laravel::test]
+#[laravel::test(app = common::create)]
 async fn expiry_requires_the_pending_account_and_its_original_address(app: Application) -> laravel::Result<()> {
-    let inviter = invite_fixtures::inviter().await?;
+    let inviter = common::inviter().await?;
     let login = inviter.sign_in(&app).await?;
 
     invite(&app, &login, EMAIL).await.assert_status(201);

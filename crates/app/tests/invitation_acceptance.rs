@@ -1,37 +1,23 @@
 //! Guest acceptance of account invitations sent by email.
 
-#[path = "../../../tests/support/accounts.rs"]
-pub mod accounts;
+pub mod common;
 
-#[path = "invitation_acceptance/roles.rs"]
+mod resends;
 mod role_invitations;
 
-#[path = "invitation_acceptance/resends.rs"]
-mod resends;
-
-use accounts::Account;
+use common::{locks::wait_for_blocked_sessions, postgres};
 use laravel::{
     db, mail,
     prelude::route,
     testing::{TestResponse, prelude::*},
 };
 use sqlx::{PgPool, Postgres};
+use test_accounts::{Account, PASSWORD};
 use users::{
     AcceptInvitationAction, AccountPassword, RegisterUserAction,
     http::handlers::{Users, sessions},
     invitations::deliver_pending,
 };
-
-#[path = "support/locks.rs"]
-mod locks;
-#[path = "support/postgres.rs"]
-mod postgres;
-#[path = "support/sessions.rs"]
-mod session_fixtures;
-use locks::wait_for_blocked_sessions;
-
-#[path = "support/inviters.rs"]
-mod invite_fixtures;
 
 /// Acceptance endpoint used by the recipient.
 const ACCEPT: &str = "/api/invitations/accept";
@@ -47,7 +33,7 @@ const LOCK_INVITATION: &str = "SELECT user_id FROM invitations WHERE email = $1 
 
 /// Enables the mail fake to capture delivery and database sessions for sign-in.
 fn invitation_app() -> Application {
-    app::testing::configure()
+    common::configure()
         .with_env("SESSION_DRIVER", "database")
         .with_env("MAIL_MAILER", "resend")
         .create()
@@ -63,7 +49,7 @@ fn invitation_app() -> Application {
 ///
 /// Panics if sign-in or invitation creation fails an assertion, or the email has no code.
 async fn invite(app: &Application) -> laravel::Result<String> {
-    let login = invite_fixtures::inviter().await?.sign_in(app).await?;
+    let login = common::inviter().await?.sign_in(app).await?;
     invite_as(app, &login).await
 }
 
@@ -122,8 +108,8 @@ async fn registration_and_acceptance_roll_back_with_the_callers_transaction(app:
     let register = app.resolve::<RegisterUserAction>().await;
     let accept_invitation = app.resolve::<AcceptInvitationAction>().await;
 
-    let registration_password = AccountPassword::from(accounts::PASSWORD).hash().await?;
-    let invitee_password = AccountPassword::from(accounts::PASSWORD).hash().await?;
+    let registration_password = AccountPassword::from(PASSWORD).hash().await?;
+    let invitee_password = AccountPassword::from(PASSWORD).hash().await?;
 
     let mut tx = db::begin().await?;
 
@@ -146,7 +132,7 @@ async fn registration_and_acceptance_roll_back_with_the_callers_transaction(app:
     app.assert_database_has("users", json!({ "email": EMAIL, "invitation_accepted_at": null }))
         .await;
 
-    accept(&app, &code, accounts::PASSWORD).await.assert_no_content();
+    accept(&app, &code, PASSWORD).await.assert_no_content();
 
     Ok(())
 }
@@ -212,7 +198,7 @@ async fn a_signed_in_caller_cannot_accept_for_someone_else(app: Application) -> 
 
     let login = caller.sign_in(&app).await?;
 
-    for password in ["short", accounts::PASSWORD] {
+    for password in ["short", PASSWORD] {
         let denied = app
             .post(ACCEPT)
             .with_cookies_from(&login)
@@ -222,7 +208,7 @@ async fn a_signed_in_caller_cannot_accept_for_someone_else(app: Application) -> 
         caller.assert_authenticated(&denied);
     }
 
-    accept(&app, &code, accounts::PASSWORD).await.assert_no_content();
+    accept(&app, &code, PASSWORD).await.assert_no_content();
 
     Ok(())
 }
@@ -240,7 +226,7 @@ async fn throttling_preserves_the_invitation_for_a_retry(app: Application) -> la
 
     app.travel(30.seconds());
 
-    let body = json!({ "token": code, "password": accounts::PASSWORD });
+    let body = json!({ "token": code, "password": PASSWORD });
 
     app.post(ACCEPT)
         .json(&body)
@@ -262,7 +248,7 @@ async fn throttling_preserves_the_invitation_for_a_retry(app: Application) -> la
 }
 
 /// Guests supply the code and password, and cannot override the target account or email.
-#[laravel::test(app = session_fixtures::session_app)]
+#[laravel::test(app = common::session_app)]
 async fn acceptance_reports_missing_and_unexpected_fields(app: Application) {
     app.post(ACCEPT)
         .json(json!({}))
@@ -271,7 +257,7 @@ async fn acceptance_reports_missing_and_unexpected_fields(app: Application) {
         .assert_invalid(&["token", "password"]);
 
     app.post(ACCEPT)
-        .json(json!({ "token": "unknown", "password": accounts::PASSWORD, "email": EMAIL }))
+        .json(json!({ "token": "unknown", "password": PASSWORD, "email": EMAIL }))
         .await
         .assert_unprocessable()
         .assert_invalid(&["email"]);
@@ -303,11 +289,11 @@ async fn expired_and_unknown_codes_leave_the_account_inactive(app: Application) 
 
     app.travel(48.hours());
 
-    let unknown = accept(&app, "unknown", accounts::PASSWORD).await;
+    let unknown = accept(&app, "unknown", PASSWORD).await;
 
     unknown.assert_unprocessable().assert_invalid(&["token"]);
 
-    accept(&app, &code, accounts::PASSWORD)
+    accept(&app, &code, PASSWORD)
         .await
         .assert_unprocessable()
         .assert_exact_json(unknown.json());
@@ -318,7 +304,7 @@ async fn expired_and_unknown_codes_leave_the_account_inactive(app: Application) 
     assert!(user.invitation_accepted_at.is_none());
 
     app.post(route!(sessions::store)?)
-        .json(json!({ "email": EMAIL, "password": accounts::PASSWORD }))
+        .json(json!({ "email": EMAIL, "password": PASSWORD }))
         .await
         .assert_unprocessable()
         .assert_guest();
@@ -329,10 +315,10 @@ async fn expired_and_unknown_codes_leave_the_account_inactive(app: Application) 
 /// A revoked inviter cannot activate the account, and deleting that inviter leaves the same token error.
 #[laravel::test(app = invitation_app)]
 async fn acceptance_requires_the_original_inviters_current_permission(app: Application) -> laravel::Result<()> {
-    let inviter = invite_fixtures::inviter().await?;
+    let inviter = common::inviter().await?;
     let login = inviter.sign_in(&app).await?;
     let code = invite_as(&app, &login).await?;
-    let unknown = accept(&app, "unknown", accounts::PASSWORD).await;
+    let unknown = accept(&app, "unknown", PASSWORD).await;
 
     unknown.assert_unprocessable().assert_invalid(&["token"]);
 
@@ -341,14 +327,14 @@ async fn acceptance_requires_the_original_inviters_current_permission(app: Appli
         .delete()
         .await?;
 
-    accept(&app, &code, accounts::PASSWORD)
+    accept(&app, &code, PASSWORD)
         .await
         .assert_unprocessable()
         .assert_exact_json(unknown.json());
 
     db::table("users").filter(db::col("id").eq(inviter.id)).delete().await?;
 
-    accept(&app, &code, accounts::PASSWORD)
+    accept(&app, &code, PASSWORD)
         .await
         .assert_unprocessable()
         .assert_exact_json(unknown.json());
@@ -381,7 +367,7 @@ async fn an_existing_account_cannot_be_activated_again(app: Application) -> lara
         .update(db::values! { invitation_accepted_at: accepted_at })
         .await?;
 
-    accept(&app, &code, accounts::PASSWORD)
+    accept(&app, &code, PASSWORD)
         .await
         .assert_unprocessable()
         .assert_invalid(&["token"]);
@@ -497,7 +483,7 @@ async fn concurrent_acceptances_allow_only_the_winning_password(fixture: Applica
 /// Acceptance and withdrawal contend for the same pending account. Only one may commit.
 #[laravel::test(app = invitation_app)]
 async fn cancellation_and_acceptance_have_one_winner(fixture: Application) -> laravel::Result<()> {
-    let inviter = invite_fixtures::inviter().await?;
+    let inviter = common::inviter().await?;
 
     let fixture_login = inviter.sign_in(&fixture).await?;
     let code = invite_as(&fixture, &fixture_login).await?;
@@ -510,7 +496,7 @@ async fn cancellation_and_acceptance_have_one_winner(fixture: Application) -> la
 
     app.scope(async || {
         let login = inviter.sign_in(&app).await?;
-        let (accepted, cancelled) = race_on_pending_account(accept(&app, &code, accounts::PASSWORD), async {
+        let (accepted, cancelled) = race_on_pending_account(accept(&app, &code, PASSWORD), async {
             app.delete(&path).with_cookies_from(&login).await
         })
         .await?;
@@ -540,7 +526,7 @@ async fn cancellation_and_acceptance_have_one_winner(fixture: Application) -> la
 async fn competing_requests_at_expiry_leave_one_fresh_account(fixture: Application) -> laravel::Result<()> {
     fixture.freeze_second();
 
-    let inviter = invite_fixtures::inviter().await?;
+    let inviter = common::inviter().await?;
 
     let fixture_login = inviter.sign_in(&fixture).await?;
     let code = invite_as(&fixture, &fixture_login).await?;
@@ -553,13 +539,13 @@ async fn competing_requests_at_expiry_leave_one_fresh_account(fixture: Applicati
     app.travel_to(expires_at.checked_sub(1.seconds())?);
 
     app.scope(async || {
-        let pool = sqlx::PgPool::connect(&crate::postgres::database_url().await?).await?;
+        let pool = sqlx::PgPool::connect(&test_postgres::database_url().await?).await?;
         let invite_login = inviter.sign_in(&app).await?;
         let resend_login = inviter.sign_in(&app).await?;
         let lock = lock_row(&pool, LOCK_ACCOUNT).await?;
 
         let registration = app.post("/api/register").json(json!({
-            "name": "Registrant", "email": EMAIL, "password": accounts::PASSWORD
+            "name": "Registrant", "email": EMAIL, "password": PASSWORD
         }));
 
         let invitation = app
@@ -572,7 +558,7 @@ async fn competing_requests_at_expiry_leave_one_fresh_account(fixture: Applicati
         let (registered, invited, accepted, resent, released) = tokio::join!(
             async { registration.await },
             async { invitation.await },
-            accept(&app, &code, accounts::PASSWORD),
+            accept(&app, &code, PASSWORD),
             async {
                 app.post(format!("/api/invitations/{}/resend", pending.id))
                     .with_cookies_from(&resend_login)
@@ -638,10 +624,10 @@ async fn assert_expiry_after_lock_wait(fixture: &Application, lock_query: &'stat
     app.travel_to(expires_at.checked_sub(1.seconds())?);
 
     app.scope(async || {
-        let pool = sqlx::PgPool::connect(&crate::postgres::database_url().await?).await?;
+        let pool = sqlx::PgPool::connect(&test_postgres::database_url().await?).await?;
         let lock = lock_row(&pool, lock_query).await?;
 
-        let (response, released) = tokio::join!(accept(&app, &code, accounts::PASSWORD), async {
+        let (response, released) = tokio::join!(accept(&app, &code, PASSWORD), async {
             wait_for_blocked_sessions(&pool, 1).await?;
             app.travel_to(expires_at);
             Ok::<_, laravel::Error>(lock.commit().await?)
@@ -691,7 +677,7 @@ async fn race_on_pending_account(
     first: impl Future<Output = TestResponse>,
     second: impl Future<Output = TestResponse>,
 ) -> laravel::Result<(TestResponse, TestResponse)> {
-    let pool = sqlx::PgPool::connect(&crate::postgres::database_url().await?).await?;
+    let pool = sqlx::PgPool::connect(&test_postgres::database_url().await?).await?;
 
     let lock = lock_row(&pool, LOCK_ACCOUNT).await?;
 

@@ -3,10 +3,16 @@ members = [
     "crates/*",
     "crates/api-docs/macros",
     "tools/check-data-access",
+    "tests/accounts",
+    "tests/postgres",
+    "tests/roles",
 ]
 resolver = "3"
 
 [workspace.dependencies]
+test-accounts = { path = "tests/accounts" }
+test-postgres = { path = "tests/postgres" }
+test-roles = { path = "tests/roles" }
 sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio"] }
 utoipa = { version = "6", features = ["ulid"] }
 

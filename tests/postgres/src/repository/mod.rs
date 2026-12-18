@@ -4,7 +4,11 @@ use laravel::{config::database::Source, db};
 use sqlx::{ConnectOptions, postgres::PgConnectOptions};
 
 /// Combines the configured credentials with the database name on the active connection.
-pub(crate) async fn database_url() -> laravel::Result<String> {
+///
+/// # Errors
+///
+/// Returns an error if the connection has no URL or the leased database name cannot be read.
+pub async fn database_url() -> laravel::Result<String> {
     let connection = db::default_connection()?;
     let Source::Url(url) = &connection.configuration().source else {
         return Err(laravel::Error::msg("Expected a URL for the PostgreSQL test database"));

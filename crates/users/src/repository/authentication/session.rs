@@ -58,11 +58,8 @@ mod tests {
         testing::prelude::*,
     };
 
-    use crate::{
-        AccountPassword,
-        accounts::{Account, PASSWORD},
-        testing::users_app,
-    };
+    use crate::{AccountPassword, testing::users_app};
+    use test_accounts::{Account, PASSWORD};
 
     use super::SessionUserProvider;
 

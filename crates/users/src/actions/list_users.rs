@@ -242,9 +242,9 @@ mod tests {
 
     use crate::{
         InviteUsers, IssueInvitationAction,
-        accounts::Account,
         testing::{assign_reader, mock_accounts_app, users_app, verified_user, with_actor},
     };
+    use test_accounts::Account;
 
     use super::{ListUsers, ListUsersAction, MockUsersRepository};
 

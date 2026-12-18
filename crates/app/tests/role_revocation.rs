@@ -1,19 +1,11 @@
 //! Role revocation with application sessions and pending invitations.
 
-#[path = "../../../tests/support/accounts.rs"]
-pub mod accounts;
+pub mod common;
 
-use accounts::Account;
+use common::{assign_role, inviter, session_app};
 use laravel::testing::prelude::*;
 use roles::ManageRoles;
-
-#[path = "support/inviters.rs"]
-mod invite_fixtures;
-#[path = "support/sessions.rs"]
-mod session_fixtures;
-
-use invite_fixtures::{assign_role, inviter};
-use session_fixtures::session_app;
+use test_accounts::Account;
 
 /// The session retains `roles.manage` until the account revokes its last supporting assignment.
 #[laravel::test(app = session_app)]
@@ -57,7 +49,7 @@ async fn self_revocation_updates_the_existing_session(app: Application) -> larav
 }
 
 /// Removing an absent assignment from a pending account leaves its invitation live.
-#[laravel::test]
+#[laravel::test(app = common::create)]
 async fn revocation_preserves_a_pending_invitation(app: Application) -> laravel::Result<()> {
     let inviter = inviter().await?;
     let actor = Account::verified().create().await?;

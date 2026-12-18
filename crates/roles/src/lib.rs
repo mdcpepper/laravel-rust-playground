@@ -104,7 +104,6 @@ mod invitation_powers;
 mod permission_rule;
 mod permit;
 #[cfg(permit_privacy)]
-#[path = "../tests/privacy/sibling.rs"]
 mod permit_privacy;
 mod provider;
 mod repository;

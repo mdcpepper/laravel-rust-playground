@@ -38,14 +38,8 @@ pub mod invitations;
 mod password;
 mod provider;
 mod repository;
-#[path = "../database/seeders/mod.rs"]
-pub mod seeders;
+pub use repository::seeders;
 
-#[cfg(test)]
-extern crate self as users;
-#[cfg(test)]
-#[path = "../../../tests/support/accounts.rs"]
-pub mod accounts;
 #[cfg(test)]
 mod testing;
 

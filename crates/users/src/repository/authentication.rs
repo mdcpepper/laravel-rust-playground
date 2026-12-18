@@ -133,7 +133,7 @@ struct AuthUserRow {
 /// Panics if the operating system cannot supply randomness for the fixture ULID.
 #[cfg(test)]
 pub(crate) async fn verified_user() -> laravel::Result<User> {
-    let account = crate::accounts::Account::verified().create().await?;
+    let account = test_accounts::Account::verified().create().await?;
     find_login_user(&account.email)
         .await?
         .ok_or_else(|| laravel::Error::msg("expected an active account"))

@@ -1,10 +1,10 @@
 //! User invitations through the application API.
 
-#[path = "../../../tests/support/accounts.rs"]
-pub mod accounts;
+pub mod common;
 
-use accounts::Account;
+use common::{assign_role, inviter, session_app};
 use laravel::{db, hash::PasswordHash, model::FillValue, prelude::route, testing::prelude::*};
+use test_accounts::{Account, PASSWORD};
 
 use roles::GrantRoles;
 use users::{
@@ -12,15 +12,8 @@ use users::{
     http::handlers::{Users, sessions},
 };
 
-#[path = "support/sessions.rs"]
-mod session_fixtures;
-use session_fixtures::session_app;
-#[path = "support/inviters.rs"]
-mod invite_fixtures;
-use invite_fixtures::{assign_role, inviter};
-
 /// Only an authenticated creator may invite another user.
-#[laravel::test]
+#[laravel::test(app = common::create)]
 async fn inviting_users_checks_permission_before_validating_fields(app: Application) -> laravel::Result<()> {
     let body = json!({"name":"Recipient", "email":"recipient@example.test", "roles":{"0":"auditor"}});
 
@@ -42,7 +35,7 @@ async fn inviting_users_checks_permission_before_validating_fields(app: Applicat
 }
 
 /// A malformed selection leaves the address available to the inviter for immediate reuse.
-#[laravel::test]
+#[laravel::test(app = common::create)]
 async fn inviting_users_requires_an_array_for_roles(app: Application) -> laravel::Result<()> {
     let inviter = inviter().await?;
     let login = inviter.sign_in(&app).await?;
@@ -82,7 +75,7 @@ async fn inviting_users_requires_an_array_for_roles(app: Application) -> laravel
 }
 
 /// Omitted and empty roles create the same kind of pending account and queue its delivery.
-#[laravel::test]
+#[laravel::test(app = common::create)]
 async fn inviting_users_reserves_roleless_pending_accounts(app: Application) -> laravel::Result<()> {
     let inviter = inviter().await?;
     let login = inviter.sign_in(&app).await?;
@@ -125,7 +118,7 @@ async fn inviting_users_reserves_roleless_pending_accounts(app: Application) -> 
 }
 
 /// The inviter can stage targets supported by different assigned roles.
-#[laravel::test]
+#[laravel::test(app = common::create)]
 async fn issuing_an_invitation_stages_only_the_requested_roles(app: Application) -> laravel::Result<()> {
     let inviter = inviter().await?;
     let login = inviter.sign_in(&app).await?;
@@ -206,7 +199,7 @@ async fn creation_preserves_the_inviters_session(app: Application) -> laravel::R
 }
 
 /// Authorized inviters receive field errors for malformed account details and unknown roles.
-#[laravel::test]
+#[laravel::test(app = common::create)]
 async fn inviting_users_reports_invalid_fields_without_creating_accounts(app: Application) -> laravel::Result<()> {
     let inviter = inviter().await?;
     let login = inviter.sign_in(&app).await?;
@@ -223,7 +216,7 @@ async fn inviting_users_reports_invalid_fields_without_creating_accounts(app: Ap
         ("roles", json!(["invalid/key"])),
         ("roles", json!("auditor")),
         ("roles", json!(null)),
-        ("password", json!(accounts::PASSWORD)),
+        ("password", json!(PASSWORD)),
         ("unknown", json!(null)),
         ("inviter_id", json!(inviter.id)),
     ] {
@@ -253,7 +246,7 @@ async fn inviting_users_cannot_replace_a_public_registrant(app: Application) -> 
     let login = inviter.sign_in(&app).await?;
 
     app.post("/api/register")
-        .json(json!({"name": "Reader", "email": "Reader@example.test", "password": accounts::PASSWORD}))
+        .json(json!({"name": "Reader", "email": "Reader@example.test", "password": PASSWORD}))
         .await
         .assert_status(201);
 
@@ -300,7 +293,7 @@ async fn pending_accounts_are_excluded_from_sign_in_listing_and_role_grants(app:
         .assert_status(201);
 
     let pending = Account::by_email(EMAIL).await?;
-    let password = FillValue::<PasswordHash>::fill(AccountPassword::from(accounts::PASSWORD)).await?;
+    let password = FillValue::<PasswordHash>::fill(AccountPassword::from(PASSWORD)).await?;
 
     // Make the account eligible just long enough to obtain a genuine session.
     db::table("users")
@@ -319,13 +312,13 @@ async fn pending_accounts_are_excluded_from_sign_in_listing_and_role_grants(app:
         .await
         .assert_unauthorized();
 
-    let credentials = json!({ "email": EMAIL, "password": accounts::PASSWORD });
+    let credentials = json!({ "email": EMAIL, "password": PASSWORD });
     let denied = app.post(route!(sessions::store)?).json(&credentials).await;
     denied.assert_unprocessable().assert_guest().assert_invalid(&["email"]);
 
     for (email, password) in [
-        ("unknown@example.test", accounts::PASSWORD),
-        ("unknown\0@example.test", accounts::PASSWORD),
+        ("unknown@example.test", PASSWORD),
+        ("unknown\0@example.test", PASSWORD),
         (inviter.email.as_str(), "incorrect password"),
     ] {
         app.post(route!(sessions::store)?)
@@ -372,7 +365,7 @@ async fn pending_accounts_are_excluded_from_sign_in_listing_and_role_grants(app:
 }
 
 /// A nonempty request checks grant authority and every direct target before account fields.
-#[laravel::test]
+#[laravel::test(app = common::create)]
 async fn forbidden_role_selections_create_nothing(app: Application) -> laravel::Result<()> {
     let inviter = inviter().await?;
     let login = inviter.sign_in(&app).await?;

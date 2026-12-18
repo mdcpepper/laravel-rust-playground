@@ -2,13 +2,13 @@
 
 use laravel::{db, testing::prelude::*};
 
-use super::{
-    TestAccount, account_with_role_management, allow_role_grants, assert_management_grant_locked, assign_role,
-    locking_app, management_app, seeded_account,
+use crate::common::{
+    self, TestAccount, account_with_role_management, allow_role_grants, assert_management_grant_locked, assign_role,
+    seeded_account,
 };
 
 /// Retrying a removal leaves the role definition and its other holder intact.
-#[laravel::test(app = locking_app)]
+#[laravel::test(app = common::locking_app)]
 async fn revocation_removes_only_the_target_assignment(app: Application) -> laravel::Result<()> {
     let actor = seeded_account().await?;
 
@@ -55,7 +55,7 @@ async fn revocation_removes_only_the_target_assignment(app: Application) -> lara
 }
 
 /// Management authority is checked before either route parameter, even for a direct grantor.
-#[laravel::test(app = management_app)]
+#[laravel::test(app = common::management_app)]
 async fn revocation_checks_management_before_the_target(app: Application) -> laravel::Result<()> {
     let actor = account_with_role_management().await?;
 
@@ -97,7 +97,7 @@ async fn revocation_checks_management_before_the_target(app: Application) -> lar
 }
 
 /// A database failure after the row is deleted restores the assignment and the actor's access to the role catalog.
-#[laravel::test(app = management_app)]
+#[laravel::test(app = common::management_app)]
 async fn failed_self_revocation_rolls_back_the_assignment(app: Application) -> laravel::Result<()> {
     let actor = account_with_role_management().await?;
 

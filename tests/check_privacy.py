@@ -4,7 +4,6 @@ import json
 import subprocess
 import sys
 
-
 ROLE_PROBES = {
     "actor": ("E0624", "new"),
     "account": ("E0616", "user"),
@@ -34,14 +33,15 @@ USER_PROBES = {
 }
 
 
-def matches(error, code, symbol):
+def matches(error, code, symbol, package):
     """Require the primary diagnostic to point to the sibling, not a dependency."""
+    sibling = "src/permit_privacy.rs" if package == "roles" else "src/repository/permit_privacy.rs"
     return (
         error["code"] is not None
         and error["code"]["code"] == code
         and f"`{symbol}`" in error["message"]
         and any(
-            span["is_primary"] and span["file_name"].endswith("tests/privacy/sibling.rs")
+            span["is_primary"] and span["file_name"].endswith(sibling)
             for span in error["spans"]
         )
     )
@@ -58,6 +58,7 @@ def compile_sibling(package, probes, probe):
             "--check-cfg", f"cfg(probe, values({values}))",
             "--cfg", f'probe="{probe}"',
         ],
+        check=False,
         capture_output=True,
         text=True,
     )
@@ -71,7 +72,7 @@ def compile_sibling(package, probes, probe):
         for event in map(json.loads, result.stdout.splitlines())
         if event["reason"] == "compiler-message" and event["message"]["level"] == "error"
     ]
-    if probe in probes and len(errors) == 1 and matches(errors[0], *probes[probe]):
+    if probe in probes and len(errors) == 1 and matches(errors[0], *probes[probe], package):
         return
 
     for error in errors:

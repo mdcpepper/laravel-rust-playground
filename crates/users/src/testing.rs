@@ -5,9 +5,7 @@ use laravel::{
     auth::Authenticatable,
     db,
     foundation::{ApplicationBuilder, ServiceProvider},
-    testing::TestRequest,
 };
-use roles::RolesServiceProvider;
 
 use crate::{
     ListUsers, User, UsersServiceProvider, configure_session_auth,
@@ -17,21 +15,9 @@ use crate::{
     },
 };
 
-#[path = "../tests/support/actor.rs"]
-mod actor;
 pub(crate) use crate::repository::authentication::verified_user;
 pub(crate) use actor::with_actor;
-
-/// Unit tests can exercise an account visible only in the caller's uncommitted transaction.
-type ActorAuth = User;
-
-/// Supplies the guard identity directly when a separate login cannot read that account.
-fn authenticate(request: TestRequest, auth: &ActorAuth) -> TestRequest {
-    request.acting_as(auth)
-}
-
-#[path = "../../../tests/support/database_url.rs"]
-mod connection;
+use test_accounts::{actor, host};
 
 /// Builds the users application with session authentication for request tests.
 pub(crate) fn users_app() -> Application {
@@ -66,7 +52,7 @@ fn users_app_with(provider: impl ServiceProvider) -> Application {
 
 /// Opens the leased database without the test harness's surrounding transaction.
 pub(crate) async fn independent_users_app() -> laravel::Result<Application> {
-    let url = connection::database_url().await?;
+    let url = test_postgres::database_url().await?;
     // Commit the lease marker deletion so Laravel rebuilds this database before reusing it.
     db::query!("COMMIT").statement().await?;
     Ok(users_builder(UsersServiceProvider::default())
@@ -76,15 +62,10 @@ pub(crate) async fn independent_users_app() -> laravel::Result<Application> {
 
 /// Configures the package host shared by transaction and request tests.
 fn users_builder(provider: impl ServiceProvider) -> ApplicationBuilder {
-    Application::configure()
-        .for_testing(env!("CARGO_MANIFEST_DIR"))
-        .with_providers(|providers| {
-            providers.add(provider);
-            providers.add(RolesServiceProvider::for_user::<User>());
-        })
+    host::configure::<User>(env!("CARGO_MANIFEST_DIR"), provider)
         .with_auth(configure_session_auth)
         .with_routing(|routing, _| {
-            routing.api(actor::routes);
+            routing.api(actor::routes::<User>);
         })
 }
 

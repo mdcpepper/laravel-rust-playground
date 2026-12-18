@@ -24,7 +24,13 @@ Open `/api/docs` for the Stoplight API reference. The `api-docs` crate serves th
 
 To add a permission, declare it on the action that requires it, register it in that package’s service provider, and add its key in a package migration. The app starts with an empty role catalog.
 
-From the repository root, run `cargo test` to test the workspace or `cargo run -p app -- route:list` to list the application's routes.
+Run `cargo run -p app -- route:list` from the repository root to list the application's routes.
+
+## Tests
+
+Start Docker and run `cargo test` from the repository root. Testcontainers starts PostgreSQL 18 on a dynamic port and removes it after use. Laravel gives each test an isolated database. The tests do not require Docker Compose.
+
+If Docker uses a nonstandard socket, such as OrbStack's, run `export DOCKER_HOST="$(docker context inspect --format '{{.Endpoints.docker.Host}}')"` before testing.
 
 Account invitations created through `POST /api/invitations` are stored with the new account. Recipients accept the emailed code at `POST /api/invitations/accept`. Run `cargo run -p app -- schedule:work` or invoke `schedule:run` every minute to deliver invitations. Configure `MAIL_MAILER` with a delivery transport such as `resend`. Invitation delivery stays queued when a log mailer is configured. Keep the same `APP_KEY` available to the API and scheduler so the scheduler can decrypt queued codes.
 

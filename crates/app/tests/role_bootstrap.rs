@@ -1,21 +1,11 @@
 //! Trusted console access to bootstrap and recover role management.
 
-#[path = "../../../tests/support/accounts.rs"]
-pub mod accounts;
+pub mod common;
 
-use accounts::Account;
+use common::{locks, postgres, session_app};
 use laravel::{db, prelude::route, str::ulid, testing::prelude::*};
+use test_accounts::{Account, PASSWORD};
 use users::http::handlers::Users;
-
-#[path = "support/inviters.rs"]
-mod invite_fixtures;
-#[path = "support/locks.rs"]
-mod locks;
-#[path = "support/postgres.rs"]
-mod postgres;
-#[path = "support/sessions.rs"]
-mod session_fixtures;
-use session_fixtures::session_app;
 
 /// On a fresh install the first registrant gains only the authority the operator assigns.
 #[laravel::test(app = session_app)]
@@ -24,7 +14,7 @@ async fn bootstrap_gives_a_roleless_registrant_only_management(app: Application)
     app.assert_database_empty("users").await;
 
     app.post("/api/register")
-        .json(json!({"name":"Reader", "email":"reader@example.test", "password":accounts::PASSWORD}))
+        .json(json!({"name":"Reader", "email":"reader@example.test", "password":PASSWORD}))
         .await
         .assert_status(201);
 
@@ -88,7 +78,7 @@ async fn bootstrap_gives_a_roleless_registrant_only_management(app: Application)
 }
 
 /// An overflowing ULID must never resolve to a different, valid account.
-#[laravel::test]
+#[laravel::test(app = common::create)]
 async fn bootstrap_rejects_malformed_account_ids(app: Application) -> laravel::Result<()> {
     let reader = Account::verified().create().await?;
 
@@ -110,7 +100,7 @@ async fn bootstrap_rejects_malformed_account_ids(app: Application) -> laravel::R
 }
 
 /// An account that removes its own `roles.manage` permission can recover access through bootstrap.
-#[laravel::test]
+#[laravel::test(app = common::create)]
 async fn recovery_preserves_the_original_role_and_assignment(app: Application) -> laravel::Result<()> {
     let user = Account::verified().create().await?;
 
@@ -166,9 +156,9 @@ async fn recovery_preserves_the_original_role_and_assignment(app: Application) -
 }
 
 /// An invitation reserves the account but leaves it ineligible until acceptance.
-#[laravel::test]
+#[laravel::test(app = common::create)]
 async fn bootstrap_rejects_pending_and_missing_accounts(app: Application) -> laravel::Result<()> {
-    let inviter = invite_fixtures::inviter().await?;
+    let inviter = common::inviter().await?;
 
     app.post("/api/invitations")
         .with_cookies_from(&inviter.sign_in(&app).await?)
@@ -196,7 +186,7 @@ async fn bootstrap_rejects_pending_and_missing_accounts(app: Application) -> lar
 }
 
 /// The console applies the role editor's key and display name rules.
-#[laravel::test]
+#[laravel::test(app = common::create)]
 async fn invalid_bootstrap_definitions_leave_the_catalog_empty(app: Application) -> laravel::Result<()> {
     let id = Account::verified().create().await?.id.to_string();
 
@@ -218,7 +208,7 @@ async fn invalid_bootstrap_definitions_leave_the_catalog_empty(app: Application)
 }
 
 /// A failure of the final write rolls back both the role and the management permission.
-#[laravel::test]
+#[laravel::test(app = common::create)]
 async fn a_failed_assignment_rolls_back_bootstrap(app: Application) -> laravel::Result<()> {
     let id = Account::verified().create().await?.id.to_string();
 
@@ -239,7 +229,7 @@ async fn a_failed_assignment_rolls_back_bootstrap(app: Application) -> laravel::
 }
 
 /// Both commands wait on their accounts. Only the winner of the key collision gains the role.
-#[laravel::test]
+#[laravel::test(app = common::create)]
 async fn concurrent_bootstraps_cannot_share_a_new_role(_fixture: Application) -> laravel::Result<()> {
     let first = Account::verified().create().await?.id.to_string();
     let second = Account::verified().create().await?.id.to_string();
@@ -252,7 +242,7 @@ async fn concurrent_bootstraps_cannot_share_a_new_role(_fixture: Application) ->
     app.boot().await?;
 
     app.scope(async || {
-        let pool = sqlx::PgPool::connect(&crate::postgres::database_url().await?).await?;
+        let pool = sqlx::PgPool::connect(&test_postgres::database_url().await?).await?;
 
         let mut lock = pool.begin().await?;
 

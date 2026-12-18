@@ -240,7 +240,8 @@ mod tests {
     use sqlx::{Connection, PgConnection};
 
     use super::RoleKey;
-    use crate::testing::{connection::database_url, roles_app};
+    use crate::testing::roles_app;
+    use test_postgres::database_url;
 
     /// Direct `SQLx` callers can bind and decode both a role key and a PostgreSQL array of keys.
     #[laravel::test(app = roles_app)]

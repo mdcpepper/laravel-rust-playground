@@ -1,26 +1,15 @@
 //! Feature coverage for application API routing.
 
-#[path = "../../../tests/support/accounts.rs"]
-pub mod accounts;
+pub mod common;
 
-use accounts::Account;
+use common::{assign_role, locks, postgres, session_app};
 use laravel::{db, http::Method, prelude::route, testing::prelude::*};
 use roles::{GrantRoles, ManageRoles, PermissionCatalog};
+use test_accounts::Account;
 use users::{InviteUsers, ListUsers, http::handlers::Users};
 
-#[path = "support/locks.rs"]
-mod locks;
-#[path = "support/postgres.rs"]
-mod postgres;
-#[path = "support/roles.rs"]
-mod role_fixtures;
-#[path = "support/sessions.rs"]
-mod session_fixtures;
-use role_fixtures::assign_role;
-use session_fixtures::session_app;
-
 /// A fresh install has the declared permissions and no role definitions, permissions granted to roles, or assignments.
-#[laravel::test]
+#[laravel::test(app = common::create)]
 async fn permission_catalog_matches_installed_packages(app: Application) -> laravel::Result<()> {
     let catalog = app.config().section::<PermissionCatalog>();
 
@@ -46,7 +35,7 @@ async fn permission_catalog_matches_installed_packages(app: Application) -> lara
 }
 
 /// The API host exposes its health check and returns 404 for the removed starter routes.
-#[laravel::test]
+#[laravel::test(app = common::create)]
 async fn the_api_host_exposes_its_health_check(app: Application) {
     app.get("/up").await.assert_ok();
     app.get("/").await.assert_not_found();
@@ -299,7 +288,7 @@ async fn granted_permissions_follow_a_role_through_rename_and_revocation(app: Ap
 }
 
 /// A blocked grant uses the policy that commits first, including a newly added alternate path.
-#[laravel::test]
+#[laravel::test(app = common::create)]
 async fn concurrent_rule_transfer_rechecks_each_grantors_paths(_fixture: Application) -> laravel::Result<()> {
     let losing = Account::verified().create().await?;
     let retaining = Account::verified().create().await?;
@@ -325,7 +314,7 @@ async fn concurrent_rule_transfer_rechecks_each_grantors_paths(_fixture: Applica
     app.boot().await?;
 
     app.scope(async || {
-        let pool = sqlx::PgPool::connect(&crate::postgres::database_url().await?).await?;
+        let pool = sqlx::PgPool::connect(&test_postgres::database_url().await?).await?;
 
         let losing_login = losing.sign_in(&app).await?;
         let retaining_login = retaining.sign_in(&app).await?;
@@ -373,7 +362,7 @@ async fn concurrent_rule_transfer_rechecks_each_grantors_paths(_fixture: Applica
 }
 
 /// The API explicitly sets a zero cache lifetime for cross-origin preflight responses.
-#[laravel::test]
+#[laravel::test(app = common::create)]
 async fn api_preflights_have_zero_max_age(app: Application) {
     app.request(Method::OPTIONS, "/api/invitations")
         .header("Origin", "https://client.example")
@@ -383,7 +372,7 @@ async fn api_preflights_have_zero_max_age(app: Application) {
 }
 
 /// Directory readers can list accounts but cannot reserve one for an invitee.
-#[laravel::test]
+#[laravel::test(app = common::create)]
 async fn a_directory_reader_can_list_users_but_cannot_invite(app: Application) -> laravel::Result<()> {
     let user = Account::verified().create().await?;
 

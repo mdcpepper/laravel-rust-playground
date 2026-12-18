@@ -1,28 +1,17 @@
 //! Feature coverage for role management and assignments.
 
+mod common;
 mod revocation;
-#[path = "../support/mod.rs"]
-mod support;
 
+use common::{
+    TestAccount, account_with_role_management, allow_role_grants, assert_management_grant_locked, assign_role,
+    seeded_account,
+};
 use laravel::{db, testing::prelude::*};
-
-use roles::{GrantRoles, PermissionCatalog, RolesServiceProvider};
-use support::{TestAccount, allow_role_grants};
-
-/// Runs endpoint tests with roles chosen by the test host.
-fn roles_app() -> Application {
-    support::package_app(RolesServiceProvider::for_user::<TestAccount>())
-        .seed_once(support::test_roles)
-        .create()
-}
-
-/// Installs the package without any host-defined roles.
-fn unseeded_app() -> Application {
-    support::package_app(RolesServiceProvider::for_user::<TestAccount>()).create()
-}
+use roles::{GrantRoles, PermissionCatalog};
 
 /// Installing the package registers its permissions and leaves the choice of roles to the host.
-#[laravel::test(app = unseeded_app)]
+#[laravel::test(app = common::unseeded_app)]
 async fn package_installs_its_permissions_with_an_empty_role_catalog(app: Application) -> laravel::Result<()> {
     app.assert_database_empty("roles").await;
 
@@ -38,66 +27,8 @@ async fn package_installs_its_permissions_with_an_empty_role_catalog(app: Applic
     Ok(())
 }
 
-/// Installs an extra permission declared by the host, without relying on the users package.
-fn management_app() -> Application {
-    support::package_app(RolesServiceProvider::for_user::<TestAccount>())
-        .with_config(|config, _| roles::Permission::new("reports.view").register(config))
-        .create()
-}
-
-/// Gives an account only management authority through a host-defined role.
-async fn account_with_role_management() -> laravel::Result<TestAccount> {
-    let actor = TestAccount::persist().await?;
-
-    db::table("permissions")
-        .insert(db::values! { key: "reports.view" })
-        .await?;
-
-    db::table("roles")
-        .insert(db::values! { key: "curators", name: "Curators" })
-        .await?;
-
-    db::table("role_permissions")
-        .insert(db::values! { role: "curators", permission: "roles.manage" })
-        .await?;
-
-    assign_role(&actor, "curators").await?;
-
-    Ok(actor)
-}
-
-/// Commits the supporting grants so a second connection can test their locks.
-#[db::seeder]
-async fn seed_management_assignment() -> laravel::Result<()> {
-    account_with_role_management().await?;
-
-    Ok(())
-}
-
-/// A minimal host with a committed `roles.manage` grant visible to both sessions.
-fn locking_app() -> Application {
-    support::package_app(RolesServiceProvider::for_user::<TestAccount>())
-        .with_config(|config, _| roles::Permission::new("reports.view").register(config))
-        .seed_once(seed_management_assignment)
-        .create()
-}
-
-/// Loads the account committed by the locking host's seeder.
-///
-/// # Errors
-///
-/// Returns a storage error or an error if the seeded account is missing.
-async fn seeded_account() -> laravel::Result<TestAccount> {
-    Ok(TestAccount {
-        id: db::table("users")
-            .value("id")
-            .await?
-            .ok_or_else(|| laravel::Error::msg("missing seeded account"))?,
-    })
-}
-
 /// A rename locks both grants even though neither grant is being modified.
-#[laravel::test(app = locking_app)]
+#[laravel::test(app = common::locking_app)]
 async fn policy_edits_hold_the_supporting_assignment_and_permission(app: Application) -> laravel::Result<()> {
     let actor = seeded_account().await?;
 
@@ -110,36 +41,8 @@ async fn policy_edits_hold_the_supporting_assignment_and_permission(app: Applica
     assert_management_grant_locked().await
 }
 
-/// Checks the seeded grant from an independent transaction.
-///
-/// # Errors
-///
-/// Returns a storage error if either table cannot be queried.
-///
-/// # Panics
-///
-/// Panics if a supporting row is missing or can be locked by the second transaction.
-async fn assert_management_grant_locked() -> laravel::Result<()> {
-    // The request's writes remain inside the test transaction until rollback.
-    for table in ["user_roles", "role_permissions"] {
-        let grants = db::default_connection()?.outside_transaction().table(table);
-
-        assert_eq!(
-            grants.clone().pluck::<String>("role").await?,
-            ["curators"],
-            "the seeded grant must be visible in {table}"
-        );
-
-        let unlocked = grants.lock_for_update().skip_locked().pluck::<String>("role").await?;
-
-        assert!(unlocked.is_empty(), "the write must hold the grant in {table}");
-    }
-
-    Ok(())
-}
-
 /// Discovery reflects provider declarations even if there are unrelated keys in storage.
-#[laravel::test(app = management_app)]
+#[laravel::test(app = common::management_app)]
 async fn role_management_exposes_the_hosts_declared_permissions(app: Application) -> laravel::Result<()> {
     let actor = account_with_role_management().await?;
 
@@ -156,17 +59,8 @@ async fn role_management_exposes_the_hosts_declared_permissions(app: Application
     Ok(())
 }
 
-/// Gives an account an initial role assignment.
-async fn assign_role(account: &TestAccount, role: &str) -> laravel::Result<()> {
-    db::table("user_roles")
-        .insert(db::values! { user_id: account.id, role: role })
-        .await?;
-
-    Ok(())
-}
-
 /// Listing grantable roles requires `roles.grant` even when the account has `roles.manage`.
-#[laravel::test(app = management_app)]
+#[laravel::test(app = common::management_app)]
 async fn grantable_roles_require_grant_permission_even_with_role_management(app: Application) -> laravel::Result<()> {
     let actor = account_with_role_management().await?;
     let choices = "/api/roles/grantable";
@@ -193,7 +87,7 @@ async fn grantable_roles_require_grant_permission_even_with_role_management(app:
 }
 
 /// Overlapping assignments expose each direct choice once and only its effective onward grants.
-#[laravel::test(app = management_app)]
+#[laravel::test(app = common::management_app)]
 async fn grantable_roles_show_direct_choices_and_their_current_powers(app: Application) -> laravel::Result<()> {
     let actor = account_with_role_management().await?;
     let grantor = TestAccount::persist().await?;
@@ -266,7 +160,7 @@ async fn grantable_roles_show_direct_choices_and_their_current_powers(app: Appli
 }
 
 /// The discovery URL is also a valid role's management URL for PATCH.
-#[laravel::test(app = management_app)]
+#[laravel::test(app = common::management_app)]
 async fn a_role_keyed_grantable_can_be_edited(app: Application) -> laravel::Result<()> {
     let actor = account_with_role_management().await?;
 
@@ -287,7 +181,7 @@ async fn a_role_keyed_grantable_can_be_edited(app: Application) -> laravel::Resu
 }
 
 /// A new role can include `roles.manage` even if its creator lacks `roles.grant`.
-#[laravel::test(app = management_app)]
+#[laravel::test(app = common::management_app)]
 async fn role_management_allows_creating_and_listing_runtime_roles(app: Application) -> laravel::Result<()> {
     let actor = account_with_role_management().await?;
 
@@ -340,7 +234,7 @@ async fn role_management_allows_creating_and_listing_runtime_roles(app: Applicat
 }
 
 /// Partial edits preserve omitted fields and can remove even the actor's own authority.
-#[laravel::test(app = management_app)]
+#[laravel::test(app = common::management_app)]
 async fn editing_an_assigned_role_preserves_its_key(app: Application) -> laravel::Result<()> {
     let actor = account_with_role_management().await?;
 
@@ -380,7 +274,7 @@ async fn editing_an_assigned_role_preserves_its_key(app: Application) -> laravel
 }
 
 /// Invalid patches leave both the role definition and its assignments intact.
-#[laravel::test(app = management_app)]
+#[laravel::test(app = common::management_app)]
 async fn rejected_edits_preserve_the_original_policy(app: Application) -> laravel::Result<()> {
     let actor = account_with_role_management().await?;
 
@@ -441,7 +335,7 @@ async fn rejected_edits_preserve_the_original_policy(app: Application) -> larave
 }
 
 /// Role edits check management authority, then the route key, before validating the patch.
-#[laravel::test(app = management_app)]
+#[laravel::test(app = common::management_app)]
 async fn malformed_role_edits_check_permission_before_the_key_and_body(app: Application) -> laravel::Result<()> {
     let actor = account_with_role_management().await?;
     let member = TestAccount::persist().await?;
@@ -464,7 +358,7 @@ async fn malformed_role_edits_check_permission_before_the_key_and_body(app: Appl
 }
 
 /// A missing host migration causes a foreign key failure after the role write.
-#[laravel::test(app = management_app)]
+#[laravel::test(app = common::management_app)]
 async fn failed_permission_writes_roll_back_the_whole_definition(app: Application) -> laravel::Result<()> {
     let actor = account_with_role_management().await?;
 
@@ -500,7 +394,7 @@ async fn failed_permission_writes_roll_back_the_whole_definition(app: Applicatio
 }
 
 /// Unexpected grant-rule storage failures roll back all parts of a role definition.
-#[laravel::test(app = management_app)]
+#[laravel::test(app = common::management_app)]
 async fn grant_rule_storage_errors_roll_back_the_role(app: Application) -> laravel::Result<()> {
     let actor = account_with_role_management().await?;
 
@@ -520,7 +414,7 @@ async fn grant_rule_storage_errors_roll_back_the_role(app: Application) -> larav
 }
 
 /// All management actions require `roles.manage` before disclosing field or target errors.
-#[laravel::test(app = roles_app)]
+#[laravel::test(app = common::create)]
 async fn management_requires_its_own_permission(app: Application) -> laravel::Result<()> {
     let actor = TestAccount::persist().await?;
 
@@ -552,7 +446,7 @@ async fn management_requires_its_own_permission(app: Application) -> laravel::Re
 }
 
 /// Invalid definitions cannot reserve a key or introduce a new permission.
-#[laravel::test(app = management_app)]
+#[laravel::test(app = common::management_app)]
 async fn invalid_role_definitions_report_field_errors(app: Application) -> laravel::Result<()> {
     let actor = account_with_role_management().await?;
 
@@ -617,7 +511,7 @@ async fn invalid_role_definitions_report_field_errors(app: Application) -> larav
 }
 
 /// Signed-in accounts without roles.grant cannot grant roles, even to an existing account.
-#[laravel::test(app = roles_app)]
+#[laravel::test(app = common::create)]
 async fn granting_roles_requires_the_grant_permission(app: Application) -> laravel::Result<()> {
     let target = TestAccount::persist().await?;
 
@@ -654,7 +548,7 @@ async fn granting_roles_requires_the_grant_permission(app: Application) -> larav
 }
 
 /// An actor can grant each configured target, including on a retry.
-#[laravel::test(app = roles_app)]
+#[laravel::test(app = common::create)]
 async fn a_custom_role_with_grant_permission_can_assign_roles(app: Application) -> laravel::Result<()> {
     let actor = TestAccount::persist().await?;
 
@@ -721,7 +615,7 @@ async fn a_custom_role_with_grant_permission_can_assign_roles(app: Application) 
 }
 
 /// A missing recipient yields 404, while an unrelated write failure yields 500.
-#[laravel::test(app = roles_app)]
+#[laravel::test(app = common::create)]
 async fn grant_insert_errors_distinguish_missing_recipients(app: Application) -> laravel::Result<()> {
     let actor = TestAccount::persist().await?;
     let target = TestAccount::persist().await?;
@@ -762,7 +656,7 @@ async fn grant_insert_errors_distinguish_missing_recipients(app: Application) ->
 }
 
 /// Grants with extra fields fail before creating or changing an assignment, even on retry.
-#[laravel::test(app = roles_app)]
+#[laravel::test(app = common::create)]
 async fn extra_grant_fields_leave_assignments_unchanged(app: Application) -> laravel::Result<()> {
     let grantor = TestAccount::persist().await?;
     let recipient = TestAccount::persist().await?;
@@ -819,7 +713,7 @@ async fn extra_grant_fields_leave_assignments_unchanged(app: Application) -> lar
 }
 
 /// A grantor needs a direct edge from the same role that supplies assignment authority.
-#[laravel::test(app = management_app)]
+#[laravel::test(app = common::management_app)]
 async fn only_direct_rules_on_an_authorizing_role_allow_assignments(app: Application) -> laravel::Result<()> {
     let actor = account_with_role_management().await?;
 
@@ -907,7 +801,7 @@ async fn only_direct_rules_on_an_authorizing_role_allow_assignments(app: Applica
 }
 
 /// Authentication and permission checks precede decoding an overflowing recipient ULID.
-#[laravel::test(app = roles_app)]
+#[laravel::test(app = common::create)]
 async fn grant_permission_precedes_recipient_decoding(app: Application) -> laravel::Result<()> {
     let grantor = TestAccount::persist().await?;
     let url = "/api/users/80000000000000000000000000/roles";
@@ -929,7 +823,7 @@ async fn grant_permission_precedes_recipient_decoding(app: Application) -> larav
 }
 
 /// A direct rule for the requested role still cannot authorize a self-grant.
-#[laravel::test(app = roles_app)]
+#[laravel::test(app = common::create)]
 async fn grantors_cannot_grant_roles_to_themselves(app: Application) -> laravel::Result<()> {
     let grantor = TestAccount::persist().await?;
 
@@ -963,7 +857,7 @@ async fn grantors_cannot_grant_roles_to_themselves(app: Application) -> laravel:
 }
 
 /// Invalid grants report the offending field or the missing recipient without storing a role.
-#[laravel::test(app = roles_app)]
+#[laravel::test(app = common::create)]
 async fn grants_require_a_known_role_and_existing_recipient(app: Application) -> laravel::Result<()> {
     let grantor = TestAccount::persist().await?;
 

@@ -9,7 +9,7 @@ use sqlx::PgPool;
 /// # Errors
 ///
 /// Returns a database error or a timeout if the sessions do not block within ten seconds.
-pub(super) async fn wait_for_blocked_sessions(pool: &PgPool, expected: i64) -> laravel::Result<()> {
+pub async fn wait_for_blocked_sessions(pool: &PgPool, expected: i64) -> laravel::Result<()> {
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             let waiting = sqlx::query_scalar::<_, i64>(

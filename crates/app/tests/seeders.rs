@@ -1,14 +1,13 @@
 //! Feature coverage for the application seeder.
 
-#[path = "../../../tests/support/accounts.rs"]
-pub mod accounts;
+pub mod common;
 
-use accounts::Account;
 use app::seeders;
 use laravel::testing::prelude::*;
+use test_accounts::Account;
 
 /// The default seeder creates one verified sample account and assigns no roles.
-#[laravel::test]
+#[laravel::test(app = common::create)]
 async fn the_default_seeder_creates_the_test_user(app: Application) -> laravel::Result<()> {
     app.seed(seeders::database).await;
 

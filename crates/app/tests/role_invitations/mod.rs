@@ -6,12 +6,12 @@ use laravel::{
     testing::{TestResponse, prelude::*},
 };
 
-use crate::accounts::{self, Account};
+use crate::common;
 use roles::GrantRoles;
+use test_accounts::{Account, PASSWORD};
 
 use super::{
-    EMAIL, accept, app_with_committed_invitation, invitation_app, invite_fixtures, invite_with_roles,
-    wait_for_blocked_sessions,
+    EMAIL, accept, app_with_committed_invitation, invitation_app, invite_with_roles, wait_for_blocked_sessions,
 };
 
 /// Creates a sponsor, signs it in on this host and delivers the requested invitation.
@@ -35,9 +35,9 @@ pub(super) async fn sponsored_invitation(app: &Application, roles: &[&str]) -> l
 ///
 /// Returns an account or storage error if any part of the graph cannot be created.
 pub(super) async fn sponsor() -> laravel::Result<Account> {
-    let inviter = invite_fixtures::inviter().await?;
+    let inviter = common::inviter().await?;
 
-    invite_fixtures::assign_role(&inviter, "sponsors", &[GrantRoles::PERMISSION]).await?;
+    common::assign_role(&inviter, "sponsors", &[GrantRoles::PERMISSION]).await?;
 
     for key in ["alpha", "beta", "gamma", "extra"] {
         db::table("roles").insert(db::values! {key:key,name:key}).await?;
@@ -99,10 +99,10 @@ async fn assert_expansion_blocked(app: &Application, edit: &'static str) -> lara
 
 /// A denial must look like an unknown code and leave the reservation untouched.
 async fn assert_unusable_code(app: &Application, code: &str) -> laravel::Result<()> {
-    let unknown = accept(app, "unknown", accounts::PASSWORD).await;
+    let unknown = accept(app, "unknown", PASSWORD).await;
     unknown.assert_unprocessable().assert_invalid(&["token"]);
 
-    accept(app, code, accounts::PASSWORD)
+    accept(app, code, PASSWORD)
         .await
         .assert_exact_json(unknown.json())
         .assert_unprocessable();
@@ -171,10 +171,7 @@ async fn grant_paths_alone_cannot_authorize_acceptance(app: Application) -> lara
         .insert(db::values! { role: "recruiters", permission: "users.invite" })
         .await?;
 
-    accept(&app, &code, accounts::PASSWORD)
-        .await
-        .assert_no_content()
-        .assert_guest();
+    accept(&app, &code, PASSWORD).await.assert_no_content().assert_guest();
 
     let activated = Account::by_id(recipient.id).await?;
     assert_eq!(activated.email, recipient.email);
@@ -193,7 +190,7 @@ async fn an_alternate_grant_path_allows_reduced_powers(app: Application) -> lara
     let login = inviter.sign_in(&app).await?;
     let code = invite_with_roles(&app, &login, &["alpha", "extra"]).await?;
 
-    invite_fixtures::assign_role(&inviter, "alternate", &[GrantRoles::PERMISSION]).await?;
+    common::assign_role(&inviter, "alternate", &[GrantRoles::PERMISSION]).await?;
 
     db::query!(
         "INSERT INTO role_grant_rules VALUES ('alternate','alpha');
@@ -205,10 +202,7 @@ async fn an_alternate_grant_path_allows_reduced_powers(app: Application) -> lara
     .unprepared()
     .await?;
 
-    accept(&app, &code, accounts::PASSWORD)
-        .await
-        .assert_no_content()
-        .assert_guest();
+    accept(&app, &code, PASSWORD).await.assert_no_content().assert_guest();
 
     let user = Account::by_email(EMAIL).await?;
 
@@ -235,7 +229,7 @@ async fn acceptance_inserts_all_requested_roles_in_one_statement(app: Applicatio
     .unprepared()
     .await?;
 
-    accept(&app, &code, accounts::PASSWORD).await.assert_no_content();
+    accept(&app, &code, PASSWORD).await.assert_no_content();
 
     assert_eq!(db::table("assignment_inserts").pluck::<i64>("row_count").await?, [2]);
 
@@ -256,9 +250,7 @@ async fn failure_on_later_assignment_leaves_the_code_retryable(app: Application)
     .unprepared()
     .await?;
 
-    accept(&app, &code, accounts::PASSWORD)
-        .await
-        .assert_internal_server_error();
+    accept(&app, &code, PASSWORD).await.assert_internal_server_error();
 
     assert_pending(&app).await?;
 
@@ -266,19 +258,19 @@ async fn failure_on_later_assignment_leaves_the_code_retryable(app: Application)
         .unprepared()
         .await?;
 
-    accept(&app, &code, accounts::PASSWORD).await.assert_no_content();
+    accept(&app, &code, PASSWORD).await.assert_no_content();
 
     Ok(())
 }
 
 /// Commits a policy or assignment edit once acceptance is waiting for its lock.
 async fn accept_during_edit(app: &Application, code: &str, edit: &'static str) -> laravel::Result<TestResponse> {
-    let pool = sqlx::PgPool::connect(&crate::postgres::database_url().await?).await?;
+    let pool = sqlx::PgPool::connect(&test_postgres::database_url().await?).await?;
     let mut tx = pool.begin().await?;
 
     sqlx::query(edit).execute(&mut *tx).await?;
 
-    let (accepted, edited) = tokio::join!(accept(app, code, accounts::PASSWORD), async {
+    let (accepted, edited) = tokio::join!(accept(app, code, PASSWORD), async {
         wait_for_blocked_sessions(&pool, 1).await?;
 
         Ok::<_, laravel::Error>(tx.commit().await?)
@@ -322,7 +314,7 @@ async fn a_concurrent_grant_revocation_blocks_activation(fixture: Application) -
 async fn acceptance_retries_a_replaced_path_for_one_of_two_roles(fixture: Application) -> laravel::Result<()> {
     let inviter = sponsor().await?;
 
-    invite_fixtures::assign_role(&inviter, "delegates", &[GrantRoles::PERMISSION]).await?;
+    common::assign_role(&inviter, "delegates", &[GrantRoles::PERMISSION]).await?;
 
     db::query!(
         "UPDATE role_grant_rules SET source='delegates' WHERE source='sponsors' AND target='extra';
@@ -372,14 +364,14 @@ async fn a_cancelled_code_cannot_apply_staged_roles_to_the_replacement(app: Appl
 
     let fresh = super::invite_as(&app, &login).await?;
 
-    accept(&app, &old, accounts::PASSWORD)
+    accept(&app, &old, PASSWORD)
         .await
         .assert_unprocessable()
         .assert_invalid(&["token"]);
 
     assert_pending(&app).await?;
 
-    accept(&app, &fresh, accounts::PASSWORD).await.assert_no_content();
+    accept(&app, &fresh, PASSWORD).await.assert_no_content();
 
     let replacement = Account::by_email(EMAIL).await?;
 
@@ -401,12 +393,12 @@ async fn expired_roles_cannot_be_claimed_by_a_new_registrant(app: Application) -
     app.travel(48.hours());
 
     app.post("/api/register")
-        .json(json!({"name":"Registrant","email":EMAIL,"password":accounts::PASSWORD}))
+        .json(json!({"name":"Registrant","email":EMAIL,"password":PASSWORD}))
         .await
         .assert_status(201)
         .assert_json_path("roles", json!([]));
 
-    accept(&app, &code, accounts::PASSWORD)
+    accept(&app, &code, PASSWORD)
         .await
         .assert_unprocessable()
         .assert_invalid(&["token"]);
@@ -432,7 +424,7 @@ async fn acceptance_only_uses_stored_authority(app: Application) -> laravel::Res
         ("roles", json!(["extra"])),
         ("role_policy", json!({})),
     ] {
-        let mut body = json!({"token":code,"password":accounts::PASSWORD});
+        let mut body = json!({"token":code,"password":PASSWORD});
 
         body[field] = value;
 
@@ -458,7 +450,7 @@ async fn issuing_with_roles_rechecks_a_concurrent_assignment_change(_fixture: Ap
     let app = app_with_committed_invitation().await?;
 
     app.scope(async || {
-        let pool = sqlx::PgPool::connect(&crate::postgres::database_url().await?).await?;
+        let pool = sqlx::PgPool::connect(&test_postgres::database_url().await?).await?;
 
         let login = inviter.sign_in(&app).await?;
         for (from, to, email, status) in [
@@ -546,7 +538,7 @@ async fn expansion_beyond_a_disabled_rule_is_safe(app: Application) -> laravel::
         .insert(db::values! {role: "extra", permission: "roles.manage"})
         .await?;
 
-    accept(&app, &code, accounts::PASSWORD).await.assert_no_content();
+    accept(&app, &code, PASSWORD).await.assert_no_content();
 
     let recipient = Account::by_email(EMAIL).await?;
 
@@ -572,7 +564,7 @@ async fn revoking_one_target_blocks_the_entire_invitation(app: Application) -> l
         .delete()
         .await?;
 
-    accept(&app, &code, accounts::PASSWORD)
+    accept(&app, &code, PASSWORD)
         .await
         .assert_unprocessable()
         .assert_invalid(&["token"]);
@@ -587,7 +579,7 @@ async fn expansion_waits_for_an_authorized_acceptance_to_commit(fixture: Applica
     let app = app_with_committed_invitation().await?;
 
     app.scope(async || {
-        let pool = sqlx::PgPool::connect(&crate::postgres::database_url().await?).await?;
+        let pool = sqlx::PgPool::connect(&test_postgres::database_url().await?).await?;
 
         let mut barrier = pool.begin().await?;
 
@@ -595,7 +587,7 @@ async fn expansion_waits_for_an_authorized_acceptance_to_commit(fixture: Applica
             .execute(&mut *barrier)
             .await?;
 
-        let (accepted, expanded) = tokio::join!(accept(&app, &code, accounts::PASSWORD), async {
+        let (accepted, expanded) = tokio::join!(accept(&app, &code, PASSWORD), async {
             wait_for_blocked_sessions(&pool, 1).await?;
 
             let (inserted, released) = tokio::join!(

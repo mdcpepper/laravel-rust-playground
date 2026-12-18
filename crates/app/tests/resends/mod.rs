@@ -1,15 +1,16 @@
 //! Resending a private code for an existing reservation.
 
-use crate::accounts::{self, Account};
+use crate::common;
 use laravel::{db, mail, testing::prelude::*};
+use test_accounts::{Account, PASSWORD};
 use users::invitations::deliver_pending;
 
-use super::{EMAIL, accept, invitation_app, invite_as, invite_fixtures, role_invitations};
+use super::{EMAIL, accept, invitation_app, invite_as, role_invitations};
 
 /// Only the replacement code delivered by the scheduler can activate the same account.
 #[laravel::test(app = invitation_app)]
 async fn resend_rotates_the_code_and_preserves_the_inviters_session(app: Application) -> laravel::Result<()> {
-    let inviter = invite_fixtures::inviter().await?;
+    let inviter = common::inviter().await?;
     let login = inviter.sign_in(&app).await?;
 
     let old = invite_as(&app, &login).await?;
@@ -27,7 +28,7 @@ async fn resend_rotates_the_code_and_preserves_the_inviters_session(app: Applica
 
     mailbox.assert_nothing_sent();
 
-    accept(&app, &old, accounts::PASSWORD)
+    accept(&app, &old, PASSWORD)
         .await
         .assert_unprocessable()
         .assert_invalid(&["token"]);
@@ -42,7 +43,7 @@ async fn resend_rotates_the_code_and_preserves_the_inviters_session(app: Applica
 
     let new = message.text().unwrap().lines().last().unwrap();
 
-    accept(&app, new, accounts::PASSWORD).await.assert_no_content();
+    accept(&app, new, PASSWORD).await.assert_no_content();
 
     app.assert_database_has("users", json!({"id":pending.id,"email":EMAIL}))
         .await;
@@ -59,7 +60,7 @@ async fn resend_one_second_before_expiry_keeps_the_deadline(app: Application) ->
 
     let expires = laravel::now().plus(48.hours()).timestamp();
 
-    let inviter = invite_fixtures::inviter().await?;
+    let inviter = common::inviter().await?;
     let login = inviter.sign_in(&app).await?;
 
     invite_as(&app, &login).await?;
@@ -89,7 +90,7 @@ async fn resend_one_second_before_expiry_keeps_the_deadline(app: Application) ->
 
     app.travel_to(expires);
 
-    accept(&app, code, accounts::PASSWORD)
+    accept(&app, code, PASSWORD)
         .await
         .assert_unprocessable()
         .assert_invalid(&["token"]);
@@ -97,7 +98,7 @@ async fn resend_one_second_before_expiry_keeps_the_deadline(app: Application) ->
     app.post(&path).with_cookies_from(&login).await.assert_not_found();
 
     app.post("/api/register")
-        .json(json!({"name":"New registrant","email":EMAIL,"password":accounts::PASSWORD}))
+        .json(json!({"name":"New registrant","email":EMAIL,"password":PASSWORD}))
         .await
         .assert_status(201);
 
@@ -109,7 +110,7 @@ async fn resend_one_second_before_expiry_keeps_the_deadline(app: Application) ->
 /// Request fields can neither change the reservation nor bypass session, ownership or policy checks.
 #[laravel::test(app = invitation_app)]
 async fn resend_checks_authority_before_fields(app: Application) -> laravel::Result<()> {
-    let owner = invite_fixtures::inviter().await?;
+    let owner = common::inviter().await?;
     let login = owner.sign_in(&app).await?;
 
     let old = invite_as(&app, &login).await?;
@@ -120,7 +121,7 @@ async fn resend_checks_authority_before_fields(app: Application) -> laravel::Res
 
     let other = Account::verified().create().await?;
 
-    invite_fixtures::assign_role(
+    common::assign_role(
         &other,
         "editors",
         &[roles::ManageRoles::PERMISSION, users::InviteUsers::PERMISSION],
@@ -180,9 +181,9 @@ async fn resend_checks_authority_before_fields(app: Application) -> laravel::Res
 
     app.assert_database_empty("invitation_resend_limits").await;
 
-    invite_fixtures::assign_role(&owner, "recovered", &[users::InviteUsers::PERMISSION]).await?;
+    common::assign_role(&owner, "recovered", &[users::InviteUsers::PERMISSION]).await?;
 
-    accept(&app, &old, accounts::PASSWORD).await.assert_no_content();
+    accept(&app, &old, PASSWORD).await.assert_no_content();
 
     Ok(())
 }
@@ -207,7 +208,7 @@ async fn resend_rechecks_staged_roles_without_refreshing_the_approval(app: Appli
         .await
         .assert_forbidden();
 
-    invite_fixtures::assign_role(&owner, "substitute", &[roles::GrantRoles::PERMISSION]).await?;
+    common::assign_role(&owner, "substitute", &[roles::GrantRoles::PERMISSION]).await?;
 
     db::query!("INSERT INTO role_grant_rules VALUES ('substitute','extra'); INSERT INTO role_permissions VALUES ('gamma','roles.manage')").unprepared().await?;
 
@@ -238,7 +239,7 @@ async fn resend_rechecks_staged_roles_without_refreshing_the_approval(app: Appli
 
     let code = messages.first().unwrap().text().unwrap().lines().last().unwrap();
 
-    accept(&app, &old, accounts::PASSWORD)
+    accept(&app, &old, PASSWORD)
         .await
         .assert_unprocessable()
         .assert_invalid(&["token"]);
@@ -247,7 +248,7 @@ async fn resend_rechecks_staged_roles_without_refreshing_the_approval(app: Appli
         .unprepared()
         .await?;
 
-    accept(&app, code, accounts::PASSWORD)
+    accept(&app, code, PASSWORD)
         .await
         .assert_unprocessable()
         .assert_invalid(&["token"]);
@@ -258,7 +259,7 @@ async fn resend_rechecks_staged_roles_without_refreshing_the_approval(app: Appli
     .unprepared()
     .await?;
 
-    accept(&app, code, accounts::PASSWORD).await.assert_no_content();
+    accept(&app, code, PASSWORD).await.assert_no_content();
 
     let assigned = db::table("user_roles")
         .filter(db::col("user_id").eq(id))
@@ -300,10 +301,10 @@ async fn a_missing_requested_role_conflicts_on_resend(app: Application) -> larav
 async fn resend_allowance_follows_the_normalized_email(app: Application) -> laravel::Result<()> {
     app.freeze_second();
 
-    let first = invite_fixtures::inviter().await?;
+    let first = common::inviter().await?;
     let second = Account::verified().create().await?;
 
-    invite_fixtures::assign_role(&second, "senders", &[users::InviteUsers::PERMISSION]).await?;
+    common::assign_role(&second, "senders", &[users::InviteUsers::PERMISSION]).await?;
 
     let first_login = first.sign_in(&app).await?;
     let second_login = second.sign_in(&app).await?;
@@ -375,7 +376,7 @@ async fn resend_allowance_follows_the_normalized_email(app: Application) -> lara
 /// A storage failure after rotation restores the old delivery and permits an immediate retry.
 #[laravel::test(app = invitation_app)]
 async fn resend_rolls_back_delivery_and_allowance_together(app: Application) -> laravel::Result<()> {
-    let owner = invite_fixtures::inviter().await?;
+    let owner = common::inviter().await?;
     let login = owner.sign_in(&app).await?;
 
     let issued = app
@@ -419,7 +420,7 @@ async fn resend_rolls_back_delivery_and_allowance_together(app: Application) -> 
 async fn concurrent_resends_share_one_window_starting_at_rotation(fixture: Application) -> laravel::Result<()> {
     fixture.freeze_second();
 
-    let owner = invite_fixtures::inviter().await?;
+    let owner = common::inviter().await?;
     let fixture_login = owner.sign_in(&fixture).await?;
 
     invite_as(&fixture, &fixture_login).await?;
@@ -433,7 +434,7 @@ async fn concurrent_resends_share_one_window_starting_at_rotation(fixture: Appli
     app.travel_to(now);
 
     app.scope(async || {
-        let pool = sqlx::PgPool::connect(&crate::postgres::database_url().await?).await?;
+        let pool = sqlx::PgPool::connect(&test_postgres::database_url().await?).await?;
 
         let first_login = owner.sign_in(&app).await?;
         let second_login = owner.sign_in(&app).await?;
@@ -475,7 +476,7 @@ async fn concurrent_resends_share_one_window_starting_at_rotation(fixture: Appli
 /// Acceptance of the original code and its replacement contend for the same reservation.
 #[laravel::test(app = invitation_app)]
 async fn resend_races_acceptance_of_the_original_code(fixture: Application) -> laravel::Result<()> {
-    let owner = invite_fixtures::inviter().await?;
+    let owner = common::inviter().await?;
     let fixture_login = owner.sign_in(&fixture).await?;
 
     let code = invite_as(&fixture, &fixture_login).await?;
@@ -490,7 +491,7 @@ async fn resend_races_acceptance_of_the_original_code(fixture: Application) -> l
         let login = owner.sign_in(&app).await?;
         let (resend, accepted) = super::race_on_pending_account(
             async { app.post(&path).with_cookies_from(&login).await },
-            accept(&app, &code, accounts::PASSWORD),
+            accept(&app, &code, PASSWORD),
         )
         .await?;
 
@@ -512,7 +513,7 @@ async fn resend_races_acceptance_of_the_original_code(fixture: Application) -> l
 /// Cancellation can remove a rotated invitation, and a waiting resend cannot recreate it.
 #[laravel::test(app = invitation_app)]
 async fn resend_races_cancellation(fixture: Application) -> laravel::Result<()> {
-    let owner = invite_fixtures::inviter().await?;
+    let owner = common::inviter().await?;
     let fixture_login = owner.sign_in(&fixture).await?;
 
     invite_as(&fixture, &fixture_login).await?;

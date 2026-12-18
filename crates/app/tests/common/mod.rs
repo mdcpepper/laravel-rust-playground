@@ -1,20 +1,36 @@
 //! Application builders for HTTP feature tests.
+//!
+//! `#[laravel::test(app = common::create)]` uses [`create`]. Custom hosts can extend [`configure`]
+//! to change drivers while retaining the same PostgreSQL container and database isolation.
+
+mod inviters;
+pub mod locks;
+pub mod postgres;
+mod roles;
+mod sessions;
+
+pub use inviters::inviter;
+pub use roles::assign_role;
+pub use sessions::session_app;
 
 use laravel::{Application, foundation::ApplicationBuilder};
 
-/// Builds a fresh application from `.env.testing` or `.env` with the overrides from [`configure`].
+/// Builds a fresh test application with an isolated PostgreSQL database.
 ///
 /// # Panics
 ///
-/// Panics if the test application fails its startup checks.
+/// Panics if Docker cannot start PostgreSQL or the application fails its startup checks.
 pub fn create() -> Application {
     configure().create()
 }
 
 /// Configures database refreshes and test drivers for sessions, queues, and other services.
+///
+/// # Panics
+///
+/// Panics if Docker cannot start the PostgreSQL test container.
 pub fn configure() -> ApplicationBuilder {
-    crate::configure()
-        .for_testing(env!("CARGO_MANIFEST_DIR"))
+    test_postgres::configure(app::configure().for_testing(env!("CARGO_MANIFEST_DIR")))
         .with_envs([
             ("APP_ENV", "testing"),
             ("APP_DEBUG", "true"),

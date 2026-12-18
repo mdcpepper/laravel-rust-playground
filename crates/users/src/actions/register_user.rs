@@ -42,9 +42,9 @@ mod tests {
     use laravel::{prelude::route, testing::prelude::*};
 
     use crate::{
-        accounts::PASSWORD, http::handlers::registrations::Registrations, repository::MockUsersRepository,
-        testing::mock_accounts_app,
+        http::handlers::registrations::Registrations, repository::MockUsersRepository, testing::mock_accounts_app,
     };
+    use test_accounts::PASSWORD;
 
     use super::RegisterUserAction;
 

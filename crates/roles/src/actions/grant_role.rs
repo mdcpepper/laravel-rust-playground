@@ -99,7 +99,7 @@ mod tests {
 
     use crate::{
         ActingUser, GrantRoleAction, GrantRoles, RoleKey,
-        testing::{TestAccount, allow_role_grants, connection, roles_app, roles_app_with_grantor},
+        testing::{TestAccount, allow_role_grants, roles_app, roles_app_with_grantor},
     };
 
     /// Removing the assignment that supplied `roles.grant` invalidates a previously issued permit.
@@ -166,7 +166,7 @@ mod tests {
         }
 
         // Commit the revocation independently of Laravel's per-test rollback.
-        let url = connection::database_url().await?;
+        let url = test_postgres::database_url().await?;
         let mut writer = PgConnection::connect(&url).await?;
 
         sqlx::query("INSERT INTO role_grant_rules (source, target) VALUES ('delegates', 'reviewers')")

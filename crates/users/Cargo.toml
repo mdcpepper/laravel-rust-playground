@@ -19,6 +19,8 @@ sha2 = "0.11"
 tokio = { version = "1", features = ["rt"] }
 
 [dev-dependencies]
+test-accounts.workspace = true
+test-postgres.workspace = true
 mockall = "0.15"
 
 [lints]

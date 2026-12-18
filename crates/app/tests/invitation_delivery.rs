@@ -1,8 +1,8 @@
 //! Delivery and retry of user invitations issued through the HTTP endpoint.
 
-#[path = "../../../tests/support/accounts.rs"]
-pub mod accounts;
+pub mod common;
 
+use common::{inviter, locks, postgres};
 use laravel::{
     config::mail::{MailerConfig, Resend},
     db,
@@ -11,15 +11,7 @@ use laravel::{
     testing::prelude::*,
     time::Timestamp,
 };
-
 use users::invitations::deliver_pending;
-#[path = "support/inviters.rs"]
-mod invite_fixtures;
-#[path = "support/locks.rs"]
-mod locks;
-#[path = "support/postgres.rs"]
-mod postgres;
-use invite_fixtures::inviter;
 
 /// Configures the actual mail transport for the test's in-process HTTP provider.
 fn with_resend(builder: ApplicationBuilder) -> ApplicationBuilder {
@@ -34,12 +26,12 @@ fn with_resend(builder: ApplicationBuilder) -> ApplicationBuilder {
 
 /// Runs the invitation HTTP request with the test database and mail provider.
 fn mail_app() -> Application {
-    with_resend(app::testing::configure()).create()
+    with_resend(common::configure()).create()
 }
 
 /// Tries Resend first and reaches a logging transport through a nested fallback.
 fn nested_failover_app() -> Application {
-    with_resend(app::testing::configure())
+    with_resend(common::configure())
         .with_config(|config, _| {
             config.mail.add_mailer("fallback", MailerConfig::failover(["log"]));
             config
@@ -157,7 +149,7 @@ async fn a_mail_failure_retries_the_same_code_after_restart(app: Application) ->
 }
 
 /// Logging mail transports must leave secret invitations available for real delivery.
-#[laravel::test]
+#[laravel::test(app = common::create)]
 async fn log_mailer_keeps_the_invitation_queued(app: Application) -> laravel::Result<()> {
     assert_invitation_stays_queued(&app).await
 }
@@ -223,7 +215,7 @@ async fn delivery_cannot_claim_a_code_that_expired_while_waiting(fixture: Applic
         .scope(async || {
             let http = client::fake().with("api.resend.com/emails", json!({"id": "sent"}));
 
-            let pool = sqlx::PgPool::connect(&crate::postgres::database_url().await?).await?;
+            let pool = sqlx::PgPool::connect(&test_postgres::database_url().await?).await?;
 
             let mut lock = pool.begin().await?;
 

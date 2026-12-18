@@ -1,28 +1,4 @@
-//! Roleless account fixtures for the users and application test hosts.
-//!
-//! Include this module once at the test binary's root. Nested helpers can import
-//! `crate::accounts::Account` and use the same row type. Assign roles separately.
-//!
-//! ```no_run
-//! use crate::accounts::Account;
-//! use laravel::testing::prelude::*;
-//! use users::http::handlers::Users;
-//!
-//! # async fn check_access(app: Application) -> laravel::Result<()> {
-//! let user = Account::unverified().email("Reader@example.test").create().await?;
-//! let login = user.sign_in(&app).await?;
-//! let response = app.get(route!(Users::index)?).with_cookies_from(&login).await;
-//! response.assert_forbidden();
-//! user.assert_authenticated(&response);
-//! assert_eq!(Account::by_id(user.id).await?, user);
-//! # Ok(())
-//! # }
-//! ```
-//!
-//! Users integration tests use these fixtures for account state and pass session
-//! cookies to the authenticated actor route when composing actions.
-//! Application tests assign roles explicitly and use the same host for each
-//! session and the authenticated requests that follow it.
+//! Account fixture creation, lookup and session assertions.
 
 use laravel::{
     auth::Authenticatable,

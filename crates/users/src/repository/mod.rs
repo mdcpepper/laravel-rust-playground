@@ -12,9 +12,9 @@ pub(super) mod authentication;
 mod database;
 mod invitations;
 mod reservations;
+pub mod seeders;
 
 #[cfg(permit_privacy)]
-#[path = "../../tests/privacy/sibling.rs"]
 mod permit_privacy;
 
 #[cfg(test)]

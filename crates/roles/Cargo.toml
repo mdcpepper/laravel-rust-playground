@@ -8,10 +8,6 @@ publish.workspace = true
 [package.metadata.verus]
 verify = true
 
-[[test]]
-name = "roles"
-path = "tests/roles/mod.rs"
-
 [dependencies]
 api-docs-macros = { path = "../api-docs/macros" }
 utoipa.workspace = true
@@ -24,6 +20,8 @@ tokio = { version = "1", features = ["rt", "sync"] }
 vstd = "=0.0.0-2026-11-22-0344"
 
 [dev-dependencies]
+test-postgres.workspace = true
+test-roles.workspace = true
 mockall = "0.15"
 
 [lints]

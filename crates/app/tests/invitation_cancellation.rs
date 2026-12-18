@@ -1,23 +1,16 @@
 //! Withdrawal of pending invitations by the original inviter.
 
-#[path = "../../../tests/support/accounts.rs"]
-pub mod accounts;
+pub mod common;
 
-use accounts::Account;
+use common::{locks, postgres};
 use laravel::{
     db,
     testing::{TestResponse, prelude::*},
 };
+use test_accounts::{Account, PASSWORD};
 
 use roles::ManageRoles;
 use users::InviteUsers;
-
-#[path = "support/inviters.rs"]
-mod invite_fixtures;
-#[path = "support/locks.rs"]
-mod locks;
-#[path = "support/postgres.rs"]
-mod postgres;
 
 /// Issues a roleless invitation through the public endpoint.
 async fn invite(app: &Application, login: &TestResponse, email: &str) -> TestResponse {
@@ -28,9 +21,9 @@ async fn invite(app: &Application, login: &TestResponse, email: &str) -> TestRes
 }
 
 /// Permission is checked before the route ID, and the session must belong to the original inviter.
-#[laravel::test]
+#[laravel::test(app = common::create)]
 async fn only_the_original_inviter_with_current_authority_can_cancel(app: Application) -> laravel::Result<()> {
-    let inviter = invite_fixtures::inviter().await?;
+    let inviter = common::inviter().await?;
     let login = inviter.sign_in(&app).await?;
     let created = invite(&app, &login, "recipient@example.test").await;
 
@@ -50,7 +43,7 @@ async fn only_the_original_inviter_with_current_authority_can_cancel(app: Applic
 
     let other = Account::verified().create().await?;
 
-    invite_fixtures::assign_role(
+    common::assign_role(
         &other,
         "coordinators",
         &[ManageRoles::PERMISSION, InviteUsers::PERMISSION],
@@ -68,7 +61,7 @@ async fn only_the_original_inviter_with_current_authority_can_cancel(app: Applic
         .delete()
         .await?;
 
-    invite_fixtures::assign_role(&inviter, "policy-editors", &[ManageRoles::PERMISSION]).await?;
+    common::assign_role(&inviter, "policy-editors", &[ManageRoles::PERMISSION]).await?;
 
     for target in [&path[..], "/api/invitations/invalid"] {
         app.delete(target).with_cookies_from(&login).await.assert_forbidden();
@@ -86,9 +79,9 @@ async fn only_the_original_inviter_with_current_authority_can_cancel(app: Applic
 }
 
 /// The request sees the grant during authorization and waits for its concurrent removal before releasing anything.
-#[laravel::test]
+#[laravel::test(app = common::create)]
 async fn revocation_while_cancellation_waits_preserves_the_invitation(fixture: Application) -> laravel::Result<()> {
-    let inviter = invite_fixtures::inviter().await?;
+    let inviter = common::inviter().await?;
     let fixture_login = inviter.sign_in(&fixture).await?;
     let created = invite(&fixture, &fixture_login, "invitee@example.test").await;
 
@@ -104,7 +97,7 @@ async fn revocation_while_cancellation_waits_preserves_the_invitation(fixture: A
     app.boot().await?;
 
     app.scope(async || {
-        let pool = sqlx::PgPool::connect(&crate::postgres::database_url().await?).await?;
+        let pool = sqlx::PgPool::connect(&test_postgres::database_url().await?).await?;
 
         let login = inviter.sign_in(&app).await?;
         let mut revocation = pool.begin().await?;
@@ -142,11 +135,11 @@ async fn revocation_while_cancellation_waits_preserves_the_invitation(fixture: A
 }
 
 /// Expiry closes the cancellation window even when the expired account still reserves the address.
-#[laravel::test]
+#[laravel::test(app = common::create)]
 async fn cancellation_at_the_deadline_returns_not_found(app: Application) -> laravel::Result<()> {
     app.freeze_second();
 
-    let inviter = invite_fixtures::inviter().await?;
+    let inviter = common::inviter().await?;
     let login = inviter.sign_in(&app).await?;
     let created = invite(&app, &login, "recipient@example.test").await;
 
@@ -168,9 +161,9 @@ async fn cancellation_at_the_deadline_returns_not_found(app: Application) -> lar
 }
 
 /// A failed cascade leaves the reservation and delivery retryable. A later withdrawal permits registration.
-#[laravel::test]
+#[laravel::test(app = common::create)]
 async fn failed_release_preserves_the_invitation_until_retry(app: Application) -> laravel::Result<()> {
-    let inviter = invite_fixtures::inviter().await?;
+    let inviter = common::inviter().await?;
     let login = inviter.sign_in(&app).await?;
 
     let email = "invitee@example.test";
@@ -221,7 +214,7 @@ async fn failed_release_preserves_the_invitation_until_retry(app: Application) -
 
     let registered = app
         .post("/api/register")
-        .json(json!({"name":"Registrant", "email":email.to_uppercase(), "password":accounts::PASSWORD}))
+        .json(json!({"name":"Registrant", "email":email.to_uppercase(), "password":PASSWORD}))
         .await;
 
     registered.assert_status(201).assert_json_path("roles", json!([]));
@@ -237,9 +230,9 @@ async fn failed_release_preserves_the_invitation_until_retry(app: Application) -
 }
 
 /// A withdrawal releases the address immediately. A retry keeps the replacement intact.
-#[laravel::test]
+#[laravel::test(app = common::create)]
 async fn cancellation_releases_only_the_original_reservation(app: Application) -> laravel::Result<()> {
-    let inviter = invite_fixtures::inviter().await?;
+    let inviter = common::inviter().await?;
     let login = inviter.sign_in(&app).await?;
 
     let created = invite(&app, &login, "Straße@example.test").await;

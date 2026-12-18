@@ -47,11 +47,11 @@ mod tests {
 
     use crate::{
         InviteUsers, IssueInvitationAction,
-        accounts::PASSWORD,
         http::handlers::invitation_acceptances::InvitationAcceptances,
         repository::MockInvitationRepository,
         testing::{assign_reader, mock_invitations_app, verified_user, with_actor},
     };
+    use test_accounts::PASSWORD;
 
     use super::AcceptInvitationAction;
 

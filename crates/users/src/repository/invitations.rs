@@ -379,9 +379,9 @@ mod tests {
 
     use crate::{
         InviteUsers,
-        accounts::PASSWORD,
         testing::{assign_reader, users_app, verified_user},
     };
+    use test_accounts::PASSWORD;
 
     use crate::actions::{AcknowledgeInvitationDeliveryAction, ClaimInvitationDeliveryAction};
     use crate::invitations::claim_due;

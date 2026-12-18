@@ -2,7 +2,6 @@
 
 use std::future;
 
-use crate::testing::connection;
 use sqlx::{Connection, PgConnection};
 
 use laravel::{db, http::StatusCode, routing::Params, str::Ulid, testing::prelude::*};
@@ -103,7 +102,7 @@ fn reports_app() -> laravel::Application {
 
 /// Rechecks the retained target and verifies which mappings a concurrent writer could still change.
 async fn check_report_locks(permit: &Permit<ViewReport>, target: Ulid, unlocked: &[&str]) -> laravel::Result<()> {
-    let url = connection::database_url().await?;
+    let url = test_postgres::database_url().await?;
     let mut tx = db::begin().await?;
 
     assert_eq!(*permit.require_in(&mut tx).await?, target);

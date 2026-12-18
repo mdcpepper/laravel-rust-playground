@@ -5,10 +5,6 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
-# Laravel's test macro uses `app::testing::create` by default.
-[lib]
-name = "app"
-
 [dependencies]
 api-docs = { path = "../api-docs" }
 laravel-rust = { version = "0.3", default-features = false, features = ["database-postgres"] }
@@ -19,6 +15,8 @@ users = { path = "../users" }
 [dev-dependencies]
 serde_json = "1"
 sqlx.workspace = true
+test-accounts.workspace = true
+test-postgres.workspace = true
 tokio = { version = "1", features = ["macros", "time"] }
 
 [lints.rust]

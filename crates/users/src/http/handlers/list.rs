@@ -104,10 +104,10 @@ mod tests {
 
     use crate::{
         ListUsersAction, UserData, UsersPage,
-        accounts::Account,
         repository::MockUsersRepository,
         testing::{assign_reader, mock_accounts_app, verified_user},
     };
+    use test_accounts::Account;
 
     /// The user handler registered by the mock account provider.
     type Users = super::Users<ListUsersAction<MockUsersRepository>>;

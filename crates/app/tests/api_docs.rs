@@ -1,9 +1,11 @@
 //! Public documentation routes on the application host.
 
+pub mod common;
+
 use laravel::testing::prelude::*;
 
 /// Visitors can open Stoplight and load the document it displays.
-#[laravel::test]
+#[laravel::test(app = common::create)]
 async fn visitors_can_open_api_docs(app: Application) {
     app.get("/api/docs")
         .await
@@ -14,7 +16,7 @@ async fn visitors_can_open_api_docs(app: Application) {
 }
 
 /// Every registered business operation can be found in the public document.
-#[laravel::test]
+#[laravel::test(app = common::create)]
 async fn openapi_matches_the_application_routes(app: Application) {
     use std::collections::BTreeSet;
 

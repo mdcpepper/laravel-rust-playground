@@ -1,9 +1,7 @@
 //! Account password storage and session authentication through the application guard.
 
-#[path = "../../../tests/support/accounts.rs"]
-pub mod accounts;
+pub mod common;
 
-use accounts::Account;
 use laravel::{
     auth::{Authenticatable, Authenticated},
     hash::PasswordHash,
@@ -13,7 +11,7 @@ use laravel::{
     testing::prelude::*,
     time::Timestamp,
 };
-
+use test_accounts::Account;
 use users::{
     AccountPassword, User,
     http::handlers::{Users, sessions},
@@ -21,7 +19,7 @@ use users::{
 
 /// Exercises password writes and sign-in without exposing test endpoints in the application.
 fn password_app() -> Application {
-    app::testing::configure()
+    common::configure()
         .with_env("SESSION_DRIVER", "database")
         .with_routing(|routing, _| {
             routing.web(|route| {

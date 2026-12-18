@@ -1,37 +1,35 @@
-//! HTTP fixtures for listing users.
+//! Test hosts for account storage and the user directory.
 
 use laravel::{
     Application,
     db::{self, values},
     foundation::ApplicationBuilder,
     str::Ulid,
-    testing::{TestRequest, TestResponse as ActorAuth},
 };
-use roles::RolesServiceProvider;
 use users::{ListUsers, User, UsersServiceProvider, configure_session_auth};
 
-use crate::accounts::Account;
+pub use test_accounts::actor::with_session as with_actor;
+use test_accounts::{Account, actor, host};
 
-mod actor;
-pub(super) use actor::with_actor;
-
-/// Restores the account through the session guard on the actor route.
-fn authenticate(request: TestRequest, auth: &ActorAuth) -> TestRequest {
-    request.with_cookies_from(auth)
+/// Boots the account schema without the directory test routes.
+pub fn accounts_app() -> Application {
+    host::configure::<User>(env!("CARGO_MANIFEST_DIR"), UsersServiceProvider::default())
+        .refresh_database()
+        .create()
 }
 
 /// Boots the domain providers with database sessions.
-pub(super) fn domain_app() -> Application {
+pub fn create() -> Application {
     configure().create()
 }
 
 /// Runs the listing tests with committed fixtures visible to the revoking session.
-pub(super) fn revocation_app() -> Application {
+pub fn revocation_app() -> Application {
     configure().seed_once(revocation_reader).create()
 }
 
 /// Exact address of the reader committed by the revocation seeder.
-pub(super) const REVOCATION_READER: &str = "revocation-reader@example.test";
+pub const REVOCATION_READER: &str = "revocation-reader@example.test";
 
 /// Supplies the other half of each grant so each test revokes exactly the row it committed.
 ///
@@ -59,18 +57,13 @@ async fn revocation_reader() -> laravel::Result<()> {
 
 /// Configures the domain providers, session guard and actor fixture.
 fn configure() -> ApplicationBuilder {
-    Application::configure()
-        .for_testing(env!("CARGO_MANIFEST_DIR"))
-        .with_providers(|providers| {
-            providers.add(UsersServiceProvider::default());
-            providers.add(RolesServiceProvider::for_user::<User>());
-        })
+    host::configure::<User>(env!("CARGO_MANIFEST_DIR"), UsersServiceProvider::default())
         .with_auth(configure_session_auth)
         .refresh_database()
         .with_env("SESSION_DRIVER", "database")
         .with_env("CACHE_STORE", "memory")
         .with_routing(|routing, _| {
-            routing.api(actor::routes);
+            routing.api(actor::routes::<User>);
         })
 }
 
@@ -79,7 +72,7 @@ fn configure() -> ApplicationBuilder {
 /// # Errors
 ///
 /// Returns a database error if creating or assigning the role fails.
-pub(super) async fn assign_new_role(user_id: Ulid, role: &str) -> laravel::Result<()> {
+pub async fn assign_new_role(user_id: Ulid, role: &str) -> laravel::Result<()> {
     db::table("roles").insert(values! { key: role, name: role }).await?;
 
     db::table("user_roles")

@@ -7,5 +7,4 @@ fn main() {
     println!("cargo::rustc-check-cfg=cfg(permit_privacy)");
     println!("cargo::rerun-if-changed=database/migrations");
     println!("cargo::rerun-if-changed=database/queries");
-    println!("cargo::rerun-if-changed=tests/migrations");
 }
