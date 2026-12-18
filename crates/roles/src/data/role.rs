@@ -9,7 +9,7 @@ use laravel::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{GrantRoles, Permission, PermissionKey, Policy, UserPermissions};
+use crate::{Permission, PermissionKey, Policy, UserPermissions};
 
 /// Stable identifier used by role routes and assignments. Renaming a role
 /// changes only its display name.
@@ -217,9 +217,9 @@ impl ValidationRule for KeyArray {
     }
 }
 
-/// Policies governing role definitions and assignments.
+/// Laravel abilities for evaluating requirements and checking grant recipients.
 #[derive(Debug)]
-pub struct RolePolicy;
+pub(crate) struct RolePolicy;
 
 #[laravel::auth::policy]
 impl RolePolicy {
@@ -228,14 +228,9 @@ impl RolePolicy {
         actor.has_required_permissions(rule)
     }
 
-    /// Checks a typed permission against the actor's resolved permissions.
-    pub fn has_permission(actor: &UserPermissions, permission: Permission) -> bool {
-        actor.has(permission)
-    }
-
-    /// Checks the general permission and recipient before the write checks the requested key.
-    pub fn grant(actor: &UserPermissions, recipient: Ulid) -> bool {
-        actor.has(GrantRoles::PERMISSION) && actor.id() != recipient
+    /// A grant must go to an account other than the actor.
+    pub(super) fn is_different_recipient(actor: &UserPermissions, recipient: Ulid) -> bool {
+        actor.id() != recipient
     }
 }
 

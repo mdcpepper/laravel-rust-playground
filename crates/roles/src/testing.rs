@@ -1,13 +1,7 @@
 //! Account identities and application setup for the roles crate's own tests.
 
 use laravel::{
-    Application,
-    auth::{Authenticated, Authorizable},
-    container::Inject,
-    db,
-    foundation::ApplicationBuilder,
-    http,
-    str::Ulid,
+    Application, auth::Authenticated, container::Inject, db, foundation::ApplicationBuilder, http, str::Ulid,
     validation::Valid,
 };
 use laravel_http::auth::{AuthCache, RequestUser};
@@ -19,7 +13,7 @@ mod support;
 pub(crate) use support::{TestAccount, allow_role_grants};
 
 use crate::{
-    ActingUser, Authorized, GrantRoles, ManageRoles, Permission, RolePolicy, RolesServiceProvider,
+    ActingUser, Authorized, GrantRoles, ManageRoles, Permission, RolesServiceProvider,
     actions::CreateRoleAction,
     data::RoleDefinition,
     http::handlers::Roles,
@@ -138,7 +132,6 @@ pub(crate) fn configure() -> ApplicationBuilder {
                 route
                     .middleware(crate::api_credentials::<TestAccount>())
                     .group(|route| {
-                        route.get("/permission-check", permission_check);
                         route
                             .get("/selected-actor", selected_actor)
                             .middleware(replace_framework_user);
@@ -187,13 +180,4 @@ async fn replace_framework_user(mut request: http::Request, next: http::Next) ->
     request.extensions_mut().insert(AuthCache::default());
     RequestUser::insert(request.extensions_mut(), TestAccount::new());
     next.run(request).await
-}
-
-/// Exercises a typed permission check for the signed-in account.
-async fn permission_check(actor: ActingUser<TestAccount>) -> laravel::Result<()> {
-    actor
-        .permissions()
-        .await?
-        .authorize(RolePolicy::has_permission, VIEW_REPORTS)
-        .await
 }

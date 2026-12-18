@@ -6,7 +6,7 @@ mod role_grant;
 mod role_revocation;
 
 pub use permission::PermissionCatalog;
-pub use role::{EditRole, KeyArray, ManageRoles, RoleKey, RolePolicy};
-pub(crate) use role::{RoleChanges, RoleDefinition};
+pub use role::{EditRole, KeyArray, ManageRoles, RoleKey};
+pub(crate) use role::{RoleChanges, RoleDefinition, RolePolicy};
 pub use role_grant::{GrantRecipient, GrantRoles, RequestedRole, RoleGrantData};
 pub use role_revocation::RevokeRole;

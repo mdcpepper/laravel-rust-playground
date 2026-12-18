@@ -36,8 +36,9 @@ impl RoleGrants {
     ///
     /// Supply the recipient's ULID in the URL. The JSON body accepts only
     /// `role`, the role's stable key. The verified account must hold one role
-    /// with `roles.grant` and a direct rule for that key. A chain of rules
-    /// grants no further authority. A bearer token must include `roles.grant`.
+    /// with `roles.grant` and a direct rule for that key. Splitting these
+    /// across roles or following a chain of rules cannot authorize a grant.
+    /// A bearer token must include `roles.grant`.
     ///
     /// # Grant a role to a listed account
     ///
@@ -67,8 +68,9 @@ impl RoleGrants {
     /// {"role": "auditor"}
     /// ```
     ///
-    /// Returns `201` for a new assignment or `200` if the recipient already
-    /// holds the role. Both responses contain the same fields.
+    /// Each attempt rechecks the grant, including retries. An authorized
+    /// request returns `201` for a new assignment or `200` if the recipient
+    /// already holds the role. Both responses contain the same fields.
     ///
     /// ```json
     /// {"user_id": "01ARZ3NDEKTSV4RRFFQ69G5FAV", "role": "auditor"}
@@ -77,13 +79,14 @@ impl RoleGrants {
     /// # Errors
     ///
     /// - `401` for missing or invalid credentials.
-    /// - `403` without a qualifying direct rule or scope, or for a grant to yourself.
-    /// - `404` for an invalid ULID, a missing account or a pending invitee.
-    /// - `403` if a cookie-authenticated request fails the CSRF check.
+    /// - `403` for a missing permission, scope or direct rule, a grant to
+    ///   yourself, or a failed session CSRF check.
+    /// - `404` for an invalid or overflowing ULID, a missing account or a pending invitee.
     /// - `422` on `role` for a missing, malformed or unknown key, or on an
     ///   unexpected body field even when its value is `null`. A rejected grant
     ///   leaves all assignments unchanged.
     ///
+    /// The request needs `roles.grant` before the API parses the recipient ID.
     /// Authorization and recipient checks take precedence over field errors.
     /// Database failures propagate without creating an assignment.
     #[utoipa::path(

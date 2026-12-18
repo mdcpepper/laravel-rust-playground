@@ -24,7 +24,8 @@ impl<R: UsersRepository> Users<ListUsersAction<R>> {
     /// token owner must hold `users.list`. A token must also include that scope.
     ///
     /// Use `?page=2` to request the second page. A missing, invalid or
-    /// zero page number selects page 1.
+    /// zero page number selects page 1. Valid page numbers above
+    /// 4,294,967,295 are capped at that value.
     /// Accounts are ordered by ascending ULID, 15 per page. Unverified
     /// registrations are included. Pending invitees are excluded from both
     /// `data` and `total`.
@@ -47,11 +48,14 @@ impl<R: UsersRepository> Users<ListUsersAction<R>> {
     /// ```
     ///
     /// A page past the end has an empty `data` array and retains the total.
+    /// The directory rechecks `users.list` before counting accounts.
+    /// A page already open can finish after the grant is revoked.
     ///
     /// # Errors
     ///
     /// Returns `401` for missing or invalid credentials and `403` for a missing grant or scope.
-    /// A storage or row decoding error fails the entire response.
+    /// Neither denial includes `data` or `total`. A storage or row decoding
+    /// error fails the entire response.
     #[utoipa::path(
         get, path = "/api/users", tag = "Users",
         operation_id = "listUsers",

@@ -31,13 +31,14 @@ impl<R: RolesRepository> ResolvePermissionsAction<R> {
 /// Exercises permission resolution against the registered store and the caller's transaction.
 #[cfg(test)]
 mod tests {
-    use laravel::{db, http::StatusCode, testing::prelude::*};
+    use laravel::{db, http::StatusCode, prelude::route, testing::prelude::*};
 
     use super::ResolvePermissionsAction;
     use crate::{
         GrantRoles, ManageRoles,
+        http::handlers::GrantableRoles,
         permit::Actor,
-        repository::MockRolesRepository,
+        repository::{DatabaseRolesRepository, MockRolesRepository},
         testing::{TestAccount, VIEW_REPORTS, allow_role_grants, mock_roles_app, roles_app},
     };
 
@@ -111,16 +112,14 @@ mod tests {
     #[laravel::test(app = roles_app)]
     async fn resolves_permissions_across_assigned_roles(app: Application) -> laravel::Result<()> {
         let account = TestAccount::persist().await?;
+        let grantable_roles = route!(GrantableRoles::index::<TestAccount, DatabaseRolesRepository>)?;
 
         let action = app.resolve::<ResolvePermissionsAction>().await;
         let stored_permissions = || db::transaction(async |tx| action.execute(tx, account.id).await);
 
         assert_eq!(stored_permissions().await?, []);
 
-        app.get("/api/permission-check")
-            .acting_as(&account)
-            .await
-            .assert_forbidden();
+        app.get(&grantable_roles).acting_as(&account).await.assert_forbidden();
 
         for role in ["operators", "auditors"] {
             db::table("roles").insert(db::values! { key: role, name: role }).await?;
@@ -150,7 +149,7 @@ mod tests {
 
         assert_eq!(stored_permissions().await?, [VIEW_REPORTS, GrantRoles::PERMISSION]);
 
-        app.get("/api/permission-check").acting_as(&account).await.assert_ok();
+        app.get(&grantable_roles).acting_as(&account).await.assert_ok();
 
         db::table("permissions")
             .insert(db::values! { key: "unrecognized" })
@@ -165,7 +164,7 @@ mod tests {
             "an unknown key must fail the whole lookup"
         );
 
-        app.get("/api/permission-check")
+        app.get(&grantable_roles)
             .acting_as(&account)
             .await
             .assert_internal_server_error();

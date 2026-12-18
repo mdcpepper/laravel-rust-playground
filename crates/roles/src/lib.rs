@@ -58,11 +58,13 @@
 //!
 //! ## Where to put a new check
 //!
-//! The crate that owns an operation defines its policy and checks the facts
-//! that can change before the operation finishes. This crate supplies the
-//! shared permit type and looks up permissions. For example, the users crate
-//! decides [who can cancel an invitation](../users/invitations/struct.CancelInvitation.html).
-//! A handler can call that action with the permit for this request.
+//! In the crate that owns the operation, declare the required keys once in
+//! [`Policy::Requires`]. The issuer and the transaction use that same rule.
+//! Use [`Policy::authorize_target`] for decisions about the proposed input,
+//! such as rejecting a self-grant. Check facts that can change before the
+//! operation finishes in the transaction itself. For example, the users crate
+//! checks [who can cancel an invitation](../users/invitations/struct.CancelInvitation.html)
+//! while holding the reservation lock.
 //!
 //! When adding another way to perform an operation, reuse the protected
 //! action. A directory export that reads the accounts table directly would
@@ -94,7 +96,7 @@ mod testing;
 pub use actions::{GrantRoleAction, RevokeRoleAction};
 pub use data::{
     EditRole, GrantRecipient, GrantRoles, KeyArray, ManageRoles, PermissionCatalog, RequestedRole, RevokeRole,
-    RoleGrantData, RoleKey, RolePolicy,
+    RoleGrantData, RoleKey,
 };
 pub use http::handlers::RolesApi;
 pub use permission_rule::{Permission, PermissionRule};

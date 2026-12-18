@@ -45,4 +45,4 @@ pub use invitations::{CancelInvitation, InviteUsers, InviteWithRoles, ResendInvi
 pub use password::{AccountPassword, HashedAccountPassword};
 pub use provider::UsersServiceProvider;
 pub use session_auth::configure_session_auth;
-pub use user::{User, UserFactory, UserPolicy};
+pub use user::{User, UserFactory};

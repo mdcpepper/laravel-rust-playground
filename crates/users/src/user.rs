@@ -1,4 +1,4 @@
-//! The authenticatable user model, its policy for listing users, and its factory.
+//! The authenticatable user model and its factory.
 
 use laravel::{
     auth::{Auth, Authenticatable, RememberToken},
@@ -9,9 +9,7 @@ use laravel::{
     validation::InvalidInput,
 };
 
-use roles::UserPermissions;
-
-use crate::{AccountPassword, ListUsers, access_tokens::SessionTokenOwner, repository::authentication};
+use crate::{AccountPassword, access_tokens::SessionTokenOwner, repository::authentication};
 
 /// A stored account, including one awaiting invitation acceptance.
 ///
@@ -129,18 +127,6 @@ impl From<SessionTokenOwner> for TokenOwner {
     }
 }
 
-/// Policies governing who can list users.
-#[derive(Debug)]
-pub struct UserPolicy;
-
-#[laravel::auth::policy]
-impl UserPolicy {
-    /// Whether any assigned role grants permission to list users.
-    pub fn view_any(actor: &UserPermissions) -> bool {
-        actor.has(ListUsers::PERMISSION)
-    }
-}
-
 /// Creates test users with verified email addresses by default.
 #[factory(User)]
 pub struct UserFactory;
@@ -163,47 +149,5 @@ impl UserFactory {
     #[must_use]
     pub fn unverified(self) -> Self {
         self.state(|user, _| user.email_verified_at(None::<Timestamp>))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use laravel::{auth::Authorizable, http::StatusCode, testing::prelude::*};
-
-    use crate::testing::{assign_reader, users_app, with_actor};
-
-    use super::{ListUsers, User, UserPolicy};
-
-    /// Issuance uses current permissions each time the same acting user requests a page.
-    #[laravel::test(app = users_app)]
-    async fn view_any_and_its_permit_require_users_list(app: Application) -> laravel::Result<()> {
-        let user = User::factory().create().await?;
-
-        with_actor(&app, &user, async move |_app, actor| {
-            assert_eq!(
-                actor
-                    .permit::<ListUsers>(ListUsers { page: 2 })
-                    .await
-                    .err()
-                    .map(|e| e.status()),
-                Some(StatusCode::FORBIDDEN)
-            );
-
-            let denied = actor.permissions().await?.authorize(UserPolicy::view_any, ()).await;
-            assert_eq!(denied.err().map(|error| error.status()), Some(StatusCode::FORBIDDEN));
-
-            assign_reader(actor.user()).await?;
-
-            actor.permissions().await?.authorize(UserPolicy::view_any, ()).await?;
-
-            let permit = actor.permit::<ListUsers>(ListUsers { page: 2 }).await?;
-
-            let target = permit.target()?;
-
-            assert_eq!(target.page, 2);
-
-            Ok(())
-        })
-        .await
     }
 }

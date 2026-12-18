@@ -42,19 +42,23 @@ use laravel::{
 use tokio::sync::OnceCell;
 
 use crate::{
-    Permission, PermissionRule, RolePolicy,
+    Permission, PermissionRule,
+    data::RolePolicy,
     repository::{DatabaseRolesRepository, RolesRepository},
 };
 
 /// Defines what an actor must be allowed to do and what the action may use.
 ///
-/// Each action declares its permission requirement in [`Requires`](Self::Requires). The
-/// issuer checks it against the actor's [effective permissions](UserPermissions)
-/// before asking [`authorize_target`](Self::authorize_target) to check the
-/// proposed input. On success, the [permit](Permit) retains the target and
-/// the verified request identity. Return the approved resource or query as
-/// the target. Include the actor ID when the action needs it, for example
-/// to record who issued an invitation.
+/// Declare the required permission keys once in [`Requires`](Self::Requires).
+/// The issuer checks that expression against the actor's [effective permissions](UserPermissions).
+/// The protected operation checks the same expression against current grants
+/// in its transaction. Both checks respect the credential's scopes.
+///
+/// Once the requirement passes, [`authorize_target`](Self::authorize_target)
+/// prepares the approved resource or query. For example, listing users
+/// clamps the requested page to `1..=u32::MAX`. [Granting a role](crate::GrantRoles)
+/// checks that the recipient differs from the actor. The [permit](Permit)
+/// binds the approved target to the verified request.
 ///
 /// # Implement an action in a domain package
 ///
@@ -143,11 +147,14 @@ pub trait Policy: Sized + Send + Sync + 'static {
     /// The domain value approved by the policy and retained in the permit.
     type Target: Send + Sync + fmt::Debug;
 
-    /// Checks action-specific rules and prepares the target after the permission check.
+    /// Checks rules specific to the proposed target after the issuer checks [`Self::Requires`].
+    ///
+    /// Calling this method directly only prepares a target. Request a [permit](Permit)
+    /// from the [acting user](ActingUser) to authorize the operation.
     ///
     /// # Errors
     ///
-    /// Returns the Laravel policy denial or a failed lookup.
+    /// Returns an input error, a target-specific denial or a failed lookup.
     fn authorize_target(
         actor: &UserPermissions,
         input: Self::Input,
@@ -196,11 +203,11 @@ pub trait Policy: Sized + Send + Sync + 'static {
 /// ```
 ///
 /// Here `Ok(Params(recipient))` supplies an ID the caller has already parsed.
-/// In a handler, [`GrantRecipient`](crate::GrantRecipient) checks the route
-/// text for overflow and defers any error until the policy checks permission.
-/// In the example, `.await?` waits for authorization and returns the error
-/// to the caller if the policy denies the request. Only a successful check
-/// reaches `GrantRoleAction::execute`.
+/// In an HTTP handler, [`GrantRecipient`](crate::GrantRecipient) carries the
+/// route text until the issuer checks `roles.grant`. Without permission the
+/// caller receives `403` even for a malformed ID. With permission, an invalid
+/// or overflowing ULID returns `404` and a self-grant returns `403`.
+/// Only an approved recipient reaches [`GrantRoleAction::execute`](crate::GrantRoleAction::execute).
 ///
 /// An action can use an owned permit only in its issuing request.
 /// [Target access](Self::target) and transaction checks return `403` after
@@ -219,8 +226,13 @@ pub trait Policy: Sized + Send + Sync + 'static {
 /// In a protected write, [lock the permit’s supporting grant](Self::lock_in)
 /// before using its approved target. PostgreSQL holds locks on the account's
 /// assignment and its role-to-permission mapping through commit or rollback.
-/// A role grant also locks the matching direct rule on that same assigned role.
 /// A concurrent revocation of that grant must wait once the locks are held.
+///
+/// The [role grant action](crate::GrantRoleAction) needs a more specific lock.
+/// It rechecks the permit and locks one assigned role that supplies both
+/// `roles.grant` and a direct rule for the requested role. Two assignments
+/// supplying one condition each cannot authorize the write.
+///
 /// For a protected read, [recheck the permit’s permission](Self::require_in) in the
 /// same transaction. A read already in progress may finish after revocation.
 /// For a repository boundary, pass a [`ReadPermit`] or [`WritePermit`] so the
@@ -471,10 +483,11 @@ impl RequestScope {
 
 /// Effective permissions resolved for one account at the time of an authorization check.
 ///
-/// [`ActingUser`]'s `permissions().await?` returns a snapshot. A policy
-/// can use [`has`](Self::has) to check a key and [`id`](Self::id) to check
-/// who is acting. The guard supplies the account ID. The role store
-/// supplies its grants, limited by the token scopes on bearer requests.
+/// [`ActingUser`]'s `permissions().await?` returns a snapshot. Use [`has`](Self::has)
+/// to inspect one key and [`id`](Self::id) to identify the verified account.
+/// On bearer requests the snapshot contains only grants covered by the token.
+/// Declare an operation's required keys in [`Policy::Requires`] so the issuer
+/// and the transaction check the same rule.
 ///
 /// This struct literal fails because the fields are private to the issuer.
 /// Choosing an account ID and listing a desired permission would skip the

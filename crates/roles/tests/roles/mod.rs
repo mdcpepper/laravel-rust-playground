@@ -906,7 +906,29 @@ async fn only_direct_rules_on_an_authorizing_role_allow_assignments(app: Applica
     Ok(())
 }
 
-/// A grantor can only assign roles to another account.
+/// Authentication and permission checks precede decoding an overflowing recipient ULID.
+#[laravel::test(app = roles_app)]
+async fn grant_permission_precedes_recipient_decoding(app: Application) -> laravel::Result<()> {
+    let grantor = TestAccount::persist().await?;
+    let url = "/api/users/80000000000000000000000000/roles";
+    let body = json!({ "role": "reviewers" });
+
+    app.post(url).json(&body).await.assert_unauthorized();
+
+    assign_role(&grantor, "coordinators").await?;
+    app.post(url).acting_as(&grantor).json(&body).await.assert_forbidden();
+
+    allow_role_grants("coordinators").await?;
+    app.post(url).acting_as(&grantor).json(&body).await.assert_not_found();
+
+    app.assert_database_count("user_roles", 1).await;
+    app.assert_database_has("user_roles", json!({ "user_id": grantor.id, "role": "coordinators" }))
+        .await;
+
+    Ok(())
+}
+
+/// A direct rule for the requested role still cannot authorize a self-grant.
 #[laravel::test(app = roles_app)]
 async fn grantors_cannot_grant_roles_to_themselves(app: Application) -> laravel::Result<()> {
     let grantor = TestAccount::persist().await?;
@@ -915,13 +937,18 @@ async fn grantors_cannot_grant_roles_to_themselves(app: Application) -> laravel:
 
     assign_role(&grantor, "coordinators").await?;
 
+    db::table("role_grant_rules")
+        .insert(db::values! { source: "coordinators", target: "reviewers" })
+        .await?;
+
     let url = format!("/api/users/{}/roles", grantor.id);
 
     app.post(&url)
         .acting_as(&grantor)
         .json(json!({ "user_id": null }))
         .await
-        .assert_forbidden();
+        .assert_forbidden()
+        .assert_json_missing_path("errors");
 
     app.post(&url)
         .acting_as(&grantor)

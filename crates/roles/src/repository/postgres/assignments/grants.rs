@@ -19,11 +19,16 @@ pub struct LockedGrant<'tx, 'conn> {
 }
 
 impl<'tx, 'conn> LockedGrant<'tx, 'conn> {
-    /// Reauthorizes the actor and recipient bound by the request permit.
+    /// Rechecks the [declared requirement](crate::Policy::Requires) and locks the eligible recipient.
+    ///
+    /// The permit fixes the actor and recipient. The body supplies the role key,
+    /// so this transaction must also [lock a direct grant path](lock_grant_paths)
+    /// for that key before reporting any deferred field errors.
     ///
     /// # Errors
     ///
-    /// Returns a request denial or an error checking the grant.
+    /// Returns 403 for insufficient authority, 404 for an absent or ineligible
+    /// recipient, or a validation error for invalid input. Storage errors propagate.
     pub(crate) async fn for_permit(
         tx: &'tx mut Transaction<'conn>,
         permit: &Permit<GrantRoles>,
@@ -79,7 +84,12 @@ impl<'tx, 'conn> LockedGrant<'tx, 'conn> {
     }
 }
 
-/// Locks one supporting assignment, grant permission and direct rule for each distinct target in one query.
+/// Locks one supporting assignment, grant permission and direct rule for each distinct target.
+///
+/// Each path must supply both `roles.grant` and the direct rule from the
+/// same assigned role. If a path disappears while PostgreSQL waits for a
+/// lock, the next statement can select another complete path. Returns
+/// `false` if any requested role has no such path.
 ///
 /// # Errors
 ///

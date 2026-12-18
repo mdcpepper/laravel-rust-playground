@@ -92,10 +92,11 @@ impl<R: UsersRepository> ListUsersAction<R> {
 /// # List the page requested by the verified account
 ///
 /// Register the handler in the API group with [credential middleware](roles::api_credentials()).
-/// The policy requires `users.list` and approves the page from the query
-/// string after clamping it to the supported range. The permit binds the
-/// page to this request. The handler collects IDs while the transaction
-/// is open so a row error fails the whole response.
+/// [`Policy::Requires`] declares `users.list` for both permit issuance and
+/// opening the page. Once the issuer checks permission, the policy clamps
+/// the requested page to `1..=u32::MAX`. The permit binds that page to
+/// this request. The handler collects IDs while the transaction is open
+/// so a row error fails the whole response.
 ///
 /// ```no_run
 /// use laravel::{container::Inject, db, http::Json, routing::Router, str::Ulid, stream::TryStreamExt};

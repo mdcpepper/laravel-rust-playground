@@ -12,7 +12,8 @@ use laravel::{
 
 use kernel::parse_ulid;
 
-use crate::{Permission, PermissionKey, Policy, RoleKey, RolePolicy, UserPermissions};
+use super::RolePolicy;
+use crate::{Permission, PermissionKey, Policy, RoleKey, UserPermissions};
 
 /// A role key that can be authorized even if other submitted fields are invalid.
 #[derive(Debug)]
@@ -48,9 +49,11 @@ pub struct RoleGrantData {
 
 /// The actor and recipient approved for a role grant.
 ///
-/// The actor must have `roles.grant` and the recipient must be someone
-/// else. In the write transaction, the action checks the recipient and
-/// locks an assigned role with both the permission and a direct rule for the requested key.
+/// [`Policy::Requires`] declares `roles.grant` for both permit issuance and
+/// the write transaction. Once the issuer checks permission, the policy
+/// decodes the recipient from the route and rejects a grant to the actor.
+/// The [action](crate::GrantRoleAction) locks the eligible recipient and
+/// one assigned role with both the permission and a direct rule for the requested key.
 ///
 /// # Start with the authenticated actor
 ///
@@ -114,13 +117,23 @@ impl PermissionKey for GrantRoles {
     const PERMISSION: Permission = Permission::new("roles.grant");
 }
 
-/// The requested recipient or a route error to report after checking grant permission.
+/// The recipient supplied by a route or an explicit permit request.
+/// The policy decodes route text and reports input errors only after checking permission.
 #[derive(Debug)]
-pub struct GrantRecipient(pub(crate) laravel::Result<Ulid>);
+pub struct GrantRecipient(laravel::Result<Recipient>);
+
+/// Explicit callers can supply an ID without converting it back to route text.
+#[derive(Debug)]
+enum Recipient {
+    /// Route parameter awaiting ULID validation.
+    Route(String),
+    /// Recipient already identified by the caller.
+    Id(Ulid),
+}
 
 impl From<laravel::Result<Params<Ulid>>> for GrantRecipient {
     fn from(recipient: laravel::Result<Params<Ulid>>) -> Self {
-        Self(recipient.map(|Params(id)| id))
+        Self(recipient.map(|Params(id)| Recipient::Id(id)))
     }
 }
 
@@ -130,7 +143,7 @@ impl<S: Send + Sync> FromRequestParts<S> for GrantRecipient {
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         let recipient = Params::<String>::from_request_parts(parts, state)
             .await
-            .and_then(|Params(id)| parse_ulid(&id).map_err(|_invalid_ulid| laravel::abort(404)));
+            .map(|Params(id)| Recipient::Route(id));
 
         Ok(Self(recipient))
     }
@@ -143,9 +156,14 @@ impl Policy for GrantRoles {
     type Target = Self;
 
     async fn authorize_target(actor: &UserPermissions, GrantRecipient(input): Self::Input) -> laravel::Result<Self> {
-        let recipient_id = input?;
+        let recipient_id = match input? {
+            Recipient::Route(id) => parse_ulid(&id).map_err(|_invalid_ulid| laravel::abort(404))?,
+            Recipient::Id(id) => id,
+        };
 
-        actor.authorize(RolePolicy::grant, recipient_id).await?;
+        actor
+            .authorize(RolePolicy::is_different_recipient, recipient_id)
+            .await?;
 
         Ok(Self {
             actor_id: actor.id(),

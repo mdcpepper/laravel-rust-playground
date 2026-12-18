@@ -24,7 +24,8 @@ async fn guests_cannot_list_users(app: Application) -> laravel::Result<()> {
     app.get(url)
         .await
         .assert_unauthorized()
-        .assert_json_missing_path("data");
+        .assert_json_missing_path("data")
+        .assert_json_missing_path("total");
 
     Ok(())
 }
@@ -41,7 +42,8 @@ async fn users_without_roles_cannot_list_users(app: Application) -> laravel::Res
         .acting_as(&user)
         .await
         .assert_forbidden()
-        .assert_json_missing_path("data");
+        .assert_json_missing_path("data")
+        .assert_json_missing_path("total");
 
     Ok(())
 }
@@ -57,9 +59,34 @@ async fn role_membership_alone_does_not_grant_users_list(app: Application) -> la
         .acting_as(&user)
         .await
         .assert_forbidden()
-        .assert_json_missing_path("data");
+        .assert_json_missing_path("data")
+        .assert_json_missing_path("total");
 
     Ok(())
+}
+
+/// Explicit permit requests see an assignment added during the same authenticated request.
+#[laravel::test(app = domain_app)]
+async fn a_new_grant_allows_the_actor_to_list_users_in_the_same_request(app: Application) -> laravel::Result<()> {
+    let reader = User::factory().create().await?;
+
+    with_actor(&app, &reader, async move |app, actor| {
+        let denied = actor.permit::<ListUsers>(ListUsers { page: 2 }).await;
+        assert_eq!(denied.err().map(|error| error.status()), Some(StatusCode::FORBIDDEN));
+
+        assign_custom_reader(actor.user(), "auditor").await?;
+
+        let permit = actor.permit::<ListUsers>(ListUsers { page: 2 }).await?;
+        let list = app.resolve::<ListUsersAction>().await;
+        let mut tx = db::begin().await?;
+        let page = list.execute(&permit, &mut tx).await?;
+
+        assert_eq!(page.current_page(), 2);
+        assert_eq!(page.total(), 1);
+
+        Ok(())
+    })
+    .await
 }
 
 /// An invalid stored ID fails the page before any account data is returned.
