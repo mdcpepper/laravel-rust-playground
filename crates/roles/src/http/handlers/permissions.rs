@@ -15,8 +15,8 @@ impl Permissions {
     ///
     /// `GET /api/permissions` returns `200` with a sorted JSON array of permission keys.
     ///
-    /// Requires a signed-in account with `roles.manage`. The installed packages
-    /// declare which keys can be selected when creating or editing a role.
+    /// Requires `roles.manage` on the account and, for bearer requests, in the token's scopes.
+    /// The installed packages declare which keys can be selected when creating or editing a role.
     /// The workspace application declares these keys.
     ///
     /// ```json
@@ -25,7 +25,7 @@ impl Permissions {
     ///
     /// # Errors
     ///
-    /// The route returns `401` for guests or `403` without permission.
+    /// The route returns `401` for missing or invalid credentials and `403` for a missing grant or scope.
     #[utoipa::path(
         get, path = "/api/permissions", tag = "Roles",
         operation_id = "listPermissions",

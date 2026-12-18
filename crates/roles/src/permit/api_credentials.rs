@@ -63,14 +63,24 @@ impl<U: Authenticatable<Id = Ulid>> IncomingAccount<U> {
     }
 }
 
-/// Result of looking up a secret against the account package's token store.
+/// A token lookup returns the verified owner and the token's scope keys.
+/// Return `Ok(None)` for an invalid or revoked token. An empty vector
+/// identifies a valid token with no permissions. Lookup errors propagate.
 pub type BearerLookup<U> = Pin<Box<dyn Future<Output = laravel::Result<Option<(U, Vec<Permission>)>>> + Send>>;
 
-/// Account provider callback for resolving a bearer secret and its allowed permissions.
+/// Account provider callback for resolving a bearer secret and its scopes.
+///
+/// Register this callback in the host configuration for the same account
+/// type as [`api_credentials()`]. The callback authenticates the token.
+/// The permit issuer separately checks the owner's current grants.
 #[derive(Debug)]
 pub struct BearerProvider<U>(pub fn(String) -> BearerLookup<U>);
 
-/// Loads browser cookies and sessions only on requests using browser credentials.
+/// Loads cookies and starts a session only when the `Authorization` header is absent.
+///
+/// Browser-only routes supply their own authentication and CSRF checks.
+/// This group alone cannot authorize a permit. Use [`api_credentials()`]
+/// for routes that need an actor or permit.
 pub fn browser_session() -> MiddlewareGroup {
     MiddlewareGroup::new()
         .with(WithoutAuthorization(EncryptCookies::default()))
@@ -94,9 +104,10 @@ impl<M: Middleware> Middleware for WithoutAuthorization<M> {
 /// Protects a route with scoped bearer authentication or a CSRF-protected browser session.
 ///
 /// Register the route in the API group. Use the same account type for
-/// the [roles provider](crate::RolesServiceProvider),
-/// this middleware and the [actor](crate::ActingUser) or [policy extractor](crate::Authorized).
-/// This group already starts the browser session when needed.
+/// the [roles provider](crate::RolesServiceProvider), this middleware and
+/// the [actor](crate::ActingUser) or [policy extractor](crate::Authorized).
+/// Attach the middleware once, either to the route or to its group.
+/// It includes [`browser_session()`], so the route needs no web middleware stack.
 ///
 /// ```no_run
 /// use laravel::{auth::Authenticatable, routing::Router, str::Ulid};
@@ -108,24 +119,31 @@ impl<M: Middleware> Middleware for WithoutAuthorization<M> {
 /// }
 /// ```
 ///
-/// Without this middleware both extractors return `403` before the handler
-/// runs, even if Laravel already resolved an account. On a protected route
-/// a guest or invalid credential receives `401`. A verified account without
-/// sufficient permission receives `403`.
+/// With no `Authorization` header, the session guard verifies the account.
+/// Cookie-authenticated writes must pass the CSRF check. In HTTP tests
+/// `acting_as(&user)` supplies the account even in a host without a session guard.
+/// The route still needs this middleware.
 ///
-/// A request with an authorization header must present a valid bearer
-/// secret, even when it also carries a session cookie. The host supplies
-/// the token lookup through [`BearerProvider`]. An empty scope list grants
-/// access to no permissions.
+/// With an `Authorization` header, the request skips browser session handling.
+/// [`BearerProvider`] must verify the bearer secret. The middleware ignores
+/// cookies even when the token is invalid or its scope list is empty.
+///
+/// Missing, invalid or revoked credentials return `401`. Insufficient grants
+/// or scopes and failed CSRF checks return `403`. If the route omits this
+/// middleware or uses a different account type, both extractors return `403`
+/// before the handler runs, even if Laravel already resolved an account.
 pub fn api_credentials<U: Authenticatable<Id = Ulid>>() -> MiddlewareGroup {
     browser_session().with(ApiCredentials::<U>(PhantomData))
 }
 
-/// Checks a bearer header before considering the cookie. Cookie writes require CSRF protection.
+/// Selects bearer authentication whenever an authorization header is present.
+/// Session-authenticated writes require CSRF protection.
 ///
 /// # Errors
 ///
-/// Returns 401 for missing or invalid credentials, or propagates a storage or CSRF error.
+/// Returns 401 for missing or invalid credentials. Returns 403 if the request
+/// lacks an [`IncomingAccount`] for this type or another credential check has
+/// already consumed it. Storage and CSRF errors propagate.
 #[derive(Debug)]
 struct ApiCredentials<U>(PhantomData<fn() -> U>);
 

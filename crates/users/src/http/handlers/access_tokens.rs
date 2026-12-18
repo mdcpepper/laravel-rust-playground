@@ -82,11 +82,13 @@ pub(crate) struct PersonalTokens;
 impl PersonalTokens {
     /// Issue a token from a browser session.
     ///
-    /// Issues a token limited to the supplied scopes.
+    /// Requires a CSRF-protected browser session. The new token can exercise
+    /// only the owner's current grants that fall within the supplied scopes.
     ///
     /// # Errors
     ///
-    /// Returns a scope error or propagates a storage failure.
+    /// Returns `401` for missing or invalid credentials, `403` for a valid bearer
+    /// token or failed CSRF check, and `422` for invalid scopes. Storage failures propagate.
     #[utoipa::path(
         post, path = "/api/tokens", tag = "Users",
         operation_id = "issuePersonalToken",
@@ -109,11 +111,14 @@ impl PersonalTokens {
 
     /// Revoke a personal access token.
     ///
-    /// Atomically deletes only a token belonging to the authenticated owner.
+    /// Requires a CSRF-protected browser session. Atomically deletes only a
+    /// token belonging to that session's account.
     ///
     /// # Errors
     ///
-    /// Returns 404 for a malformed, missing or foreign token, or a storage error.
+    /// Returns `401` for missing or invalid credentials, `403` for a valid bearer
+    /// token or failed CSRF check, and `404` for a malformed, missing or foreign
+    /// token ID. Storage failures propagate.
     #[utoipa::path(
         delete, path = "/api/tokens/{token}", tag = "Users",
         operation_id = "revokePersonalToken",

@@ -18,6 +18,12 @@ laravel::db::migrations!(fn migrations = "database/migrations");
 /// returned cookie on protected routes. Session creation and cookie-authenticated
 /// writes require `Sec-Fetch-Site: same-origin` or a matching CSRF token.
 /// CLI clients can issue [scoped bearer tokens](users::access_tokens) over HTTPS.
+///
+/// On [permit-protected routes](roles::api_credentials()), an `Authorization`
+/// header selects the bearer token even when a cookie is present. The
+/// token owner needs current grants for the requested permissions and the
+/// token must cover them. Browser token management requires a session
+/// without an `Authorization` header.
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .with_providers(|providers| {

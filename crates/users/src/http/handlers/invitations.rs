@@ -59,7 +59,8 @@ impl Invitations {
     ///
     /// `POST /api/invitations` reserves an address and queues an invitation email.
     ///
-    /// Requires a signed-in account with `users.invite`. Send a nonblank
+    /// Requires `users.invite` and, when offering roles, `roles.grant`.
+    /// A bearer token must cover every required permission. Send a nonblank
     /// `name` of up to 255 characters and a valid `email` of up to 254.
     /// Both are trimmed. Omit `roles` or send `[]` to invite without roles.
     /// When supplied, `roles` must be a JSON array of stable role keys. Each key needs a direct grant
@@ -70,8 +71,8 @@ impl Invitations {
     /// ```
     ///
     /// Returns `201` once the pending account and delivery are stored.
-    /// The inviter stays signed in. The scheduler
-    /// emails the one-time code separately. It expires 48 hours after issue.
+    /// Session callers stay signed in. Bearer requests create no session.
+    /// The scheduler emails the one-time code separately. It expires 48 hours after issue.
     /// At that instant a new invitation may reserve the address with a fresh account and code.
     ///
     /// ```json
@@ -85,8 +86,9 @@ impl Invitations {
     ///
     /// # Errors
     ///
-    /// - `401` for guests or `403` without permission, before field errors.
-    /// - `403` if the request fails the CSRF check.
+    /// - `401` for missing or invalid credentials.
+    /// - `403` for insufficient grants, missing scopes or a failed session CSRF check.
+    ///   These denials take precedence over field errors.
     /// - `422` on `roles` if it is present and is not an array, including `null`.
     /// - `422` for invalid fields, an invalid or unknown role key or extra fields such as
     ///   `password` or `inviter_id`. An address already in use is an `email` error.
@@ -144,13 +146,17 @@ impl Invitations {
     /// Cancel a pending invitation.
     ///
     /// `DELETE /api/invitations/{invitation}` withdraws the pending account identified
-    /// by the `id` returned at creation. Returns an empty 204 and releases the address.
+    /// by the `id` returned at creation. Returns an empty `204` and releases the address.
+    /// The verified account must be the original inviter and still hold
+    /// `users.invite`. A bearer token must include that scope.
     ///
     /// # Errors
     ///
-    /// Returns 401 for guests, 403 without current invitation authority or for another
-    /// inviter, 404 for an invalid ID or a reservation that is no longer live,
-    /// and 403 if the request fails CSRF protection. Storage failures roll back the release.
+    /// - `401` for missing or invalid credentials.
+    /// - `403` for another inviter, a missing grant or scope, or a failed session CSRF check.
+    /// - `404` for an invalid ID or a reservation that is no longer live.
+    ///
+    /// Storage failures roll back the release.
     #[utoipa::path(
         delete, path = "/api/invitations/{invitation}", tag = "Users",
         operation_id = "cancelInvitation",

@@ -25,6 +25,12 @@ use crate::{
 laravel::db::migrations!(fn migrations = "database/migrations");
 
 /// Installs PostgreSQL role management and assignment routes for the host's account model.
+///
+/// Register `RolesServiceProvider::for_user::<User>()` with the account type
+/// used by the host's session guard and [bearer provider](crate::BearerProvider).
+/// The provider starts each request without authority and protects its own
+/// routes with [`api_credentials`](crate::api_credentials()). Other packages
+/// must attach that middleware to their own permit-protected routes.
 pub type RolesServiceProvider<U = ()> = Provider<DatabaseRolesRepository, U>;
 
 /// Pairs the authenticated account model with the repository used by its actions.

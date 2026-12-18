@@ -24,11 +24,13 @@ use crate::{
 ///
 /// Suppose Alice and Ben can both invite users. Alice sends an invitation.
 /// When Ben asks to cancel it, the request policy checks his `users.invite`
-/// permission and pairs **Ben's account ID** from the session with the
-/// **invitation ID** from the URL. Ben can pass this check. The cancellation
-/// action still checks whether that invitation belongs to him.
+/// permission and pairs **Ben's account ID** from the verified session or
+/// bearer token with the **invitation ID** from the URL. If Ben uses a
+/// token, it must cover `users.invite`. Even when Ben passes this check,
+/// the cancellation action still checks whether the invitation belongs to him.
 ///
-/// A handler passes those two facts to the action in the permit.
+/// A handler protected by [`api_credentials`](roles::api_credentials())
+/// passes those two facts to the action in the permit.
 /// There is no second invitation ID for the caller to accidentally change.
 ///
 /// ```no_run
@@ -70,8 +72,11 @@ pub struct CancelInvitation;
 
 /// Authorizes rotating a pending invitation's code for its original inviter.
 ///
-/// Locking the request permission is one step. The resend action also locks the
-/// invitation, checks its owner and rechecks any role powers approved at issue.
+/// The request needs `users.invite`. The resend action locks the invitation,
+/// checks its owner and rechecks any role powers approved at issue. If the
+/// invitation offers roles, a bearer token must also cover `roles.grant`.
+/// The action checks that [additional scope](roles::Permit::require_scope)
+/// against the credential used for this resend.
 /// Only the resulting transaction-bound invitation can rotate the code.
 ///
 /// ```compile_fail,E0599

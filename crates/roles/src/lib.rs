@@ -3,8 +3,21 @@
 //! Suppose Alice signs in and asks to see the user directory. **Authentication**
 //! identifies Alice as the *actor*, the account making the request.
 //! **Authorization** decides whether Alice may see other people's names and
-//! email addresses. The directory returns `401` to a guest and `403` to a
-//! signed-in account that lacks `users.list`.
+//! email addresses. The directory returns `401` for missing or invalid
+//! credentials and `403` when the request lacks `users.list`.
+//!
+//! ## Which account makes the request?
+//!
+//! On a [protected API route](api_credentials()), an `Authorization` header
+//! selects bearer authentication. The token owner is the actor, even if
+//! the browser has a cookie for another account. An invalid token fails
+//! the request. Without that header, the session guard identifies the
+//! actor and writes require CSRF protection.
+//!
+//! Alice's session can use all her current grants. A token scoped to
+//! `users.list` lets her read the directory only while she holds that
+//! permission. It cannot invite users even if one of her roles grants
+//! `users.invite`. A token with no scopes cannot exercise any permission.
 //!
 //! ## From a role to a permit
 //!
@@ -18,9 +31,9 @@
 //!    role preserves her access. Removing her last source of `users.list`
 //!    takes effect even if she stays signed in.
 //! 3. A **[policy](Policy)** checks a proposed action. For a directory request
-//!    it checks Alice's permission and records her account ID and the requested
-//!    page. A **[permit](Permit)** carries that successful decision to the
-//!    action. The action reads the page named in the permit and checks that
+//!    it checks `users.list` and approves a page number. A **[permit](Permit)**
+//!    binds that page to Alice and the credential verified for this request.
+//!    The action reads the page named in the permit and checks that
 //!    Alice still has access when it opens the page. [User listing example](../users/struct.ListUsers.html).
 //!
 //! ## Who may give a role to someone else?
@@ -55,11 +68,12 @@
 //! action. A directory export that reads the accounts table directly would
 //! skip the check that protects the listing. In review, follow the new entry
 //! point to the read or write and ask where it checks the actor and target.
+//! Register [credential middleware](api_credentials()) on each protected API
+//! route. Use [`Authorized`] when the route supplies the policy input or
+//! [`ActingUser`] when the handler chooses it in code. Both return `403`
+//! if the route omits the middleware, even for a signed-in account.
 //! The [permit guide](Permit) explains which mistakes Rust catches at the
-//! call site and which decisions depend on live database state. Register
-//! [credential middleware](api_credentials()) on each protected API route. Use
-//! [`Authorized`] when the route supplies the policy input or [`ActingUser`]
-//! when the handler chooses it in code.
+//! call site and which decisions depend on live database state.
 
 #![cfg_attr(not(test), deny(clippy::missing_errors_doc, clippy::missing_panics_doc))]
 

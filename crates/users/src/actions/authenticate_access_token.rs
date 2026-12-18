@@ -9,7 +9,8 @@ use crate::{
     repository::{AccessTokenRepository, DatabaseAccessTokenRepository},
 };
 
-/// Resolves an active account and its delegated permissions.
+/// Resolves an active account and its token's scope keys.
+/// The permit issuer checks current role grants separately.
 #[derive(Debug, Default)]
 pub(crate) struct AuthenticateAccessTokenAction<R = DatabaseAccessTokenRepository> {
     /// Storage for this operation.

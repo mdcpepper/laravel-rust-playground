@@ -34,8 +34,9 @@ pub struct Credentials {
 /// Every password character counts, including spaces at either end.
 ///
 /// Success returns `204` with an empty body. The guard rotates the session ID
-/// and sets the session cookie. Send that cookie on subsequent requests to use
-/// the account's existing permissions. Signing in grants no roles.
+/// and sets the session cookie. To use the account's existing permissions,
+/// send that cookie without an `Authorization` header. Protected API routes
+/// use bearer authentication whenever the header is present. Signing in grants no roles.
 ///
 /// # Errors
 ///

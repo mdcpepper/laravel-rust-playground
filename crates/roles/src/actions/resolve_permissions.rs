@@ -8,6 +8,11 @@ use crate::{
 };
 
 /// Reads the permission keys supplied by an account’s assigned roles.
+///
+/// This lookup takes an account ID and returns grants before token scopes
+/// are applied. For the permissions available to a request, extract an
+/// [`ActingUser`](crate::ActingUser) and call `permissions().await?`.
+/// Protected actions require a [permit](crate::Permit).
 #[derive(Debug, Default)]
 pub struct ResolvePermissionsAction<R = DatabaseRolesRepository> {
     /// Storage for this operation.

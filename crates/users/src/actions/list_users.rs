@@ -22,7 +22,8 @@ pub struct ListUsersAction<R = DatabaseUsersRepository> {
 impl<R: UsersRepository> ListUsersAction<R> {
     /// Counts active accounts and streams up to 15 in ascending ID order.
     ///
-    /// Rechecks `users.list` in the caller's transaction before counting.
+    /// Rechecks `users.list` in the caller's transaction before counting,
+    /// subject to the credential verified for the issuing request.
     /// An open [page](UsersPage) can finish after revocation.
     /// Other consumers of the account directory use this same operation.
     /// This boundary protects calls to the action. Code with database credentials
@@ -72,7 +73,8 @@ impl<R: UsersRepository> ListUsersAction<R> {
     ///
     /// # Errors
     ///
-    /// Returns 403 if the account has lost `users.list`, or an error if the check or count fails.
+    /// Returns 403 outside the issuing request or if the account has lost `users.list`.
+    /// Errors from the permission check or count propagate.
     /// Reading a row can fail when the page is polled.
     pub async fn execute<'tx>(
         &self,
@@ -87,18 +89,22 @@ impl<R: UsersRepository> ListUsersAction<R> {
 
 /// A request to list one page of active accounts.
 ///
-/// # List the page requested by a signed-in user
+/// # List the page requested by the verified account
 ///
-/// A handler taking `Authorized<User, ListUsers>` receives the decision for
-/// the page from the query string. The policy requires `users.list` and
-/// records the actor and the clamped page number. This example handler
-/// returns the IDs on the approved page. It collects them while the
-/// transaction is open so a row error fails the whole response.
+/// Register the handler in the API group with [credential middleware](roles::api_credentials()).
+/// The policy requires `users.list` and approves the page from the query
+/// string after clamping it to the supported range. The permit binds the
+/// page to this request. The handler collects IDs while the transaction
+/// is open so a row error fails the whole response.
 ///
 /// ```no_run
-/// use laravel::{container::Inject, db, http::Json, str::Ulid, stream::TryStreamExt};
-/// use roles::Authorized;
+/// use laravel::{container::Inject, db, http::Json, routing::Router, str::Ulid, stream::TryStreamExt};
+/// use roles::{Authorized, api_credentials};
 /// use users::{ListUsers, ListUsersAction, User};
+///
+/// fn routes(route: &mut Router) {
+///     route.get("/directory/ids", page_ids).middleware(api_credentials::<User>());
+/// }
 ///
 /// async fn page_ids(
 ///     reader: Authorized<User, ListUsers>,
@@ -114,18 +120,20 @@ impl<R: UsersRepository> ListUsersAction<R> {
 ///
 /// # Why the actor comes from the request
 ///
-/// Loading a [`User`](crate::User) gives access to a database record. The session guard
-/// establishes who is making the request. The attempted shortcut below
-/// fails at `roles::testing` because dependent crates cannot access the
-/// internal test module. In an HTTP test, give the fixture a role with
-/// `users.list` and send the request with `acting_as(&user)`.
+/// The middleware selects the session account or the owner of the bearer
+/// token. For a token, both the owner's grants and the token's scopes must
+/// include `users.list`. A Laravel `Authenticated<User>` alone cannot supply
+/// the actor. Without the middleware, extraction returns `403` before the
+/// handler runs. In HTTP tests, give the fixture a role with `users.list`
+/// and call the protected route with `acting_as(&user)`.
 ///
-/// ```compile_fail
-/// # use users::{ListUsers, User};
-/// # async fn read(user: User) -> laravel::Result<()> {
-/// roles::testing::acting_user(user).permit::<ListUsers>(ListUsers { page: 1 }).await?;
-/// # Ok(())
-/// # }
+/// ```compile_fail,E0308
+/// # use laravel::auth::Authenticated;
+/// # use roles::ActingUser;
+/// # use users::User;
+/// fn actor(account: Authenticated<User>) -> ActingUser<User> {
+///     account
+/// }
 /// ```
 ///
 /// Even a caller holding the page query cannot wrap it in a fresh
@@ -156,24 +164,22 @@ impl<R: UsersRepository> ListUsersAction<R> {
 /// }
 /// ```
 ///
-/// Changing the actor would make the action recheck someone else's
-/// permission. Rust rejects access to `actor_id` because the field is
-/// private to the roles crate. Obtain a fresh permit from the signed-in
-/// actor when handling another user's request.
+/// Rust prevents a caller from replacing the permit's private request
+/// binding. Even a second request from the same account needs a fresh
+/// permit. Using the old permit to open the page returns `403`.
 ///
 /// ```compile_fail,E0616
-/// # use laravel::str::ulid;
 /// # use roles::Permit;
 /// # use users::ListUsers;
-/// fn change_actor(mut permit: Permit<ListUsers>) {
-///     permit.actor_id = ulid();
+/// fn rebind(old: &mut Permit<ListUsers>, current: Permit<ListUsers>) {
+///     old.scope = current.scope;
 /// }
 /// ```
 ///
 /// The listing permit approves reading one page. A role grant also needs
 /// the `roles.grant` permission and an approved recipient. This call fails
 /// because `GrantRoleAction::execute` expects `&Permit<GrantRoles>` and receives
-/// `&Permit<ListUsers>`. Request a [grant permit](../roles/struct.GrantRoles.html) for the
+/// `&Permit<ListUsers>`. Request a [grant permit](roles::GrantRoles) for the
 /// recipient before calling the roles action.
 ///
 /// ```compile_fail,E0308

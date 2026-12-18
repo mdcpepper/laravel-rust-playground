@@ -97,8 +97,9 @@ pub trait InvitationPolicy: Policy {
 /// Authorizes an authenticated account to invite a new user.
 ///
 /// The policy takes `()` because the invitee has no account yet. It checks
-/// `users.invite` and retains the signed-in inviter's ID. Supply the name
-/// and email to the action, which validates them under the inviter's grant.
+/// `users.invite` and retains the inviter's ID from the verified session or
+/// bearer token. Supply the name and email to the action, which validates
+/// them under the inviter's grant.
 ///
 /// ```no_run
 /// use roles::ActingUser;
@@ -120,9 +121,10 @@ pub trait InvitationPolicy: Policy {
 /// }
 /// ```
 ///
-/// A handler taking `Authorized<User, InviteUsers>` can pass its borrowed
-/// `permit()` directly. On acceptance the action uses the stored inviter
-/// ID to check and lock the inviter's current grant again.
+/// A handler protected by [`api_credentials`](roles::api_credentials()) can
+/// take `Authorized<User, InviteUsers>` and pass its borrowed `permit()`
+/// directly. Acceptance runs in a separate request and uses the stored
+/// inviter ID to check and lock the inviter's current grant again.
 #[derive(Debug)]
 pub struct InviteUsers;
 
@@ -156,6 +158,8 @@ impl InvitationPolicy for InviteUsers {
 }
 
 /// Requires both `users.invite` and `roles.grant` and binds the requested roles to the inviter.
+/// A bearer token must cover both permissions. Each requested role also needs
+/// a direct grant rule on an assigned role that supplies `roles.grant`.
 ///
 /// ```no_run
 /// # use roles::{ActingUser, RoleKey};

@@ -10,6 +10,8 @@ impl Permission {
     ///
     /// Reads PostgreSQL even when the caller uses mock storage. The grant stays
     /// unlocked, so a read already in progress can finish after revocation.
+    /// This account lookup does not check a request or token scopes. For a
+    /// protected read use [`Permit::require_in`](crate::Permit::require_in).
     ///
     /// # Errors
     ///
@@ -20,8 +22,9 @@ impl Permission {
 
     /// Locks one supporting assignment and permission mapping until the caller's transaction ends.
     ///
-    /// Returns `false` if the account has no such grant. Proceed with the
-    /// protected write only on `true`, using the same transaction.
+    /// Returns `false` if the account has no such grant. This account lookup
+    /// does not check a request or token scopes. For a protected write use
+    /// [`Permit::lock_in`](crate::Permit::lock_in) on the same transaction.
     ///
     /// # Errors
     ///

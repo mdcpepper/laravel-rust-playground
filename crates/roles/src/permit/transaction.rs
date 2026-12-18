@@ -6,7 +6,9 @@ use super::{Permit, Policy};
 
 /// An action's approved target paired with the transaction that checked its permission.
 /// Use [`ReadPermit::check`] for a read or [`WritePermit::lock`] for a write.
-/// Storage consumes the proof to obtain both arguments together.
+/// Both recheck current grants within the original credential's limits.
+/// Storage calls [`into_parts`](Self::into_parts) to obtain the transaction
+/// and target together. That final check rejects a different or ended request.
 ///
 /// Construction requires the issuer even for a caller holding both ingredients.
 ///

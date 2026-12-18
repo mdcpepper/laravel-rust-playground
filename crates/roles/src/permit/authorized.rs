@@ -12,11 +12,13 @@ use crate::repository::{DatabaseRolesRepository, RolesRepository};
 
 use super::{Actor, Permit, Policy, VerifiedAccount};
 
-/// Extracts the signed-in account and a [permit](Permit) for the handler's policy.
+/// Extracts the verified account and a [permit](Permit) for the handler's policy.
 ///
 /// In a handler parameter, `Authorized<User, P>` uses the account verified by
 /// [`api_credentials`](crate::api_credentials()) and runs policy `P` before calling the
-/// handler. Pass `actor.permit()` to the action to borrow that decision.
+/// handler. If the middleware is missing or the account type differs, the
+/// extractor returns `403` before reading the policy input. Pass
+/// `actor.permit()` to the action to borrow the approved decision.
 ///
 /// For example, the route supplies the recipient to [`GrantRoles`](crate::GrantRoles).
 /// The action rechecks the grant in the same transaction that writes the assignment.
@@ -34,15 +36,13 @@ use super::{Actor, Permit, Policy, VerifiedAccount};
 /// }
 /// ```
 ///
-/// Extractors in the same request can reuse the account's permission snapshot.
-/// Each policy still checks its own input. A new request resolves permissions
-/// anew, even when the session is unchanged.
+/// Multiple `Authorized` parameters share one permission lookup for the
+/// verified account and credential. Each policy checks its own input.
+/// Explicit calls to `ActingUser::permit` and transaction checks reload
+/// grants and apply the same credential limits.
 ///
-/// Keep that decision with the request that obtained it. Calling
-/// `permit::<P>(input)` on an [`ActingUser`](crate::ActingUser) yields an
-/// owned permit, which can outlive the request.
-/// The action rejects Alice's permit in Ben's request, even while Alice
-/// retains permission. Obtain Ben's permit from his authenticated request.
+/// Each request needs a fresh decision. Even a second request by Alice
+/// with the same token cannot reuse her earlier actor, snapshot or permit.
 pub type Authorized<U, P> = AuthorizedUser<U, P, DatabaseRolesRepository>;
 
 /// Extracts the actor and policy proof using the selected role store.

@@ -20,7 +20,8 @@ pub struct Users<S>(PhantomData<S>);
 impl<R: UsersRepository> Users<ListUsersAction<R>> {
     /// List active accounts.
     ///
-    /// `GET /api/users` lists active accounts for a signed-in user with `users.list`.
+    /// `GET /api/users` lists active accounts. The session account or bearer
+    /// token owner must hold `users.list`. A token must also include that scope.
     ///
     /// Use `?page=2` to request the second page. A missing, invalid or
     /// zero page number selects page 1.
@@ -49,7 +50,7 @@ impl<R: UsersRepository> Users<ListUsersAction<R>> {
     ///
     /// # Errors
     ///
-    /// Returns `401` for guests or `403` without permission.
+    /// Returns `401` for missing or invalid credentials and `403` for a missing grant or scope.
     /// A storage or row decoding error fails the entire response.
     #[utoipa::path(
         get, path = "/api/users", tag = "Users",

@@ -18,13 +18,19 @@ impl InvitationResends {
     /// Resend an invitation.
     ///
     /// `POST /api/invitations/{invitation}/resend` queues a new code until the original deadline.
-    /// Use the pending account ID from creation and send an empty body. Returns an empty 202.
+    /// Use the pending account ID from creation and send an empty body. Returns an empty `202`.
+    /// The original inviter needs `users.invite`. If the invitation offers roles,
+    /// the inviter also needs `roles.grant` and a direct grant path for each role.
+    /// A bearer token must cover every required permission.
     ///
     /// # Errors
     ///
-    /// Guests receive 401. A failed CSRF check returns 403. The action checks the original inviter,
-    /// current authority and original policy before rejecting submitted fields with 422.
-    /// Changed role powers return 409, a retired invitation returns 404, and a second resend within a minute returns 429.
+    /// - `401` for missing or invalid credentials.
+    /// - `403` for another inviter, insufficient grants or scopes, or a failed session CSRF check.
+    /// - `404` for an invalid ID or a reservation that is no longer live.
+    /// - `409` if a requested role disappeared or its reachable powers expanded.
+    /// - `422` for submitted fields, after the authority and policy checks.
+    /// - `429` for a second resend within a minute.
     #[utoipa::path(
         post, path = "/api/invitations/{invitation}/resend", tag = "Users",
         operation_id = "resendInvitation",

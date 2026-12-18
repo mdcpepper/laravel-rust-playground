@@ -1,4 +1,4 @@
-//! Registers account actions, session provider and account routes.
+//! Registers account actions, the session provider, bearer lookup and account routes.
 
 use std::marker::PhantomData;
 
@@ -40,6 +40,12 @@ use crate::{
 laravel::db::migrations!(fn migrations = "database/migrations");
 
 /// Registers account routes and storage, including the user and session tables.
+///
+/// Install the [roles provider](roles::RolesServiceProvider) for [`User`]
+/// and configure [session authentication](crate::configure_session_auth).
+/// The directory and inviter routes use [`api_credentials`](roles::api_credentials()).
+/// Guest registration, invitation acceptance, sign-in and [token management](crate::access_tokens)
+/// each have their own credential requirements.
 pub type UsersServiceProvider = Provider<DatabaseUsersRepository, DatabaseInvitationRepository>;
 
 /// Registers account actions with the repositories selected by the host.

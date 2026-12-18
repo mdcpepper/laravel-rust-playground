@@ -1,4 +1,4 @@
-//! Per-IP attempt limits for guest account endpoints.
+//! Per-IP guest attempt limits and browser-only authentication for token management.
 
 use std::marker::PhantomData;
 
@@ -78,7 +78,8 @@ impl Middleware for GuestAttemptLimit {
 }
 
 /// Account authenticated by the browser-only token management middleware.
-/// Revocation requires this session proof.
+/// Revocation requires this session proof. The actor verified for a
+/// [permit-protected route](roles::api_credentials()) cannot substitute for it.
 ///
 /// ```compile_fail,E0308
 /// # use laravel::str::Ulid;

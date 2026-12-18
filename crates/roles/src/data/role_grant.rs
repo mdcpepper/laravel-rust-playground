@@ -54,17 +54,18 @@ pub struct RoleGrantData {
 ///
 /// # Start with the authenticated actor
 ///
-/// A loaded account could be the actor, the recipient or any other record.
-/// In a handler, extract [`ActingUser`](crate::ActingUser) from the request.
-/// In an HTTP test, sign in the fixture with `acting_as` and exercise the route.
+/// Register [`api_credentials`](crate::api_credentials()) and extract
+/// [`ActingUser`](crate::ActingUser) for the same account type. If the
+/// request uses a bearer token, its scopes must include `roles.grant`.
+/// In an HTTP test, sign in the fixture with `acting_as` and exercise the
+/// protected route. A loaded account cannot stand in for the verified actor.
 ///
-/// ```compile_fail
-/// # use laravel::{auth::Authenticatable, routing::Params, str::Ulid};
-/// # use roles::GrantRoles;
-/// # async fn grant<U: Authenticatable<Id = Ulid>>(user: U, recipient: Ulid) -> laravel::Result<()> {
-/// roles::testing::acting_user(user).permit::<GrantRoles>(Ok(Params(recipient))).await?;
-/// # Ok(())
-/// # }
+/// ```compile_fail,E0308
+/// # use laravel::{auth::Authenticatable, str::Ulid};
+/// # use roles::ActingUser;
+/// fn impersonate<U: Authenticatable<Id = Ulid>>(user: U) -> ActingUser<U> {
+///     user
+/// }
 /// ```
 ///
 /// # Keep the approved accounts together

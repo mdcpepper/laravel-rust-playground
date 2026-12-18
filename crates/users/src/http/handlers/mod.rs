@@ -1,4 +1,7 @@
-//! Registration, session creation, invitations, and user listing.
+//! Registration, sessions, personal access tokens, invitations and user listing.
+//!
+//! Directory access and invitation management use [`api_credentials`](roles::api_credentials()).
+//! [Token issuance and revocation](crate::access_tokens) have separate credential checks.
 
 use crate::ListUsersAction;
 

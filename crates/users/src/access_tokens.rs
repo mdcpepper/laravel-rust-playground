@@ -2,22 +2,29 @@
 //!
 //! From a trusted CLI, POST to `/api/credential-tokens` with JSON such as
 //! `{"email":"alex@example.test","password":"your exact password","scopes":["users.list"]}`.
-//! This route shares the session sign-in credential check and ten-attempts-per-IP
-//! minute allowance. It requires no cookie or CSRF token and creates no browser session.
+//! This route and session sign-in use the same credential check and share
+//! a limit of ten attempts per IP per minute. CLI issuance requires no
+//! cookie or CSRF token and creates no browser session.
 //! A signed-in browser can POST `{"scopes":["users.list"]}` to `/api/tokens`
-//! with its session cookie and CSRF protection. Both return 201 with `id` and
+//! with its session cookie and CSRF protection. Both return `201` with `id` and
 //! `token`. Save the secret from this response. The server stores its digest.
 //!
-//! Send `Authorization: Bearer <token>` on protected API requests, for example
-//! `GET /api/users`. Each action requires both a matching scope and current
-//! permission from the owner's roles. A bearer header takes precedence over cookies.
-//! Invalid or revoked credentials return 401 and insufficient permissions return 403.
+//! Send `Authorization: Bearer <token>` on [protected API routes](roles::api_credentials()).
+//! An authorization header takes precedence over every cookie. Bearer
+//! requests do not start a browser session. Missing, invalid or revoked
+//! credentials return `401`, with no fallback to the cookie.
+//!
+//! For `GET /api/users`, the owner must hold `users.list` and the token
+//! must include that scope. Losing the grant blocks the next request even
+//! when the token remains valid. An empty `scopes` array allows no permissions.
+//! Insufficient grants or scopes return `403`.
 //!
 //! To revoke a token, send a CSRF-protected `DELETE /api/tokens/{id}` from the
-//! owner's browser session. Success returns 204. An unknown, already revoked or
-//! another owner's token returns 404. A bearer credential cannot manage tokens.
-//! Failed browser CSRF checks return 403. Invalid credentials or unknown scopes
-//! at issuance return 422. Throttled credential attempts return 429.
+//! owner's browser session. Success returns `204`. An unknown, already revoked or
+//! another owner's token returns `404`. Both browser token endpoints reject a
+//! valid bearer token with `403`, even alongside the owner's session cookie.
+//! Failed browser CSRF checks return `403`. Invalid CLI credentials or unknown
+//! scopes at issuance return `422`. Throttled credential attempts return `429`.
 
 use laravel::{db, str::Ulid};
 use sha2::{Digest, Sha256};

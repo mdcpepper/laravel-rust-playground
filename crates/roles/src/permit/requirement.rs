@@ -15,7 +15,7 @@ pub trait PermissionKey {
 
 /// A permission key or combination that can serve as [`Policy::Requires`](crate::Policy::Requires).
 pub trait PermissionRequirement {
-    /// The rule evaluated against the authenticated account's grants.
+    /// The rule evaluated against current account grants within the credential's scopes.
     const RULE: PermissionRule;
 }
 
@@ -32,6 +32,7 @@ impl<A: PermissionRequirement, B: PermissionRequirement> PermissionRequirement f
 }
 
 /// Requires a grant combination satisfying either operand, preferring the left when both qualify.
+/// An alternative branch must fit the original token's scopes even when grants change.
 #[derive(Debug)]
 pub struct Or<A, B>(PhantomData<(A, B)>);
 

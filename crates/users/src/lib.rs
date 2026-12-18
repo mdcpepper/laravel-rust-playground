@@ -1,4 +1,4 @@
-//! Account registration, invitations, session authentication and user listing.
+//! Account registration, invitations, sessions, personal access tokens and user listing.
 //!
 //! [Registration and invitation](http::handlers) both create accounts without
 //! roles. An invitation keeps the [account](User) pending until the recipient
@@ -8,10 +8,13 @@
 //! to use the account's permissions on subsequent requests. CLI clients can issue
 //! [scoped personal access tokens](access_tokens) with their credentials.
 //!
-//! For a protected read, [`ListUsers`] shows how a handler passes the approved
-//! page to [the listing action](ListUsersAction). For a write, compare [issuing an invitation](IssueInvitationAction)
-//! with [cancelling](CancelInvitation) or [resending](ResendInvitation) one. All require `users.invite`,
-//! and only the original inviter can cancel or resend a live invitation.
+//! [Credential middleware](roles::api_credentials()) verifies the session or
+//! bearer token on each permit-protected route. For a read, [`ListUsers`]
+//! shows how a handler passes the approved page to [the listing action](ListUsersAction).
+//! For a write, compare [issuing an invitation](IssueInvitationAction)
+//! with [cancelling](CancelInvitation) or [resending](ResendInvitation) one.
+//! All three require `users.invite`. Only the original inviter can cancel or resend a live invitation.
+//! Issuing or resending an invitation with roles also requires `roles.grant`.
 //! See the [authorization overview](../roles/index.html) for how an account gets a permission.
 
 #![cfg_attr(not(test), deny(clippy::missing_errors_doc, clippy::missing_panics_doc))]

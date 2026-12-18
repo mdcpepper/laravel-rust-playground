@@ -3,7 +3,10 @@
 //! The [roles provider](crate::RolesServiceProvider) starts each request
 //! [without authority](register_request_scope). Only [credential middleware](api_credentials())
 //! can bind a verified account and credential to a fresh [request](RequestScope).
-//! The [actor extractor](Actor) uses that account for every policy.
+//! The [typed account](VerifiedAccount) stays in the request extensions.
+//! The [principal](Principal) holds its ID, credential kind and permission
+//! cache. Actors and permits share that principal without storing the
+//! bearer secret or password in the request scope.
 //!
 //! Both [handler extraction](Authorized) and [explicit authorization](Actor::permit)
 //! go through [the same issuer](Permit::issue). It checks the request before
@@ -46,9 +49,10 @@ use crate::{
 /// Each action declares its permission requirement in [`Requires`](Self::Requires). The
 /// issuer checks it against the actor's [effective permissions](UserPermissions)
 /// before asking [`authorize_target`](Self::authorize_target) to check the
-/// proposed input. On success, the [permit](Permit) retains the target for
-/// the action. Include the actor ID and the approved resource or query so
-/// the caller supplies them only once.
+/// proposed input. On success, the [permit](Permit) retains the target and
+/// the verified request identity. Return the approved resource or query as
+/// the target. Include the actor ID when the action needs it, for example
+/// to record who issued an invitation.
 ///
 /// # Implement an action in a domain package
 ///
@@ -113,9 +117,12 @@ use crate::{
 /// }
 /// ```
 ///
-/// Transactional reads evaluate the full expression against one current permission snapshot.
-/// Writes lock a grant for each key needed by a satisfying branch through the end of the
-/// transaction. Either branch of an `Or` can support the write, even if grants changed after issuance.
+/// Transactional reads evaluate the full expression against current grants.
+/// Writes lock the grants for a satisfying branch until the transaction ends.
+/// Every branch must also fit the original credential. For example, a token
+/// scoped to `reports.view` and `roles.manage` cannot switch to `roles.grant`
+/// if the account loses `roles.manage` after issuance.
+///
 /// Two policies with the same requirement still approve different operations.
 ///
 /// ```compile_fail,E0308
@@ -145,7 +152,7 @@ pub trait Policy: Sized + Send + Sync + 'static {
     ) -> impl Future<Output = laravel::Result<Self::Target>> + Send;
 }
 
-/// Proof that policy `P` approved an action for the signed-in actor.
+/// Proof that policy `P` approved a target for the actor and credential verified in this request.
 ///
 /// Read `&Permit<GrantRoles>` as “borrow the decision for granting a role.”
 /// The name inside `<...>` is part of the Rust type. A caller that presents
@@ -153,10 +160,10 @@ pub trait Policy: Sized + Send + Sync + 'static {
 /// person holds both permissions. The `&` lets the action use the decision
 /// without taking ownership of it.
 ///
-/// A successful build means callers supplied the required type. Whether a
-/// particular request succeeds depends on who signs in and which roles
-/// they hold when it runs. Alice can make the same request before and after
-/// losing a role and receive different answers from the same running program.
+/// The [route middleware](crate::api_credentials()) verifies the session
+/// or bearer token once. A session can exercise the account's current
+/// grants. A bearer token can exercise only current grants covered by
+/// its scopes. The permit retains that limit for transaction checks.
 ///
 /// # Use a permit for a specific recipient
 ///
@@ -193,8 +200,9 @@ pub trait Policy: Sized + Send + Sync + 'static {
 /// to the caller if the policy denies the request. Only a successful check
 /// reaches `GrantRoleAction::execute`.
 ///
-/// An action can use an owned permit only in its issuing request. The
-/// action checks the request context before using the approved target.
+/// An action can use an owned permit only in its issuing request.
+/// [Target access](Self::target) and transaction checks return `403` after
+/// the request ends, even on the next request with the same cookie or token.
 /// For deferred work, carry actor and target identifiers and reauthorize
 /// the operation when it executes.
 ///
@@ -317,8 +325,11 @@ impl<P: Policy> Permit<P> {
         Ok(self.scope.0.id)
     }
 
-    /// Checks the token scope for an additional permission required by the stored target.
-    /// The caller must also check the account grant in its transaction.
+    /// Checks whether the credential allows an additional permission required by the stored target.
+    ///
+    /// For example, resending an invitation that includes roles also needs
+    /// `roles.grant`. Sessions have no scope restriction. For either credential
+    /// the caller must also check the account's grant in its transaction.
     ///
     /// # Errors
     ///
@@ -333,7 +344,7 @@ impl<P: Policy> Permit<P> {
         Ok(())
     }
 
-    /// Rechecks the policy's permission requirement before opening a protected read.
+    /// Rechecks the permission requirement against current grants and the original credential before a read.
     ///
     /// # Errors
     ///
@@ -346,7 +357,7 @@ impl<P: Policy> Permit<P> {
         self.target()
     }
 
-    /// Locks grants satisfying this action's requirement in the transaction that will use the target.
+    /// Locks current grants satisfying this action's requirement within the original credential's scopes.
     ///
     /// # Errors
     ///
@@ -420,7 +431,8 @@ impl RequestScope {
         CURRENT_REQUEST.scope(Some(self), request).await
     }
 
-    /// Returns the token's allowed permissions, or unrestricted session authority.
+    /// Returns the token's scope limit, or `None` for a verified session.
+    /// The account still needs a grant for every required permission.
     fn scopes(&self) -> Option<&[Permission]> {
         match &self.0.credential {
             Credential::Session => None,
@@ -515,9 +527,12 @@ impl Authorizable for UserPermissions {}
 /// The authenticated user on whose behalf an operation runs.
 ///
 /// Take this extractor when the handler chooses the policy input in code.
-/// Use [`Authorized`] when the request supplies the input. Both bind the
-/// account returned by Laravel's guard to the current request. The actor
-/// constructor is private, even to handlers in the roles crate.
+/// Use [`Authorized`] when the request supplies the input. Both use the
+/// account verified by [`api_credentials`](crate::api_credentials()). Both
+/// return `403` if the middleware is missing or the account type differs.
+/// Replacing Laravel's public user cannot change the verified actor.
+///
+/// The actor constructor is private, even to handlers in the roles crate.
 ///
 /// ```compile_fail,E0624
 /// # use laravel::{auth::Authenticatable, str::Ulid};
@@ -554,7 +569,7 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Actor<U, R> {
     ///
     /// # Errors
     ///
-    /// Returns 403 outside the request pipeline.
+    /// Returns 403 outside the request that verified this account.
     fn new(account: &VerifiedAccount<U>) -> laravel::Result<Self> {
         account.scope.require_current()?;
 
@@ -565,16 +580,19 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Actor<U, R> {
         })
     }
 
-    /// The authenticated account model.
+    /// Borrows the model selected by the route's credential check.
+    /// Access to the model alone grants no permission.
     pub fn user(&self) -> &U {
         &self.user
     }
 
-    /// Resolves current permissions and issues proof for the action and target.
+    /// Loads fresh grants, applies the original credential's scope limit and
+    /// issues a permit for the action and target.
     ///
     /// # Errors
     ///
-    /// Returns lookup, decoding, or policy errors before issuing a permit.
+    /// Returns 403 outside the actor's request or for insufficient permission.
+    /// Lookup, decoding and target policy errors propagate.
     pub async fn permit<P: Policy>(&self, input: impl Into<P::Input> + Send) -> laravel::Result<Permit<P>> {
         Permit::<P>::issue(&self.scope, &self.permissions().await?, input.into()).await
     }
@@ -589,7 +607,9 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Actor<U, R> {
         self.scope.0.snapshot.get_or_try_init(|| self.permissions()).await
     }
 
-    /// Loads the account's current permissions from the registered roles action.
+    /// Loads the account's current grants and applies the request's bearer
+    /// scopes, if any. Each call performs a fresh lookup, even if a handler
+    /// extractor has already cached a snapshot.
     ///
     /// # Errors
     ///

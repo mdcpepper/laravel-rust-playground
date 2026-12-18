@@ -35,13 +35,14 @@ impl RoleGrants {
     /// `POST /api/users/{user}/roles` assigns a defined role to another account.
     ///
     /// Supply the recipient's ULID in the URL. The JSON body accepts only
-    /// `role`, the role's stable key. The signed-in actor must hold one role
+    /// `role`, the role's stable key. The verified account must hold one role
     /// with `roles.grant` and a direct rule for that key. A chain of rules
-    /// grants no further authority.
+    /// grants no further authority. A bearer token must include `roles.grant`.
     ///
     /// # Grant a role to a listed account
     ///
-    /// With a session that has `users.list`, call `GET /api/users`. Each `data[].id`
+    /// Call `GET /api/users` with `users.list` to find the recipient. If you use
+    /// one bearer token for both requests, it needs both scopes. Each `data[].id`
     /// is a canonical 26-character ULID string. This response excerpt shows one account.
     ///
     /// ```json
@@ -60,6 +61,7 @@ impl RoleGrants {
     ///
     /// ```http
     /// POST /api/users/01ARZ3NDEKTSV4RRFFQ69G5FAV/roles HTTP/1.1
+    /// Authorization: Bearer <token>
     /// Content-Type: application/json
     ///
     /// {"role": "auditor"}
@@ -74,10 +76,10 @@ impl RoleGrants {
     ///
     /// # Errors
     ///
-    /// - `401` for guests.
-    /// - `403` without a qualifying direct rule or for a grant to yourself.
+    /// - `401` for missing or invalid credentials.
+    /// - `403` without a qualifying direct rule or scope, or for a grant to yourself.
     /// - `404` for an invalid ULID, a missing account or a pending invitee.
-    /// - `403` if the request fails the CSRF check.
+    /// - `403` if a cookie-authenticated request fails the CSRF check.
     /// - `422` on `role` for a missing, malformed or unknown key, or on an
     ///   unexpected body field even when its value is `null`. A rejected grant
     ///   leaves all assignments unchanged.

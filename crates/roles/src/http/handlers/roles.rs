@@ -15,8 +15,9 @@ use crate::{
 
 /// JSON endpoints for managing runtime roles.
 ///
-/// A signed-in account with `roles.manage` can edit any role, including one it
+/// An account with `roles.manage` can edit any role, including one it
 /// holds. Assigning a role to an account requires `roles.grant`.
+/// Bearer requests also require the corresponding token scope.
 ///
 /// Use [`Permissions::index`](super::Permissions::index) to discover the keys
 /// available for the `permissions` array. Any declared key can be included, even `roles.manage` itself.
@@ -28,13 +29,13 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, R> {
     ///
     /// `GET /api/roles` returns `200` with an array of role definitions sorted by key.
     ///
-    /// Requires a signed-in account with `roles.manage`. Each definition
-    /// contains `key`, `name`, and the sorted sets `permissions` and `grantable_roles`.
+    /// Requires `roles.manage` on the account and, for bearer requests, in the token's scopes.
+    /// Each definition contains `key`, `name`, and the sorted sets `permissions` and `grantable_roles`.
     /// Follow a target key in this catalog to inspect its permissions and onward grant rules.
     ///
     /// # Errors
     ///
-    /// Returns `401` for guests or `403` without permission.
+    /// Returns `401` for missing or invalid credentials and `403` for a missing grant or scope.
     /// Storage and permission decoding errors propagate.
     #[utoipa::path(
         get, path = "/api/roles", tag = "Roles",
@@ -59,8 +60,8 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, R> {
     ///
     /// `POST /api/roles` creates an unassigned role and returns `201` with its definition.
     ///
-    /// Requires a signed-in account with `roles.manage`. Supply a key, name
-    /// and permissions. The optional `grantable_roles` defaults to an empty set.
+    /// Requires `roles.manage` on the account and, for bearer requests, in the token's scopes.
+    /// Supply a key, name and permissions. The optional `grantable_roles` defaults to an empty set.
     /// For a host that declares `users.list`, this request
     /// and its response have the same JSON body.
     ///
@@ -81,8 +82,8 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, R> {
     ///
     /// # Errors
     ///
-    /// - `401` for guests or `403` without permission, before field errors.
-    /// - `403` if the request fails the CSRF check.
+    /// - `401` for missing or invalid credentials.
+    /// - `403` for a missing grant, missing scope or failed session CSRF check. These checks precede field errors.
     /// - `422` for invalid or unknown fields, a duplicate key, an undeclared permission or an unknown target.
     ///
     /// A storage failure rolls back the definition, permission mappings and grant rules.
@@ -113,20 +114,20 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, R> {
     ///
     /// `PATCH /api/roles/{role}` returns `200` with the updated definition.
     ///
-    /// Requires a signed-in account with `roles.manage`. Use the stable key
-    /// in the URL. The optional `name`, `permissions` and `grantable_roles`
+    /// Requires `roles.manage` on the account and, for bearer requests, in the token's scopes.
+    /// Use the stable key in the URL. The optional `name`, `permissions` and `grantable_roles`
     /// fields follow the rules for `POST /api/roles`. Omitted fields stay
     /// unchanged. A supplied array replaces its set. Send `{"grantable_roles":[]}`
     /// to clear all outgoing rules. The response contains the complete definition.
     ///
-    /// Existing sessions see the changes on their next request. Removing your
+    /// Changes apply to the next session or bearer request. Removing your
     /// last grant of `roles.manage` ends your access to the management endpoints.
     ///
     /// # Errors
     ///
-    /// - `401` for guests or `403` without permission.
+    /// - `401` for missing or invalid credentials.
+    /// - `403` for a missing grant, missing scope or failed session CSRF check.
     /// - `404` for a malformed or unknown role key.
-    /// - `403` if the request fails the CSRF check.
     /// - `422` for invalid fields, undeclared permissions or extra fields such as `key`.
     ///
     /// Authorization and target checks take precedence over field errors.

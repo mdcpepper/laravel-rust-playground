@@ -13,12 +13,14 @@ impl RoleAssignments {
     ///
     /// `DELETE /api/users/{user}/roles/{role}` removes a live assignment and returns
     /// an empty 204 even if the account no longer holds the role. An account with `roles.manage` may
-    /// revoke its own assignment. If no account retains `roles.manage`, use `roles:bootstrap`.
+    /// revoke its own assignment. A bearer token must include `roles.manage`.
+    /// If no account retains `roles.manage`, use `roles:bootstrap`.
     ///
     /// # Errors
     ///
-    /// Returns 401 for guests, 403 without management authority, 404 for a malformed
-    /// or missing target and 403 on request forgery. Database errors roll back the write.
+    /// Returns `401` for missing or invalid credentials, `403` for a missing grant,
+    /// missing scope or failed session CSRF check, and `404` for a malformed or
+    /// missing target. Database errors roll back the write.
     #[utoipa::path(
         delete, path = "/api/users/{user}/roles/{role}", tag = "Roles",
         operation_id = "revokeRole",
