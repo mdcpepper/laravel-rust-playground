@@ -30,11 +30,11 @@ use crate::{
         },
         middleware::{GuestAttemptLimit, SessionOnly},
     },
+    repository::authentication::register_session_provider,
     repository::{
         AccessTokenRepository, DatabaseAccessTokenRepository, DatabaseInvitationRepository, DatabaseUsersRepository,
         InvitationRepository, UsersRepository,
     },
-    session_auth::SessionUserProvider,
 };
 
 laravel::db::migrations!(fn migrations = "database/migrations");
@@ -74,7 +74,7 @@ impl<R: UsersRepository + Default, I: InvitationRepository + Default, T: AccessT
         app.instance(AuthenticateAccessTokenAction::<T>::default());
         app.instance(IssueAccessTokenAction::<T>::default());
         app.instance(RevokeAccessTokenAction::<T>::default());
-        app.instance(SessionUserProvider);
+        register_session_provider(app);
 
         app.migrations().add(migrations());
 

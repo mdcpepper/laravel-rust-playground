@@ -24,11 +24,11 @@ pub(crate) fn register_request_scope<U: Authenticatable<Id = Ulid>>(app: &mut Re
     app.middleware().prepend(RequestBoundary::<U>(PhantomData));
 }
 
-/// Identifies the account model registered by the host.
+/// Identifies the guard identity type registered by the host.
 struct RequestBoundary<U>(PhantomData<fn() -> U>);
 
-/// A route can select credentials once, for the host's model. Preserve Laravel's
-/// test sign-in only when it was present before any route middleware ran.
+/// Each route selects credentials once for the host's guard identity.
+/// Preserve Laravel's test sign-in only if it preceded all route middleware.
 #[derive(Clone)]
 struct IncomingAccount<U>(Option<RequestUser<U>>);
 
@@ -120,9 +120,12 @@ impl<M: Middleware> Middleware for WithoutAuthorization<M> {
 /// ```
 ///
 /// With no `Authorization` header, the session guard verifies the account.
-/// Cookie-authenticated writes must pass the CSRF check. In HTTP tests
-/// `acting_as(&user)` supplies the account even in a host without a session guard.
-/// The route still needs this middleware.
+/// Cookie-authenticated writes must pass the CSRF check. In application tests
+/// use `with_cookies_from` with the response from the session endpoint.
+/// A test host without a session guard can use `acting_as(&user)` when
+/// `user` has the registered identity type. A fixture with the same account ID
+/// but a different Rust type cannot supply that identity. The route still
+/// needs this middleware.
 ///
 /// With an `Authorization` header, the request skips browser session handling.
 /// [`BearerProvider`] must verify the bearer secret. The middleware ignores

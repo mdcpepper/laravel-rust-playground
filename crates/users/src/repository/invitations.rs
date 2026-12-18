@@ -374,12 +374,13 @@ impl InvitationRepository for DatabaseInvitationRepository {
 
 #[cfg(test)]
 mod tests {
-    use laravel::{crypt, db, testing::prelude::*};
+    use laravel::{auth::Authenticatable, crypt, db, testing::prelude::*};
     use serde::Deserialize;
 
     use crate::{
-        InviteUsers, User, UserFactory,
-        testing::{assign_reader, users_app},
+        InviteUsers,
+        accounts::PASSWORD,
+        testing::{assign_reader, users_app, verified_user},
     };
 
     use crate::actions::{AcknowledgeInvitationDeliveryAction, ClaimInvitationDeliveryAction};
@@ -388,7 +389,7 @@ mod tests {
     /// Even a valid code digest cannot open the role writer outside the validated activation transaction.
     #[laravel::test(app = users_app)]
     async fn a_pending_code_alone_cannot_authorize_an_assignment(app: Application) -> laravel::Result<()> {
-        let inviter = User::factory().create().await?;
+        let inviter = verified_user().await?;
 
         assign_reader(&inviter).await?;
 
@@ -435,7 +436,7 @@ mod tests {
         app.freeze_second();
         let _mail = laravel::mail::fake();
 
-        let owner = User::factory().create().await?;
+        let owner = verified_user().await?;
 
         assign_reader(&owner).await?;
 
@@ -484,7 +485,7 @@ mod tests {
         .await;
 
         app.post("/api/invitations/accept")
-            .json(json!({"token":old_code, "password":UserFactory::PASSWORD}))
+            .json(json!({"token":old_code, "password":PASSWORD}))
             .await
             .assert_unprocessable()
             .assert_invalid(&["token"]);
@@ -516,8 +517,8 @@ mod tests {
         app.freeze_second();
         let _mail = laravel::mail::fake();
 
-        let first_inviter = User::factory().create().await?;
-        let next_inviter = User::factory().create().await?;
+        let first_inviter = verified_user().await?;
+        let next_inviter = verified_user().await?;
 
         assign_reader(&first_inviter).await?;
         assign_reader(&next_inviter).await?;
@@ -566,7 +567,7 @@ mod tests {
         app.assert_database_missing("users", json!({"id": retired})).await;
 
         let expiry = db::table("invitations")
-            .filter(db::col("inviter_id").eq(next_inviter.id))
+            .filter(db::col("inviter_id").eq(next_inviter.auth_id()))
             .value::<laravel::time::Timestamp>("expires_at")
             .await?;
 
@@ -574,13 +575,13 @@ mod tests {
 
         let unknown = app
             .post("/api/invitations/accept")
-            .json(json!({"token": "unknown", "password": UserFactory::PASSWORD}))
+            .json(json!({"token": "unknown", "password": PASSWORD}))
             .await;
 
         unknown.assert_unprocessable().assert_invalid(&["token"]);
 
         app.post("/api/invitations/accept")
-            .json(json!({"token": old_code, "password": UserFactory::PASSWORD}))
+            .json(json!({"token": old_code, "password": PASSWORD}))
             .await
             .assert_unprocessable()
             .assert_exact_json(unknown.json());
@@ -608,7 +609,7 @@ mod tests {
         .await;
 
         app.post("/api/invitations/accept")
-            .json(json!({"token": new_code, "password": UserFactory::PASSWORD}))
+            .json(json!({"token": new_code, "password": PASSWORD}))
             .await
             .assert_no_content();
 

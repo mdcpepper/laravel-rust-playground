@@ -1,7 +1,9 @@
 //! Application configuration shared by the resource tests.
 
 use laravel::{
-    Application, db,
+    Application,
+    auth::Authenticatable,
+    db,
     foundation::{ApplicationBuilder, ServiceProvider},
     testing::TestRequest,
 };
@@ -17,6 +19,7 @@ use crate::{
 
 #[path = "../tests/support/actor.rs"]
 mod actor;
+pub(crate) use crate::repository::authentication::verified_user;
 pub(crate) use actor::with_actor;
 
 /// Unit tests can exercise an account visible only in the caller's uncommitted transaction.
@@ -102,7 +105,7 @@ async fn reader_role() -> laravel::Result<()> {
 /// Assigns the test host's listing role to an account.
 pub(crate) async fn assign_reader(user: &User) -> laravel::Result<()> {
     db::table("user_roles")
-        .insert(db::values! { user_id: user.id, role: "reader" })
+        .insert(db::values! { user_id: user.auth_id(), role: "reader" })
         .await?;
 
     Ok(())

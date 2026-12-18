@@ -219,10 +219,9 @@ mod tests {
     use roles::{GrantRoles, RoleKey};
 
     use crate::{
-        User,
         http::handlers::invitations::Invitations,
         repository::{DatabaseUsersRepository, MockInvitationRepository},
-        testing::{assign_reader, mock_invitations_app, users_app, with_actor},
+        testing::{assign_reader, mock_invitations_app, users_app, verified_user, with_actor},
     };
 
     use super::{InviteUsers, InviteWithRoles, IssueInvitationAction};
@@ -230,7 +229,7 @@ mod tests {
     /// A previously issued role invitation still requires both permissions when reserving the account.
     #[laravel::test(app = users_app)]
     async fn role_invitations_recheck_both_grants_before_creating_an_account(app: Application) -> laravel::Result<()> {
-        let inviter = User::factory().create().await?;
+        let inviter = verified_user().await?;
 
         assign_reader(&inviter).await?;
 
@@ -282,7 +281,7 @@ mod tests {
     /// A rejected replacement insert restores the expired reservation and its queued delivery.
     #[laravel::test(app = mock_invitations_app)]
     async fn a_replacement_write_failure_restores_the_expired_reservation(app: Application) -> laravel::Result<()> {
-        let inviter = User::factory().create().await?;
+        let inviter = verified_user().await?;
 
         assign_reader(&inviter).await?;
 

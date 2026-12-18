@@ -243,10 +243,10 @@ mod tests {
     use laravel::{db, http::StatusCode, mail, testing::prelude::*};
 
     use crate::{
-        IssueInvitationAction, User,
+        IssueInvitationAction,
         actions::{AcknowledgeInvitationDeliveryAction, ClaimInvitationDeliveryAction},
         repository::MockInvitationRepository,
-        testing::{assign_reader, users_app, with_actor},
+        testing::{assign_reader, users_app, verified_user, with_actor},
     };
 
     use super::{DeliveryClaim, InviteUsers};
@@ -264,7 +264,7 @@ mod tests {
     /// Directory access alone cannot authorize an invitation, even before field validation.
     #[laravel::test(app = users_app)]
     async fn directory_readers_cannot_issue_invitation_permits(app: Application) -> laravel::Result<()> {
-        let reader = User::factory().create().await?;
+        let reader = verified_user().await?;
 
         assign_reader(&reader).await?;
 
@@ -281,7 +281,7 @@ mod tests {
     /// Direct action callers must supply a valid name and email before storage or delivery is created.
     #[laravel::test(app = users_app)]
     async fn the_invitation_action_rejects_invalid_account_details(app: Application) -> laravel::Result<()> {
-        let inviter = User::factory().create().await?;
+        let inviter = verified_user().await?;
 
         assign_reader(&inviter).await?;
 
@@ -314,7 +314,7 @@ mod tests {
     /// Revoking the creator's permission after permit issuance stops all creation writes.
     #[laravel::test(app = users_app)]
     async fn a_revoked_invitation_permit_cannot_create_an_account(app: Application) -> laravel::Result<()> {
-        let creator = User::factory().create().await?;
+        let creator = verified_user().await?;
 
         assign_reader(&creator).await?;
 
@@ -375,7 +375,7 @@ mod tests {
 
         let mail = mail::fake();
 
-        let owner = User::factory().create().await?;
+        let owner = verified_user().await?;
 
         assign_reader(&owner).await?;
 

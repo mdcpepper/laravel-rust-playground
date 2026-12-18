@@ -146,10 +146,10 @@ pub(crate) fn configure() -> ApplicationBuilder {
         })
 }
 
-/// A different framework model that can share a test account's identifier.
+/// A different guard identity type that can share a test account's identifier.
 #[derive(Clone, laravel::auth::Authenticatable)]
 pub(crate) struct OtherAccount {
-    /// The ID also used by the verified model.
+    /// The ID also used by the verified account.
     pub(crate) id: Ulid,
     /// Unused session authentication fields.
     pub(crate) password: Option<laravel::hash::PasswordHash>,

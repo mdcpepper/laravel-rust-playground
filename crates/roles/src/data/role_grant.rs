@@ -60,8 +60,10 @@ pub struct RoleGrantData {
 /// Register [`api_credentials`](crate::api_credentials()) and extract
 /// [`ActingUser`](crate::ActingUser) for the same account type. If the
 /// request uses a bearer token, its scopes must include `roles.grant`.
-/// In an HTTP test, sign in the fixture with `acting_as` and exercise the
-/// protected route. A loaded account cannot stand in for the verified actor.
+/// In an application test, sign in through `POST /api/sessions` and send the
+/// returned cookie to the grant route. The roles package's own test host uses
+/// `acting_as` with its registered account type. In both cases the request
+/// extractor supplies the actor.
 ///
 /// ```compile_fail,E0308
 /// # use laravel::{auth::Authenticatable, str::Ulid};

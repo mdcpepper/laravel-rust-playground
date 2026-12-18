@@ -399,7 +399,7 @@ enum Credential {
 /// The authority shared by extractors and permits for one verified request.
 #[derive(Debug)]
 struct Principal {
-    /// Account ID captured when the guard returned its model.
+    /// Account ID captured when the guard verified the credential.
     id: Ulid,
     /// Limits applied at issuance and in every transaction.
     credential: Credential,
@@ -407,12 +407,12 @@ struct Principal {
     snapshot: OnceCell<UserPermissions>,
 }
 
-/// The concrete guard model stays in the request, separate from the permit's scope.
+/// The guard identity stays in the request, separate from the permit's scope.
 #[derive(Clone)]
 struct VerifiedAccount<U> {
-    /// Model returned by the selected guard.
+    /// Identity returned by the selected guard.
     user: Arc<U>,
-    /// Binds this exact model to the principal active in the handler.
+    /// Binds this identity to the principal active in the handler.
     scope: RequestScope,
 }
 
@@ -426,7 +426,7 @@ tokio::task_local! {
 }
 
 impl RequestScope {
-    /// Binds the verified model and its credential to one request.
+    /// Binds the verified identity and its credential to one request.
     fn verified<U: Authenticatable<Id = Ulid>>(extensions: &mut Extensions, user: U, credential: Credential) -> Self {
         let scope = Self(Arc::new(Principal {
             id: user.auth_id(),
@@ -594,7 +594,7 @@ pub struct Actor<U, R> {
     /// Selects the action that supplies this actor's permissions.
     repository: PhantomData<R>,
 
-    /// The model returned by the authentication guard.
+    /// The identity returned by the authentication guard.
     user: Arc<U>,
 }
 
@@ -623,8 +623,8 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Actor<U, R> {
         })
     }
 
-    /// Borrows the model selected by the route's credential check.
-    /// Access to the model alone grants no permission.
+    /// Borrows the identity selected by the route's credential check.
+    /// Access to the identity alone grants no permission.
     pub fn user(&self) -> &U {
         &self.user
     }

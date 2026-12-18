@@ -120,7 +120,7 @@ mod tests {
         app.get("/api/preset-actor").await.assert_unauthorized();
     }
 
-    /// Neither a replacement user nor a different authenticated model can redirect a permit.
+    /// Neither a replacement user nor a different guard identity type can redirect a permit.
     #[laravel::test(app = roles_app)]
     async fn permits_stay_with_the_verified_account_and_model(app: Application) -> laravel::Result<()> {
         let manager = management_account().await?;

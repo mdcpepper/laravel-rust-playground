@@ -1,13 +1,19 @@
 //! Account registration, invitations, sessions, personal access tokens and user listing.
 //!
 //! [Registration and invitation](http::handlers) both create accounts without
-//! roles. An invitation keeps the [account](User) pending until the recipient
+//! roles. An invitation keeps the account pending until the recipient
 //! verifies the address and chooses a password. Acceptance assigns any requested
 //! roles after rechecking the inviter's authority and their reachable powers.
 //! After registration or acceptance, [start a session](http::handlers::sessions::store)
 //! to use the account's permissions on subsequent requests. A verified password
 //! or a browser session can authorize [token issuance](access_tokens).
 //! Revocation requires the owner's browser session and a CSRF check.
+//!
+//! The session and bearer guards use the same [identity](User). Its
+//! credentials support Laravel's session checks. Responses use [`UserData`]
+//! and explicit public resources. Rust visibility protects the typed API.
+//! Code with database credentials can still issue SQL directly and must be
+//! trusted to respect the same authorization checks.
 //!
 //! [Credential middleware](roles::api_credentials()) verifies the session or
 //! bearer token on each permit-protected route. For a read, [`ListUsers`]
@@ -30,11 +36,14 @@ mod provider;
 mod repository;
 #[path = "../database/seeders/mod.rs"]
 pub mod seeders;
-mod session_auth;
 
 #[cfg(test)]
+extern crate self as users;
+#[cfg(test)]
+#[path = "../../../tests/support/accounts.rs"]
+pub mod accounts;
+#[cfg(test)]
 mod testing;
-mod user;
 
 pub use actions::{
     AcceptInvitationAction, CancelInvitationAction, CreateAccountAction, IssueInvitationAction, ListUsers,
@@ -45,5 +54,4 @@ pub use http::handlers::UsersApi;
 pub use invitations::{CancelInvitation, InviteUsers, InviteWithRoles, ResendInvitation};
 pub use password::{AccountPassword, HashedAccountPassword};
 pub use provider::UsersServiceProvider;
-pub use session_auth::configure_session_auth;
-pub use user::{User, UserFactory};
+pub use repository::authentication::{User, configure_session_auth};

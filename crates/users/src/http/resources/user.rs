@@ -4,7 +4,7 @@ use laravel::str::Ulid;
 use roles::RoleKey;
 use serde::Serialize;
 
-use crate::{User, UserData};
+use crate::UserData;
 
 /// Public account details, also flattened into both creation responses.
 #[derive(utoipa::ToSchema, Debug, Serialize)]
@@ -26,12 +26,6 @@ impl From<UserData> for UserResource {
             name: user.name.into(),
             email: user.email.into(),
         }
-    }
-}
-
-impl From<User> for UserResource {
-    fn from(user: User) -> Self {
-        UserData::from(user).into()
     }
 }
 

@@ -94,6 +94,7 @@ impl<S: Send + Sync> FromRequestParts<S> for ListUsers {
 #[cfg(test)]
 mod tests {
     use laravel::{
+        auth::Authenticatable,
         prelude::route,
         stream::{StreamExt, iter},
         testing::prelude::*,
@@ -102,9 +103,10 @@ mod tests {
     use kernel::parse_ulid;
 
     use crate::{
-        ListUsersAction, User, UserData, UsersPage,
+        ListUsersAction, UserData, UsersPage,
+        accounts::Account,
         repository::MockUsersRepository,
-        testing::{assign_reader, mock_accounts_app},
+        testing::{assign_reader, mock_accounts_app, verified_user},
     };
 
     /// The user handler registered by the mock account provider.
@@ -113,7 +115,7 @@ mod tests {
     /// Checks the JSON field selection and page boundaries for the final two accounts.
     #[laravel::test(app = mock_accounts_app)]
     async fn lists_the_requested_page_as_user_resources(app: Application) -> laravel::Result<()> {
-        let reader = User::factory().create().await?;
+        let reader = verified_user().await?;
 
         assign_reader(&reader).await?;
 
@@ -161,12 +163,17 @@ mod tests {
     /// Checks that a failed row read returns a server error without exposing a partial page.
     #[laravel::test(app = mock_accounts_app)]
     async fn a_row_error_fails_the_entire_response(app: Application) -> laravel::Result<()> {
-        let reader = User::factory().create().await?;
+        let reader = verified_user().await?;
 
         assign_reader(&reader).await?;
 
+        let account = Account::by_id(reader.auth_id()).await?;
         let rows = vec![
-            Ok(UserData::from(reader.clone())),
+            Ok(UserData {
+                id: account.id,
+                name: account.name.into(),
+                email: account.email.into(),
+            }),
             Err(laravel::Error::msg("row read failed")),
         ];
 

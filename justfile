@@ -9,9 +9,9 @@ default:
 docs:
     SQLX_OFFLINE=true cargo doc --workspace --no-deps --document-private-items --open
 
-# Check which authorization operations a sibling in the roles crate can compile.
+# Check access to permit issuance and credential storage from sibling modules.
 check-permit-privacy:
-    SQLX_OFFLINE=true python3 crates/roles/tests/privacy/check.py
+    SQLX_OFFLINE=true python3 tests/check_privacy.py
 
 # Regenerate the users and roles query metadata, or pass --check to verify it.
 sqlx-prepare *args:

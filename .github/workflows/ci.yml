@@ -82,7 +82,7 @@ jobs:
               run: cargo clippy --all-targets -- -D warnings
 
             - uses: extractions/setup-just@v3
-            - name: Check permit privacy inside the roles crate
+            - name: Check permit and credential privacy in roles and users
               run: just check-permit-privacy
 
             - name: Run doctests

@@ -42,7 +42,7 @@ mod tests {
     use laravel::{prelude::route, testing::prelude::*};
 
     use crate::{
-        UserFactory, http::handlers::registrations::Registrations, repository::MockUsersRepository,
+        accounts::PASSWORD, http::handlers::registrations::Registrations, repository::MockUsersRepository,
         testing::mock_accounts_app,
     };
 
@@ -63,7 +63,7 @@ mod tests {
         app.swap(RegisterUserAction { users: repository });
 
         app.post(route!(Registrations::store::<MockUsersRepository>)?)
-            .json(json!({ "name": "Guest", "email": "guest@example.test", "password": UserFactory::PASSWORD }))
+            .json(json!({ "name": "Guest", "email": "guest@example.test", "password": PASSWORD }))
             .await
             .assert_status(500)
             .assert_json_path("message", failure);

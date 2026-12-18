@@ -42,7 +42,7 @@ use sha2::{Digest, Sha256};
 
 use roles::BearerLookup;
 
-pub use crate::{http::middleware::SessionTokenOwner, user::TokenOwner};
+pub use crate::{http::middleware::SessionTokenOwner, repository::authentication::TokenOwner};
 
 use crate::{User, actions::AuthenticateAccessTokenAction, repository::AccessTokenRepository};
 

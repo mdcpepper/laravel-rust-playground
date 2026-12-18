@@ -1,4 +1,4 @@
-//! Registers roles, permissions and their routes for the host's account model.
+//! Registers roles, permissions and their routes for the host's guard identity.
 
 use std::marker::PhantomData;
 
@@ -24,21 +24,21 @@ use crate::{
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
-/// Installs PostgreSQL role management and assignment routes for the host's account model.
+/// Installs PostgreSQL role management and assignment routes for the host's guard identity.
 ///
-/// Register `RolesServiceProvider::for_user::<User>()` with the account type
+/// Register `RolesServiceProvider::for_user::<User>()` with the [identity type](trait@Authenticatable)
 /// used by the host's session guard and [bearer provider](crate::BearerProvider).
 /// The provider starts each request without authority and protects its own
 /// routes with [`api_credentials`](crate::api_credentials()). Other packages
 /// must attach that middleware to their own permit-protected routes.
 pub type RolesServiceProvider<U = ()> = Provider<DatabaseRolesRepository, U>;
 
-/// Pairs the authenticated account model with the repository used by its actions.
+/// Pairs the guard identity type with the repository used by role actions.
 #[derive(Debug)]
 pub struct Provider<R, U = ()>(PhantomData<(R, U)>);
 
 impl<R> Provider<R> {
-    /// Uses the application's authenticated account model for role checks.
+    /// Uses the application's guard identity for role checks.
     ///
     /// The host supplies a `users` table with a ULID key and a lockable `role_grant_recipients` view
     /// exposing the IDs of accounts eligible for direct grants.

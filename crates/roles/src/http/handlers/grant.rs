@@ -25,7 +25,7 @@ struct SubmittedRole {
     role: RoleKey,
 }
 
-/// Role grants for the host's account model and injected grant action.
+/// Role grants for the host's guard identity and injected grant action.
 pub(crate) struct RoleGrants;
 
 #[api_docs_macros::documented(operations)]

@@ -3,18 +3,25 @@
 use laravel::{
     auth::{AuthConfig, UserProvider},
     config::Config,
+    container::Registrar,
+    db,
     hash::PasswordHash,
     str::Ulid,
 };
 
-use crate::{User, repository::authentication};
+use super::User;
 
 /// Supplies active accounts to the session guard and persists its credential updates.
 ///
 /// Both lookups apply the same [eligibility rule](User). A session ID for a
 /// pending account resolves to no user, even if the account has credentials.
 #[derive(Debug)]
-pub(super) struct SessionUserProvider;
+struct SessionUserProvider;
+
+/// Registers the concrete writer without exposing its type to other modules.
+pub(crate) fn register_session_provider(app: &mut Registrar) {
+    app.instance(SessionUserProvider);
+}
 
 /// Configures the session guard to load active accounts through the users provider.
 pub fn configure_session_auth(auth: &mut AuthConfig, _: &Config) {
@@ -25,32 +32,37 @@ impl UserProvider for SessionUserProvider {
     type User = User;
 
     async fn find(&self, id: &Ulid) -> laravel::Result<Option<User>> {
-        authentication::find_session_user(*id).await
+        db::transaction(async |tx| super::find_active_user_in(tx, *id).await).await
     }
 
     async fn find_for_login(&self, email: &str) -> laravel::Result<Option<User>> {
-        authentication::find_login_user(email).await
+        super::find_login_user(email).await
     }
 
     async fn update_password(&self, user: &User, password: &PasswordHash) -> laravel::Result<()> {
-        authentication::update_password(user.id, password).await
+        super::update_password(user, password).await
     }
 
     async fn update_remember_token(&self, user: &User, token: &str) -> laravel::Result<()> {
-        authentication::update_remember_token(user.id, token).await
+        super::update_remember_token(user, token).await
     }
 }
 
 #[cfg(test)]
 mod tests {
     use laravel::{
-        auth::{RememberToken, UserProvider},
+        auth::{Authenticatable, UserProvider},
+        db,
         hash::PasswordHash,
         model::FillValue,
         testing::prelude::*,
     };
 
-    use crate::{AccountPassword, User, UserFactory, testing::users_app};
+    use crate::{
+        AccountPassword,
+        accounts::{Account, PASSWORD},
+        testing::users_app,
+    };
 
     use super::SessionUserProvider;
 
@@ -59,8 +71,12 @@ mod tests {
     async fn the_session_provider_persists_its_credential_updates(app: Application) -> laravel::Result<()> {
         app.freeze_second();
 
-        let user = User::factory().create().await?;
+        let account = Account::verified().create().await?;
         let provider = app.resolve::<SessionUserProvider>().await;
+        let user = provider
+            .find(&account.id)
+            .await?
+            .ok_or_else(|| laravel::Error::msg("expected the active session account"))?;
         let password = "replacement password";
 
         app.travel(1.minutes());
@@ -76,30 +92,31 @@ mod tests {
         provider.update_remember_token(&user, "replacement-token").await?;
 
         let saved = provider
-            .find_for_login(&user.email)
+            .find_for_login(&account.email)
             .await?
             .ok_or_else(|| laravel::Error::msg("expected the active login account"))?;
 
-        assert_eq!(saved.id, user.id);
-
-        assert_eq!(saved.updated_at, password_changed_at);
-
-        assert_eq!(
-            saved.remember_token.as_ref().map(RememberToken::as_str),
-            Some("replacement-token")
-        );
-
+        assert_eq!(saved.auth_id(), account.id);
+        let updated_at = db::table("users")
+            .filter(db::col("id").eq(account.id))
+            .value::<laravel::time::Timestamp>("updated_at")
+            .await?;
+        assert_eq!(updated_at, Some(password_changed_at));
+        assert!(matches!(saved.remember_token(), Some("replacement-token")));
         assert!(
             AccountPassword::from(password)
-                .matches(Some(saved.password.clone()))
+                .matches(saved.auth_password().cloned())
+                .await?
+        );
+        assert!(
+            !AccountPassword::from(PASSWORD)
+                .matches(saved.auth_password().cloned())
                 .await?
         );
 
-        assert!(
-            !AccountPassword::from(UserFactory::PASSWORD)
-                .matches(Some(saved.password))
-                .await?
-        );
+        let debug = format!("{saved:?}");
+        assert!(!debug.contains(hash.as_str()));
+        assert!(!debug.contains("replacement-token"));
 
         Ok(())
     }

@@ -149,7 +149,7 @@ mod tests {
     use laravel::{db, testing::prelude::*, time::Timestamp};
 
     use crate::{
-        CreateAccountAction, NewAccount, User,
+        CreateAccountAction, NewAccount,
         testing::{millisecond_users_app, users_app},
     };
 
@@ -172,9 +172,10 @@ mod tests {
                 password: "unusable".into(),
             };
             let user = db::transaction(async |tx| create.execute(tx, account).await).await?;
-            let stored = User::find_or_fail(user.id).await?;
+            let stored = db::table("users").filter(db::col("id").eq(user.id));
             let expected = expected.parse::<Timestamp>()?;
-            assert_eq!((stored.created_at, stored.updated_at), (expected, expected));
+            assert_eq!(stored.clone().value::<Timestamp>("created_at").await?, Some(expected));
+            assert_eq!(stored.value::<Timestamp>("updated_at").await?, Some(expected));
         }
         Ok(())
     }

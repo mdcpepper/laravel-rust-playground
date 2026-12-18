@@ -46,10 +46,11 @@ mod tests {
     use laravel::{db, prelude::route, testing::prelude::*};
 
     use crate::{
-        InviteUsers, IssueInvitationAction, User, UserFactory,
+        InviteUsers, IssueInvitationAction,
+        accounts::PASSWORD,
         http::handlers::invitation_acceptances::InvitationAcceptances,
         repository::MockInvitationRepository,
-        testing::{assign_reader, mock_invitations_app, with_actor},
+        testing::{assign_reader, mock_invitations_app, verified_user, with_actor},
     };
 
     use super::AcceptInvitationAction;
@@ -57,7 +58,7 @@ mod tests {
     /// A storage failure during acceptance propagates to the guest.
     #[laravel::test(app = mock_invitations_app)]
     async fn invitation_acceptance_propagates_a_repository_error(app: Application) -> laravel::Result<()> {
-        let inviter = User::factory().create().await?;
+        let inviter = verified_user().await?;
 
         assign_reader(&inviter).await?;
 
@@ -97,7 +98,7 @@ mod tests {
         app.swap(AcceptInvitationAction { invitations });
 
         app.post(route!(InvitationAcceptances::store::<MockInvitationRepository>)?)
-            .json(json!({ "token": token, "password": UserFactory::PASSWORD }))
+            .json(json!({ "token": token, "password": PASSWORD }))
             .await
             .assert_status(500)
             .assert_json_path("message", failure);

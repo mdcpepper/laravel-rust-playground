@@ -1,22 +1,24 @@
-//! Storage for session identities and credentials.
+//! Active account lookups and credential persistence for the session guard.
 
-use kernel::{database::postgres_transaction, parse_ulid};
-use laravel::{auth::RememberToken, db, hash::PasswordHash, str::Ulid, time::Timestamp};
+pub(super) mod session;
+mod user;
 
-use crate::User;
+use kernel::database::postgres_transaction;
+use laravel::{
+    auth::{Authenticatable, RememberToken},
+    db,
+    hash::PasswordHash,
+    str::Ulid,
+};
 
 use super::database::timestamp;
-
-/// Loads a session identity if the account is eligible to sign in.
-///
-/// # Errors
-///
-/// Returns a storage or account decoding error.
-pub(crate) async fn find_session_user(id: Ulid) -> laravel::Result<Option<User>> {
-    db::transaction(async |tx| find_active_user_in(tx, id).await).await
-}
+pub use session::configure_session_auth;
+pub(crate) use session::register_session_provider;
+pub use user::{TokenOwner, User};
 
 /// Loads the same eligible account for session and bearer authentication.
+/// The caller supplies the ID from the session or the matched token row.
+/// This lookup checks eligibility and leaves credential verification to the caller.
 ///
 /// # Errors
 ///
@@ -27,12 +29,11 @@ pub(super) async fn find_active_user_in(tx: &mut db::Transaction<'_>, id: Ulid) 
         "database/queries/find_session_user.sql",
         id.to_string();
         select_one_as AuthUserRow {
-            id, name, email, email_verified_at, invitation_accepted_at, password, remember_token, created_at,
-            updated_at,
+            id, password, remember_token,
         }
     )
     .await?
-    .map(User::try_from)
+    .map(User::from_row)
     .transpose()
 }
 
@@ -41,7 +42,7 @@ pub(super) async fn find_active_user_in(tx: &mut db::Transaction<'_>, id: Ulid) 
 /// # Errors
 ///
 /// Returns a storage or account decoding error.
-pub(crate) async fn find_login_user(email: &str) -> laravel::Result<Option<User>> {
+async fn find_login_user(email: &str) -> laravel::Result<Option<User>> {
     // PostgreSQL text cannot contain NUL, so no stored address can match.
     if email.contains('\0') {
         return Ok(None);
@@ -53,12 +54,11 @@ pub(crate) async fn find_login_user(email: &str) -> laravel::Result<Option<User>
             "database/queries/find_login_user.sql",
             email;
             select_one_as AuthUserRow {
-                id, name, email, email_verified_at, invitation_accepted_at, password, remember_token,
-                created_at, updated_at,
+                id, password, remember_token,
             }
         )
         .await?
-        .map(User::try_from)
+        .map(User::from_row)
         .transpose()
     })
     .await
@@ -69,14 +69,14 @@ pub(crate) async fn find_login_user(email: &str) -> laravel::Result<Option<User>
 /// # Errors
 ///
 /// Returns a storage error or an error encoding the timestamp.
-pub(crate) async fn update_password(id: Ulid, password: &PasswordHash) -> laravel::Result<()> {
+async fn update_password(user: &User, password: &PasswordHash) -> laravel::Result<()> {
     let updated_at = timestamp(laravel::now().timestamp())?;
 
     db::transaction(async |tx| {
         kernel::query_file!(
             postgres_transaction(tx)?,
             "database/queries/update_user_password.sql",
-            id.to_string(),
+            user.auth_id().to_string(),
             password.as_str(),
             updated_at
         )
@@ -92,12 +92,12 @@ pub(crate) async fn update_password(id: Ulid, password: &PasswordHash) -> larave
 /// # Errors
 ///
 /// Returns a storage error if the update fails.
-pub(crate) async fn update_remember_token(id: Ulid, token: &str) -> laravel::Result<()> {
+async fn update_remember_token(user: &User, token: &str) -> laravel::Result<()> {
     db::transaction(async |tx| {
         kernel::query_file!(
             postgres_transaction(tx)?,
             "database/queries/update_user_remember_token.sql",
-            id.to_string(),
+            user.auth_id().to_string(),
             token
         )
         .await?;
@@ -114,48 +114,27 @@ struct AuthUserRow {
     #[db(rename = "id!")]
     id: String,
 
-    /// The account's display name.
-    name: String,
-
-    /// The address used for sign-in.
-    email: String,
-
-    /// When the account verified its address.
-    email_verified_at: Option<Timestamp>,
-
-    /// When the account accepted its invitation.
-    invitation_accepted_at: Option<Timestamp>,
-
     /// The stored credential hash.
     password: PasswordHash,
 
     /// The token for persistent sign-in.
     remember_token: Option<RememberToken>,
-
-    /// When the account was created.
-    #[db(rename = "created_at!")]
-    created_at: Timestamp,
-
-    /// When the account was last updated.
-    #[db(rename = "updated_at!")]
-    updated_at: Timestamp,
 }
 
-impl TryFrom<AuthUserRow> for User {
-    type Error = laravel::Error;
-
-    fn try_from(row: AuthUserRow) -> laravel::Result<Self> {
-        Ok(Self {
-            id: parse_ulid(&row.id).map_err(laravel::Error::msg)?,
-            name: row.name,
-            email: row.email,
-            email_verified_at: row.email_verified_at,
-            invitation_accepted_at: row.invitation_accepted_at,
-            password: row.password,
-            remember_token: row.remember_token,
-            created_at: row.created_at,
-            updated_at: row.updated_at,
-            __connection: laravel::model::__Connection::default(),
-        })
-    }
+/// Loads the guard identity for a new fixture on the test's current connection.
+/// This also works before the caller commits the account.
+///
+/// # Errors
+///
+/// Returns a fixture creation error or a failure to load its active identity.
+///
+/// # Panics
+///
+/// Panics if the operating system cannot supply randomness for the fixture ULID.
+#[cfg(test)]
+pub(crate) async fn verified_user() -> laravel::Result<User> {
+    let account = crate::accounts::Account::verified().create().await?;
+    find_login_user(&account.email)
+        .await?
+        .ok_or_else(|| laravel::Error::msg("expected an active account"))
 }

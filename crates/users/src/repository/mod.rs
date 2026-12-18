@@ -9,6 +9,10 @@ mod database;
 mod invitations;
 mod reservations;
 
+#[cfg(permit_privacy)]
+#[path = "../../tests/privacy/sibling.rs"]
+mod permit_privacy;
+
 #[cfg(test)]
 use std::future;
 

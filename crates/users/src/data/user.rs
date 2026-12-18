@@ -2,8 +2,6 @@
 
 use laravel::{hash::PasswordHash, str::Ulid};
 
-use crate::User;
-
 use super::{UserEmail, UserName};
 
 /// Details and prepared credential for a new, unverified account.
@@ -30,14 +28,4 @@ pub struct UserData {
 
     /// The account's email address.
     pub email: UserEmail,
-}
-
-impl From<User> for UserData {
-    fn from(user: User) -> Self {
-        Self {
-            id: user.id,
-            name: user.name.into(),
-            email: user.email.into(),
-        }
-    }
 }

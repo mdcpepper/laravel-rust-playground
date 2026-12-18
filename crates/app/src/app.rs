@@ -10,7 +10,8 @@ laravel::db::migrations!(fn migrations = "database/migrations");
 /// Builds the shared configuration for the API, console commands and tests.
 ///
 /// The users and roles providers register package migrations and mount
-/// their routes under `/api`. They share one session guard and account model.
+/// their routes under `/api`. They share one session guard and use
+/// [the same account identity](users::User) for session and bearer requests.
 /// The host adds infrastructure migrations and a health check at `GET /up`.
 ///
 /// Registration and invitation acceptance leave the caller signed out.

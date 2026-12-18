@@ -1,11 +1,11 @@
-"""Typecheck a normal roles sibling, then require each specific privacy error."""
+"""Typecheck each crate's ordinary sibling, then require each specific privacy error."""
 
 import json
 import subprocess
 import sys
 
 
-PROBES = {
+ROLE_PROBES = {
     "actor": ("E0624", "new"),
     "account": ("E0616", "user"),
     "snapshot": ("E0451", "UserPermissions"),
@@ -25,6 +25,14 @@ PROBES = {
     "replace_permit": ("E0616", "scope"),
 }
 
+USER_PROBES = {
+    "password": ("E0603", "update_password"),
+    "token": ("E0603", "update_remember_token"),
+    "provider": ("E0603", "SessionUserProvider"),
+    "record": ("E0603", "AuthUserRow"),
+    "login": ("E0603", "find_login_user"),
+}
+
 
 def matches(error, code, symbol):
     """Require the primary diagnostic to point to the sibling, not a dependency."""
@@ -39,12 +47,12 @@ def matches(error, code, symbol):
     )
 
 
-def compile_sibling(probe):
-    """Pass flags only to the roles library, keeping dependencies and features identical."""
-    values = ", ".join(f'"{name}"' for name in ["control", *PROBES])
+def compile_sibling(package, probes, probe):
+    """Pass flags only to the selected library, keeping dependencies and features identical."""
+    values = ", ".join(f'"{name}"' for name in ["control", *probes])
     result = subprocess.run(
         [
-            "cargo", "rustc", "--locked", "-p", "roles", "--lib",
+            "cargo", "rustc", "--locked", "-p", package, "--lib",
             "--profile", "check", "--message-format=json", "--",
             "--cfg", "permit_privacy",
             "--check-cfg", f"cfg(probe, values({values}))",
@@ -56,22 +64,23 @@ def compile_sibling(probe):
     if result.returncode == 0:
         if probe == "control":
             return
-        sys.exit(f"Permit privacy check failed. A sibling compiled the forbidden {probe} operation.")
+        sys.exit(f"A sibling in {package} compiled the forbidden {probe} operation.")
 
     errors = [
         event["message"]
         for event in map(json.loads, result.stdout.splitlines())
         if event["reason"] == "compiler-message" and event["message"]["level"] == "error"
     ]
-    if probe in PROBES and len(errors) == 1 and matches(errors[0], *PROBES[probe]):
+    if probe in probes and len(errors) == 1 and matches(errors[0], *probes[probe]):
         return
 
     for error in errors:
         print(error["rendered"], file=sys.stderr)
-    sys.exit(f"{result.stderr}Permit privacy check failed for {probe}, expected {PROBES.get(probe, 'success')}")
+    sys.exit(f"{result.stderr}Privacy check failed for {package}/{probe}, expected {probes.get(probe, 'success')}")
 
 
-compile_sibling("control")
-for name in PROBES:
-    compile_sibling(name)
-print(f"Permit privacy control passed and {len(PROBES)} forbidden operations were rejected.")
+for package, probes in [("roles", ROLE_PROBES), ("users", USER_PROBES)]:
+    compile_sibling(package, probes, "control")
+    for name in probes:
+        compile_sibling(package, probes, name)
+    print(f"The {package} control passed and {len(probes)} forbidden operations were rejected.")

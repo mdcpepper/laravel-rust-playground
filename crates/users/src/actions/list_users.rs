@@ -126,7 +126,7 @@ impl<R: UsersRepository> ListUsersAction<R> {
 /// include `users.list`. A Laravel `Authenticated<User>` alone cannot supply
 /// the actor. Without the middleware, extraction returns `403` before the
 /// handler runs. In HTTP tests, give the fixture a role with `users.list`
-/// and call the protected route with `acting_as(&user)`.
+/// and send its session cookie to the protected route.
 ///
 /// ```compile_fail,E0308
 /// # use laravel::auth::Authenticated;
@@ -238,11 +238,12 @@ impl ListUsersAction<MockUsersRepository> {
 
 #[cfg(test)]
 mod tests {
-    use laravel::{db, stream::TryStreamExt, testing::prelude::*};
+    use laravel::{auth::Authenticatable, db, stream::TryStreamExt, testing::prelude::*};
 
     use crate::{
-        InviteUsers, IssueInvitationAction, User,
-        testing::{assign_reader, mock_accounts_app, users_app, with_actor},
+        InviteUsers, IssueInvitationAction,
+        accounts::Account,
+        testing::{assign_reader, mock_accounts_app, users_app, verified_user, with_actor},
     };
 
     use super::{ListUsers, ListUsersAction, MockUsersRepository};
@@ -250,7 +251,7 @@ mod tests {
     /// A revoked request permit is denied before the mock repository receives a directory read.
     #[laravel::test(app = mock_accounts_app)]
     async fn revoking_directory_access_prevents_a_mock_read(app: Application) -> laravel::Result<()> {
-        let reader = User::factory().create().await?;
+        let reader = verified_user().await?;
 
         assign_reader(&reader).await?;
 
@@ -265,7 +266,7 @@ mod tests {
 
             db::transaction(async |tx| {
                 db::table("user_roles")
-                    .filter(db::col("user_id").eq(actor.user().id))
+                    .filter(db::col("user_id").eq(actor.user().auth_id()))
                     .delete()
                     .await?;
 
@@ -283,16 +284,16 @@ mod tests {
     /// Reads the second page directly from the action after filling the first page.
     #[laravel::test(app = users_app)]
     async fn list_users_returns_the_approved_page(app: Application) -> laravel::Result<()> {
-        let reader = User::factory().create().await?;
+        let reader = verified_user().await?;
 
         assign_reader(&reader).await?;
 
         with_actor(&app, &reader, async move |app, actor| {
             let permit = actor.permit::<ListUsers>(ListUsers { page: 2 }).await?;
 
-            let mut users = User::factory().count(16).create().await?;
+            let mut users = Account::create_verified(16).await?;
 
-            users.push(actor.user().clone());
+            users.push(Account::by_id(actor.user().auth_id()).await?);
             users.sort_by_key(|user| user.id);
 
             let list_users = app.resolve::<ListUsersAction>().await;
@@ -326,7 +327,7 @@ mod tests {
     /// An invalid stored ID ends the public stream even when a valid account follows it.
     #[laravel::test(app = users_app)]
     async fn list_users_stops_after_an_invalid_id(app: Application) -> laravel::Result<()> {
-        let reader = User::factory().create().await?;
+        let reader = verified_user().await?;
         assign_reader(&reader).await?;
         // Sort the malformed ID before the reader's valid ULID.
         db::table("users")
@@ -355,7 +356,7 @@ mod tests {
 
         let reader = tx
             .scope(async |_| {
-                let reader = User::factory().create().await?;
+                let reader = verified_user().await?;
 
                 assign_reader(&reader).await?;
                 db::table("role_permissions")
@@ -390,7 +391,7 @@ mod tests {
 
             let ids: Vec<_> = page.map_ok(|user| user.id).try_collect().await?;
 
-            assert_eq!(ids, [actor.user().id]);
+            assert_eq!(ids, [actor.user().auth_id()]);
 
             tx.scope(async |_| {
                 app.assert_database_has("invitations", json!({ "user_id": pending.id }))
@@ -402,7 +403,8 @@ mod tests {
 
             tx.rollback().await?;
 
-            app.assert_model_missing(actor.user()).await;
+            app.assert_database_missing("users", json!({ "id": actor.user().auth_id() }))
+                .await;
             app.assert_database_missing("users", json!({ "id": pending.id })).await;
 
             app.assert_database_missing("invitations", json!({ "user_id": pending.id }))
@@ -416,16 +418,16 @@ mod tests {
     /// Replaces an account after opening the page and expects the stream to yield its replacement.
     #[laravel::test(app = users_app)]
     async fn list_users_reads_rows_when_the_page_is_polled(app: Application) -> laravel::Result<()> {
-        let reader = User::factory().create().await?;
+        let reader = verified_user().await?;
 
         assign_reader(&reader).await?;
 
-        let reader_id = reader.id;
+        let reader_id = reader.auth_id();
 
         with_actor(&app, &reader, async move |app, actor| {
             let permit = actor.permit::<ListUsers>(ListUsers { page: 1 }).await?;
 
-            let original = User::factory().create().await?;
+            let original = Account::verified().create().await?;
 
             let list_users = app.resolve::<ListUsersAction>().await;
 
@@ -434,9 +436,12 @@ mod tests {
 
                 assert_eq!(page.total(), 2);
 
-                original.delete().await?;
+                db::table("users")
+                    .filter(db::col("id").eq(original.id))
+                    .delete()
+                    .await?;
 
-                let replacement = User::factory().create().await?;
+                let replacement = Account::verified().create().await?;
 
                 let mut expected = [reader_id, replacement.id];
 
@@ -456,7 +461,7 @@ mod tests {
     /// Checks that zero selects the first page and an oversized page keeps the total user count.
     #[laravel::test(app = users_app)]
     async fn list_users_clamps_out_of_range_page_numbers(app: Application) -> laravel::Result<()> {
-        let user = User::factory().create().await?;
+        let user = verified_user().await?;
 
         assign_reader(&user).await?;
 
@@ -470,7 +475,7 @@ mod tests {
             let mut first = list_users.execute(&first_page, &mut tx).await?;
 
             assert_eq!(first.current_page(), 1);
-            assert_eq!(first.try_next().await?.map(|row| row.id), Some(actor.user().id));
+            assert_eq!(first.try_next().await?.map(|row| row.id), Some(actor.user().auth_id()));
 
             drop(first);
 

@@ -3,6 +3,7 @@
 use std::marker::PhantomData;
 
 use laravel::{
+    auth::Authenticatable,
     http::{Middleware, Next, header},
     prelude::*,
     rate_limit::{self, Limit},
@@ -141,7 +142,7 @@ impl<R: AccessTokenRepository> Middleware for SessionOnly<R> {
 
         let user = request.user::<User>().await?.ok_or_else(|| laravel::abort(401))?;
 
-        request.extensions_mut().insert(SessionTokenOwner(user.id));
+        request.extensions_mut().insert(SessionTokenOwner(user.auth_id()));
 
         Ok(next.run(request).await)
     }
