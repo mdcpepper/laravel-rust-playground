@@ -10,9 +10,10 @@ use crate::{
 
 /// Activates a pending account for a guest who presents the invitation code.
 ///
-/// The invitation identifies the original inviter. The activation transaction
-/// [checks that account's current grants](roles::InvitationGrantPermit::lock)
-/// without signing in as the inviter or requiring a session from the recipient.
+/// The activation transaction [locks the original inviter's `users.invite` grant](roles::InvitationGrantPermit::lock).
+/// If the invitation offers roles, each still needs a direct grant path from
+/// an assigned role with `roles.grant`. The guest needs only the emailed code
+/// and a new password, even when the inviter used a bearer token.
 #[derive(Debug, Default)]
 pub struct AcceptInvitationAction<I = DatabaseInvitationRepository> {
     /// Storage for pending invitations.

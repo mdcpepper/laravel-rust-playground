@@ -2,6 +2,7 @@
 
 use laravel::{
     db,
+    str::Ulid,
     testing::{TestResponse, prelude::*},
 };
 
@@ -74,15 +75,29 @@ async fn assert_expansion_blocked(app: &Application, edit: &'static str) -> lara
 
     db::default_connection()?.query(edit).unprepared().await?;
 
+    assert_unusable_code(app, &code).await
+}
+
+/// A denial must look like an unknown code and leave the reservation untouched.
+async fn assert_unusable_code(app: &Application, code: &str) -> laravel::Result<()> {
     let unknown = accept(app, "unknown", UserFactory::PASSWORD).await;
     unknown.assert_unprocessable().assert_invalid(&["token"]);
 
-    accept(app, &code, UserFactory::PASSWORD)
+    accept(app, code, UserFactory::PASSWORD)
         .await
         .assert_exact_json(unknown.json())
         .assert_unprocessable();
 
     assert_pending(app).await
+}
+
+/// Reads every live assignment for the recipient in stable key order.
+async fn assigned_roles(recipient: Ulid) -> laravel::Result<Vec<String>> {
+    db::table("user_roles")
+        .filter(db::col("user_id").eq(recipient))
+        .order_by("role")
+        .pluck::<String>("role")
+        .await
 }
 
 /// A new sensitive permission two edges away expands the approved role.
@@ -119,6 +134,39 @@ async fn a_missing_requested_role_blocks_activation(app: Application) -> laravel
     assert_expansion_blocked(&app, "DELETE FROM roles WHERE key='alpha'").await
 }
 
+/// Both grant paths remain intact when the inviter loses only `users.invite`.
+#[laravel::test(app = invitation_app)]
+async fn grant_paths_alone_cannot_authorize_acceptance(app: Application) -> laravel::Result<()> {
+    let code = invite_with_roles(&app, &sponsor().await?, &["alpha", "extra"]).await?;
+    let recipient = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?;
+
+    db::table("role_permissions")
+        .filter(db::col("role").eq("recruiters"))
+        .filter(db::col("permission").eq("users.invite"))
+        .delete()
+        .await?;
+
+    assert_unusable_code(&app, &code).await?;
+
+    db::table("role_permissions")
+        .insert(db::values! { role: "recruiters", permission: "users.invite" })
+        .await?;
+
+    accept(&app, &code, UserFactory::PASSWORD)
+        .await
+        .assert_no_content()
+        .assert_guest();
+
+    let activated = User::find_or_fail(recipient.id).await?;
+    assert_eq!(activated.email, recipient.email);
+    assert!(activated.email_verified_at.is_some());
+    app.assert_database_empty("invitations").await;
+
+    assert_eq!(assigned_roles(recipient.id).await?, ["alpha", "extra"]);
+
+    Ok(())
+}
+
 /// Current authority may come from a different source. Reductions and display names are safe.
 #[laravel::test(app = invitation_app)]
 async fn an_alternate_grant_path_allows_reduced_powers(app: Application) -> laravel::Result<()> {
@@ -144,14 +192,7 @@ async fn an_alternate_grant_path_allows_reduced_powers(app: Application) -> lara
 
     let user = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?;
 
-    assert_eq!(
-        db::table("user_roles")
-            .filter(db::col("user_id").eq(user.id))
-            .order_by("role")
-            .pluck::<String>("role")
-            .await?,
-        ["alpha", "extra"]
-    );
+    assert_eq!(assigned_roles(user.id).await?, ["alpha", "extra"]);
 
     Ok(())
 }
@@ -281,14 +322,7 @@ async fn acceptance_retries_a_replaced_path_for_one_of_two_roles(fixture: Applic
 
         let recipient = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?;
 
-        assert_eq!(
-            db::table("user_roles")
-                .filter(db::col("user_id").eq(recipient.id))
-                .order_by("role")
-                .pluck::<String>("role")
-                .await?,
-            ["alpha", "extra"]
-        );
+        assert_eq!(assigned_roles(recipient.id).await?, ["alpha", "extra"]);
 
         Ok(())
     })

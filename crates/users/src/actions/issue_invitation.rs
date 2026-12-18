@@ -1,7 +1,10 @@
 //! Issuing a pending invitation for an account and its optional role assignments.
 
 use laravel::{db::Transaction, str::Ulid};
-use roles::{And, GrantRoles, InvitationRoles, Permission, PermissionKey, Permit, Policy, RoleKey, UserPermissions};
+use roles::{
+    And, GrantRoles, InvitationPermission, InvitationRoles, Permission, PermissionKey, Permit, Policy, RoleKey,
+    UserPermissions,
+};
 use std::{collections::BTreeSet, future};
 
 use crate::{
@@ -134,7 +137,7 @@ impl InviteUsers {
 }
 
 impl PermissionKey for InviteUsers {
-    const PERMISSION: Permission = Permission::new("users.invite");
+    const PERMISSION: Permission = InvitationPermission::PERMISSION;
 }
 
 impl Policy for InviteUsers {
@@ -170,11 +173,23 @@ impl InvitationPolicy for InviteUsers {
 /// # Ok(())
 /// # }
 /// ```
+///
+/// The action stages the roles from this permit in the reservation transaction.
+///
+/// ```no_run
+/// # use laravel::db::Transaction;
+/// # use roles::{InvitationRoles, Permit};
+/// # use users::InviteWithRoles;
+/// # async fn stage(tx: &mut Transaction<'_>, permit: &Permit<InviteWithRoles>) -> laravel::Result<()> {
+/// let (inviter, roles) = InvitationRoles::approve(tx, permit).await?;
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Debug)]
 pub struct InviteWithRoles;
 
 impl Policy for InviteWithRoles {
-    type Requires = And<InviteUsers, GrantRoles>;
+    type Requires = And<InvitationPermission, GrantRoles>;
     type Input = Vec<RoleKey>;
     type Target = BTreeSet<RoleKey>;
 

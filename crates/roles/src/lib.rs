@@ -106,5 +106,5 @@ pub use permit::{
 };
 pub use provider::RolesServiceProvider;
 pub use repository::postgres::assignments::invitations::{
-    InvitationApproval, InvitationGrantPermit, InvitationRoles, LockedRolePolicy,
+    InvitationApproval, InvitationGrantPermit, InvitationPermission, InvitationRoles, LockedRolePolicy,
 };

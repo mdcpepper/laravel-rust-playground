@@ -5,7 +5,7 @@ use laravel::{db::Transaction, hash::PasswordHash};
 use roles::InvitationGrantPermit;
 
 use super::invalid_token;
-use crate::{InviteUsers, repository::timestamp};
+use crate::repository::timestamp;
 
 /// A locked pending account with its authorized role assignments staged for activation.
 #[derive(Debug)]
@@ -38,7 +38,7 @@ impl<'tx, 'conn> InvitationAcceptance<'tx, 'conn> {
         .await?
         .ok_or_else(invalid_token)?;
 
-        let grants = InvitationGrantPermit::lock(tx, &token_hash, InviteUsers::PERMISSION)
+        let grants = InvitationGrantPermit::lock(tx, &token_hash)
             .await?
             .ok_or_else(invalid_token)?;
 

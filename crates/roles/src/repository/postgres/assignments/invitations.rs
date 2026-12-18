@@ -18,6 +18,15 @@ use crate::{
 
 use super::{grants::lock_grant_paths, insert_assignments};
 
+/// The `users.invite` key shared by invitation policies and the activation check.
+/// The users package registers and installs this key when the host enables invitations.
+#[derive(Debug)]
+pub struct InvitationPermission;
+
+impl PermissionKey for InvitationPermission {
+    const PERMISSION: Permission = Permission::new("users.invite");
+}
+
 /// Requested assignments and the effective policy reachable from them at issue time.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct InvitationRoles {
@@ -52,20 +61,36 @@ pub enum InvitationApproval {
 }
 
 impl InvitationRoles {
-    /// Locks both permissions and each requested grant path. Returns the authenticated inviter
-    /// and the role powers the invitation may offer.
+    /// Locks the inviter's `users.invite` and `roles.grant` permissions and a direct grant
+    /// path for each requested role. Returns the authenticated inviter and the role powers
+    /// the invitation may offer.
+    ///
+    /// A role manager with `roles.grant` still needs `users.invite` to offer roles.
+    ///
+    /// ```compile_fail,E0271
+    /// # use laravel::db::Transaction;
+    /// # use roles::{And, GrantRoles, InvitationRoles, ManageRoles, Permit, Policy, RoleKey};
+    /// # use std::collections::BTreeSet;
+    /// async fn stage<P>(tx: &mut Transaction<'_>, permit: &Permit<P>) -> laravel::Result<()>
+    /// where
+    ///     P: Policy<Requires = And<ManageRoles, GrantRoles>, Target = BTreeSet<RoleKey>>,
+    /// {
+    ///     InvitationRoles::approve(tx, permit).await?;
+    ///     Ok(())
+    /// }
+    /// ```
     ///
     /// A policy requiring only the invitation key cannot stage roles, even if it approves role keys.
     ///
     /// ```compile_fail,E0271
     /// # use laravel::db::Transaction;
-    /// # use roles::{InvitationRoles, PermissionKey, Permit, Policy, RoleKey};
+    /// # use roles::{InvitationPermission, InvitationRoles, Permit, Policy, RoleKey};
     /// # use std::collections::BTreeSet;
-    /// async fn stage<I: PermissionKey, P: Policy<Requires = I, Target = BTreeSet<RoleKey>>>(
-    ///     tx: &mut Transaction<'_>, permit: &Permit<P>,
-    /// ) -> laravel::Result<()> {
+    /// async fn stage<P>(tx: &mut Transaction<'_>, permit: &Permit<P>) -> laravel::Result<()>
+    /// where
+    ///     P: Policy<Requires = InvitationPermission, Target = BTreeSet<RoleKey>>,
+    /// {
     ///     InvitationRoles::approve(tx, permit).await?;
-    ///
     ///     Ok(())
     /// }
     /// ```
@@ -73,10 +98,9 @@ impl InvitationRoles {
     /// # Errors
     ///
     /// Returns 403 for insufficient authority, field errors for invalid keys, or a storage error.
-    pub async fn approve<I, P>(tx: &mut Transaction<'_>, permit: &Permit<P>) -> laravel::Result<(Ulid, Self)>
+    pub async fn approve<P>(tx: &mut Transaction<'_>, permit: &Permit<P>) -> laravel::Result<(Ulid, Self)>
     where
-        I: PermissionKey,
-        P: Policy<Requires = And<I, GrantRoles>, Target = BTreeSet<RoleKey>>,
+        P: Policy<Requires = And<InvitationPermission, GrantRoles>, Target = BTreeSet<RoleKey>>,
     {
         let actor = permit.actor_id()?;
 
@@ -200,17 +224,26 @@ pub struct InvitationGrantPermit<'tx, 'conn> {
 }
 
 impl<'tx, 'conn> InvitationGrantPermit<'tx, 'conn> {
-    /// Rechecks the host's invitation permission on the stored inviter, and any staged grants.
+    /// Locks the stored inviter's `users.invite` grant even when the invitation offers no roles.
+    /// For each offered role, the inviter must still have a direct grant path and the role's
+    /// powers must fit within the original offer.
     /// The host view binds the code digest to the transaction that validated the reservation.
+    ///
+    /// The caller cannot substitute another permission for `users.invite`.
+    ///
+    /// ```compile_fail,E0061
+    /// # use laravel::db::Transaction;
+    /// # use roles::{InvitationGrantPermit, ManageRoles};
+    /// async fn substitute(tx: &mut Transaction<'_>, digest: &[u8]) -> laravel::Result<()> {
+    ///     InvitationGrantPermit::lock(tx, digest, ManageRoles::PERMISSION).await?;
+    ///     Ok(())
+    /// }
+    /// ```
     ///
     /// # Errors
     ///
     /// Returns a storage or decoding error. Missing or no longer approved invitations yield `None`.
-    pub async fn lock(
-        tx: &'tx mut Transaction<'conn>,
-        digest: &[u8],
-        invite_permission: Permission,
-    ) -> laravel::Result<Option<Self>> {
+    pub async fn lock(tx: &'tx mut Transaction<'conn>, digest: &[u8]) -> laravel::Result<Option<Self>> {
         let tx = postgres_transaction(tx)?;
         let row = kernel::query_file!(
             tx,
@@ -236,7 +269,7 @@ impl<'tx, 'conn> InvitationGrantPermit<'tx, 'conn> {
             return Ok(None);
         }
 
-        if !permissions::lock(tx, inviter, invite_permission).await? {
+        if !permissions::lock(tx, inviter, InvitationPermission::PERMISSION).await? {
             return Ok(None);
         }
 

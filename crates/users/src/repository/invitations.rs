@@ -416,7 +416,7 @@ mod tests {
         let digest = crate::invitations::token_hash(&crypt::decrypt_string(&encrypted)?);
 
         db::transaction(async |tx| {
-            let grant = roles::InvitationGrantPermit::lock(tx, &digest, InviteUsers::PERMISSION).await?;
+            let grant = roles::InvitationGrantPermit::lock(tx, &digest).await?;
 
             assert!(grant.is_none(), "a pending account has no activation permit");
 

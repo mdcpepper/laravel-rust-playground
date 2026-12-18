@@ -68,12 +68,12 @@ use crate::{
 ///
 /// ```rust
 /// use laravel::str::Ulid;
-/// use roles::{Permission, PermissionKey, Policy, UserPermissions};
+/// use roles::{InvitationPermission, Permission, PermissionKey, Policy, UserPermissions};
 ///
 /// struct InviteUsers;
 ///
 /// impl PermissionKey for InviteUsers {
-///     const PERMISSION: Permission = Permission::new("users.invite");
+///     const PERMISSION: Permission = InvitationPermission::PERMISSION;
 /// }
 ///
 /// impl Policy for InviteUsers {

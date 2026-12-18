@@ -417,8 +417,29 @@ async fn forbidden_role_selections_create_nothing(app: Application) -> laravel::
         .await
         .assert_forbidden();
 
+    let request = |roles: &[&str]| json!({"name":"Recipient", "email":"recipient@example.test", "roles":roles});
+
+    app.post("/api/invitations")
+        .acting_as(&inviter)
+        .json(request(&["first", "second"]))
+        .await
+        .assert_forbidden();
+
+    db::table("role_permissions")
+        .filter(db::col("role").eq("recruiters"))
+        .filter(db::col("permission").eq("users.invite"))
+        .delete()
+        .await?;
+
+    app.post("/api/invitations")
+        .acting_as(&inviter)
+        .json(request(&["first"]))
+        .await
+        .assert_forbidden();
+
     app.assert_database_empty("invitations").await;
     app.assert_database_count("users", 1).await;
+    app.assert_database_count("user_roles", 2).await;
 
     Ok(())
 }
