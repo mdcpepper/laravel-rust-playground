@@ -5,8 +5,6 @@ use laravel::{db::Transaction, str::Ulid};
 
 use crate::{Permit, RevokeRole, RoleKey};
 
-use super::super::permissions;
-
 /// The approved assignment and transaction holding both account locks and the management grant.
 #[derive(Debug)]
 pub struct LockedRevocation<'tx, 'conn, 'request> {
@@ -32,7 +30,7 @@ impl<'tx, 'conn, 'request> LockedRevocation<'tx, 'conn, 'request> {
 
         let recipient_exists = lock_accounts(tx, target.actor_id, target.recipient_id).await?;
 
-        permissions::lock_permit(tx, permit).await?;
+        permit.lock_in(tx).await?;
 
         if !recipient_exists {
             return Err(laravel::abort(404));

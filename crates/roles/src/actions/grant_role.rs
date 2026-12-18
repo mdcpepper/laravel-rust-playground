@@ -99,15 +99,14 @@ mod tests {
 
     use crate::{
         ActingUser, GrantRoleAction, GrantRoles, RoleKey,
-        permit::RequestScope,
         testing::{TestAccount, allow_role_grants, connection, roles_app, roles_app_with_grantor},
     };
 
     /// Removing the assignment that supplied `roles.grant` invalidates a previously issued permit.
     #[laravel::test(app = roles_app)]
     async fn removing_the_grantors_assignment_invalidates_an_existing_permit(app: Application) -> laravel::Result<()> {
-        RequestScope::run(async {
-            let grantor = TestAccount::persist().await?;
+        ActingUser::in_request(TestAccount::persist().await?, async |actor| {
+            let grantor = actor.user();
             let target = TestAccount::persist().await?;
 
             allow_role_grants("coordinators").await?;
@@ -124,9 +123,7 @@ mod tests {
                     .await?;
             }
 
-            let permit = ActingUser::new(grantor.clone())?
-                .permit::<GrantRoles>(Ok(Params(target.id)))
-                .await?;
+            let permit = actor.permit::<GrantRoles>(Ok(Params(target.id))).await?;
 
             db::table("user_roles")
                 .filter(db::col("user_id").eq(grantor.id))
@@ -154,15 +151,14 @@ mod tests {
     /// Revoking a rule invalidates an issued permit unless another assigned role still authorizes the key.
     #[laravel::test(app = roles_app_with_grantor)]
     async fn grants_recheck_remaining_roles_after_concurrent_revocation(app: Application) -> laravel::Result<()> {
-        RequestScope::run(async {
-            let single_source_grantor = TestAccount::persist().await?;
-            let two_source_grantor = TestAccount::persist().await?;
+        ActingUser::in_request(TestAccount::persist().await?, async |single_source| {
+            let two_source = ActingUser::extract(TestAccount::persist().await?).await?;
             let target = TestAccount::persist().await?;
 
             for (id, role) in [
-                (single_source_grantor.id, "delegates"),
-                (two_source_grantor.id, "delegates"),
-                (two_source_grantor.id, "coordinators"),
+                (single_source.user().id, "delegates"),
+                (two_source.user().id, "delegates"),
+                (two_source.user().id, "coordinators"),
             ] {
                 db::table("user_roles")
                     .insert(db::values! { user_id: id, role: role })
@@ -178,13 +174,9 @@ mod tests {
                 .execute(&mut writer)
                 .await?;
 
-            let single_source_permit = ActingUser::new(single_source_grantor)?
-                .permit::<GrantRoles>(Ok(Params(target.id)))
-                .await?;
+            let single_source_permit = single_source.permit::<GrantRoles>(Ok(Params(target.id))).await?;
 
-            let two_source_permit = ActingUser::new(two_source_grantor)?
-                .permit::<GrantRoles>(Ok(Params(target.id)))
-                .await?;
+            let two_source_permit = two_source.permit::<GrantRoles>(Ok(Params(target.id))).await?;
 
             let action = app.resolve::<GrantRoleAction>().await;
 
@@ -229,8 +221,7 @@ mod tests {
     /// Removing the `roles.grant` mapping invalidates the permit even while the role stays assigned.
     #[laravel::test(app = roles_app)]
     async fn revoking_roles_grant_invalidates_an_existing_permit(app: Application) -> laravel::Result<()> {
-        RequestScope::run(async {
-            let actor = TestAccount::persist().await?;
+        ActingUser::in_request(TestAccount::persist().await?, async |actor| {
             let target = TestAccount::persist().await?;
 
             allow_role_grants("coordinators").await?;
@@ -240,12 +231,10 @@ mod tests {
                 .await?;
 
             db::table("user_roles")
-                .insert(db::values! { user_id: actor.id, role: "coordinators" })
+                .insert(db::values! { user_id: actor.user().id, role: "coordinators" })
                 .await?;
 
-            let permit = ActingUser::new(actor.clone())?
-                .permit::<GrantRoles>(Ok(Params(target.id)))
-                .await?;
+            let permit = actor.permit::<GrantRoles>(Ok(Params(target.id))).await?;
 
             db::table("role_permissions")
                 .filter(db::col("role").eq("coordinators"))
@@ -262,7 +251,7 @@ mod tests {
             assert_eq!(result.err().map(|e| e.status()), Some(StatusCode::FORBIDDEN));
 
             app.post(format!("/api/users/{}/roles", target.id))
-                .acting_as(&actor)
+                .acting_as(actor.user())
                 .json(json!({ "role": "reviewers" }))
                 .await
                 .assert_forbidden();
@@ -280,23 +269,17 @@ mod tests {
     async fn grant_holds_its_supporting_assignment_and_mapping_until_the_transaction_ends(
         app: Application,
     ) -> laravel::Result<()> {
-        RequestScope::run(async {
-            let grantor = TestAccount {
-                id: db::table("users")
-                    .value("id")
-                    .await?
-                    .ok_or_else(|| laravel::Error::msg("missing seeded grantor"))?,
-            };
+        let grantor_id = db::table("users")
+            .value("id")
+            .await?
+            .ok_or_else(|| laravel::Error::msg("missing seeded grantor"))?;
 
-            let grantor_id = grantor.id;
-
+        ActingUser::in_request(TestAccount { id: grantor_id }, async |actor| {
             let recipient = TestAccount::persist().await?;
 
             let action = app.resolve::<GrantRoleAction>().await;
 
-            let permit = ActingUser::new(grantor)?
-                .permit::<GrantRoles>(Ok(Params(recipient.id)))
-                .await?;
+            let permit = actor.permit::<GrantRoles>(Ok(Params(recipient.id))).await?;
 
             let mut grant = db::begin().await?;
 

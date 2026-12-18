@@ -8,6 +8,10 @@ publish.workspace = true
 [package.metadata.verus]
 verify = true
 
+[[test]]
+name = "roles"
+path = "tests/roles/mod.rs"
+
 [dependencies]
 api-docs-macros = { path = "../api-docs/macros" }
 utoipa.workspace = true

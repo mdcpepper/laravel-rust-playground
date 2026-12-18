@@ -3,7 +3,7 @@
 use kernel::database::postgres_transaction;
 use laravel::{db::Transaction, str::Ulid};
 
-use crate::{Permission, PermissionCatalog, PermissionRequirement, PermissionRule, Permit, Policy};
+use crate::{Permission, PermissionCatalog, PermissionRule};
 
 impl Permission {
     /// Requires the account to hold this permission in the caller's transaction.
@@ -168,15 +168,4 @@ pub(super) async fn lock(tx: &mut Transaction<'_>, actor_id: Ulid, permission: P
 /// Propagates a failed permission lookup.
 async fn account_keys(tx: &mut Transaction<'_>, actor: Ulid) -> laravel::Result<Vec<String>> {
     kernel::query_file!(tx, "database/queries/account_permissions.sql", actor.to_string(); select_as<String>).await
-}
-
-/// Locks the declared permission of the action before writing in the current transaction.
-///
-/// # Errors
-///
-/// Returns 403 for lost authority or a storage error.
-pub(super) async fn lock_permit<P: Policy>(tx: &mut Transaction<'_>, permit: &Permit<P>) -> laravel::Result<()> {
-    P::Requires::RULE
-        .require_locked(tx, permit.actor_id()?, permit.scope.scopes())
-        .await
 }

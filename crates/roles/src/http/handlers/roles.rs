@@ -8,8 +8,8 @@ use crate::{
     EditRole, ManageRoles, RoleKey,
     actions::{CreateRoleAction, EditRoleAction, ListRolesAction},
     data::{RoleChanges, RoleDefinition},
-    http::{authorized::AuthorizedUser, resources::RoleResource},
-    permit::Actor,
+    http::resources::RoleResource,
+    permit::{Actor, AuthorizedUser},
     repository::RolesRepository,
 };
 

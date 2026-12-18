@@ -1,4 +1,9 @@
 //! Credential selection for permission-protected API routes.
+//!
+//! The presence of an authorization header selects the bearer path before
+//! the session middleware runs. A successful lookup replaces any cached
+//! account and permission snapshot, then [limits the request](RequestScope::with_scopes)
+//! to the returned scopes. Browser requests keep the [outer scope](RequestScope::run).
 
 use std::{future::Future, marker::PhantomData, pin::Pin};
 
@@ -11,7 +16,7 @@ use laravel::{
 };
 use laravel_http::auth::{AuthCache, RequestUser};
 
-use crate::{Permission, UserPermissions, permit::RequestScope};
+use super::{Permission, RequestScope, UserPermissions};
 
 /// Result of looking up a secret against the account package's token store.
 pub type BearerLookup<U> = Pin<Box<dyn Future<Output = laravel::Result<Option<(U, Vec<Permission>)>>> + Send>>;
@@ -42,6 +47,13 @@ impl<M: Middleware> Middleware for WithoutAuthorization<M> {
 }
 
 /// Protects a route with scoped bearer authentication or a CSRF-protected browser session.
+///
+/// Register this group for the same account type used by the route's
+/// [actor](crate::ActingUser) or [policy extractor](crate::Authorized).
+/// A request with an authorization header must present a valid bearer
+/// secret, even when it also carries a session cookie. The host supplies
+/// the token lookup through [`BearerProvider`]. An empty scope list grants
+/// access to no permissions.
 pub fn api_credentials<U: Authenticatable<Id = Ulid>>() -> MiddlewareGroup {
     browser_session().with(ApiCredentials::<U>(PhantomData))
 }

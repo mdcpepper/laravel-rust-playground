@@ -33,24 +33,21 @@ mod tests {
 
     use crate::{
         ActingUser, RevokeRole, RevokeRoleAction, RoleKey,
-        permit::RequestScope,
         testing::{management_account, roles_app},
     };
 
     /// Losing management authority invalidates an issued permit for an existing assignment.
     #[laravel::test(app = roles_app)]
     async fn stale_revocation_permit_cannot_remove_an_assignment(app: Application) -> laravel::Result<()> {
-        RequestScope::run(async {
-            let account = management_account().await?;
-
-            let actor = ActingUser::new(account.clone())?;
+        ActingUser::in_request(management_account().await?, async |actor| {
+            let account = actor.user();
 
             let revoke = actor
                 .permit::<RevokeRole>(Ok(Params((account.id.to_string(), RoleKey::new("reviewers")))))
                 .await?;
 
             app.patch("/api/roles/reviewers")
-                .acting_as(&account)
+                .acting_as(account)
                 .json(json!({"name":"Review team","permissions":["roles.grant"]}))
                 .await
                 .assert_ok();

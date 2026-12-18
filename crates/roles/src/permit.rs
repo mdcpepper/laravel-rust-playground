@@ -1,7 +1,28 @@
 //! Issuing policy-checked permits for an authenticated account.
+//!
+//! The [roles provider](crate::RolesServiceProvider) installs the [request
+//! boundary](register_request_scope) once. [Credential middleware](api_credentials())
+//! limits bearer requests to the token's scopes. The [actor extractor](Actor)
+//! obtains the account from the guard and binds it to the current [request](RequestScope).
+//!
+//! Both [handler extraction](Authorized) and [explicit authorization](Actor::permit)
+//! go through [the same issuer](Permit::issue). It checks the request before
+//! and after the policy runs. Keep code that can create a snapshot, install
+//! authority or issue a permit in this module tree. Domain policies, handlers,
+//! actions and repositories are consumers, even inside the roles crate.
 
-pub(crate) mod requirement;
-pub(crate) mod transaction;
+mod api_credentials;
+mod authorized;
+mod requirement;
+#[cfg(test)]
+pub(crate) mod testing;
+mod transaction;
+
+pub use api_credentials::{BearerLookup, BearerProvider, api_credentials, browser_session};
+pub use authorized::Authorized;
+pub(crate) use authorized::{AuthorizedUser, register_request_scope};
+pub use requirement::{And, Or, PermissionKey, PermissionRequirement};
+pub use transaction::{ReadPermit, TransactionPermit, WritePermit};
 
 use kernel::database::postgres_transaction;
 use std::{fmt, marker::PhantomData, sync::Arc};
@@ -13,7 +34,7 @@ use laravel::{
 };
 
 use crate::{
-    Permission, PermissionRequirement, ResolvePermissionsAction, RolePolicy,
+    Permission, PermissionRule, ResolvePermissionsAction, RolePolicy,
     repository::{DatabaseRolesRepository, RolesRepository},
 };
 
@@ -64,7 +85,7 @@ use crate::{
 ///
 /// # Combine permissions for an action
 ///
-/// Use [`And`](crate::And) and [`Or`](crate::Or) to combine keys at any depth. The following
+/// Use [`And`] and [`Or`] to combine keys at any depth. The following
 /// policy requires `reports.view` plus either `roles.manage` or `roles.grant`. The action takes
 /// `&Permit<ViewRoleReport>`. The operands contribute only their permission keys. The report
 /// policy approves its own target.
@@ -189,8 +210,8 @@ pub trait Policy: Sized + Send + Sync + 'static {
 /// A concurrent revocation of that grant must wait once the locks are held.
 /// For a protected read, [recheck the permit’s permission](Self::require_in) in the
 /// same transaction. A read already in progress may finish after revocation.
-/// For a repository boundary, pass a [`ReadPermit`](crate::ReadPermit) or
-/// [`WritePermit`](crate::WritePermit) so the operation receives its checked transaction.
+/// For a repository boundary, pass a [`ReadPermit`] or [`WritePermit`] so the
+/// operation receives its checked transaction.
 ///
 /// # Why direct issuance fails
 ///
@@ -198,14 +219,23 @@ pub trait Policy: Sized + Send + Sync + 'static {
 /// the example. A well-typed call can still return `403` when it runs
 /// the policy or rechecks the grant.
 ///
-/// Permit fields are private to this module. Even a caller that knows both
-/// account IDs cannot construct a [grant permit by hand](crate::GrantRoles).
-/// The issuer is private to the roles crate. It checks the action's declared
-/// permission and target before constructing the value. Implementing a
-/// different policy produces a different permit type.
+/// [`ActingUser`] and [`Authorized`] trust Laravel's `Authenticated<U>`
+/// to identify the account. Rust restricts who can turn that identity into
+/// an actor, build its [permission snapshot](UserPermissions) and issue a
+/// permit. Only the `permit` module and its children have access to those
+/// constructors and the request binding.
 ///
-/// The caller below holds a [permission snapshot](UserPermissions) and
-/// tries to issue a fresh permit from it. Rust rejects access to `issue`.
+/// These restrictions apply inside the roles crate too. A handler cannot
+/// call the actor constructor on a loaded account. A repository cannot move
+/// a permit into another request by replacing its scope. The provider
+/// registers middleware without supplying an account or a list of permissions.
+///
+/// A domain crate can implement [`Policy`] and return its own target.
+/// Anyone can construct a [grant target](crate::GrantRoles) from two account
+/// IDs. To use it for a grant, the action needs proof that the actor has
+/// `roles.grant` and the recipient is someone else. The issuer checks both
+/// conditions before returning a `Permit<GrantRoles>`.
+/// Even with a snapshot in hand, a caller cannot access `issue`.
 /// Request a permit from the authenticated actor as in `assign` above.
 ///
 /// ```compile_fail,E0624
@@ -214,10 +244,16 @@ pub trait Policy: Sized + Send + Sync + 'static {
 ///     let _issuer = Permit::<P>::issue;
 /// }
 /// ```
+///
+/// Run `just check-permit-privacy` from the workspace root to check access
+/// from another module in this crate. The check uses Python 3 to compile
+/// a handler using both extractors, then each forbidden operation separately.
+/// Each must fail with a privacy diagnostic on the expected item. The
+/// compile-fail examples check the corresponding downstream API.
 #[derive(Debug)]
 pub struct Permit<P: Policy> {
     /// Request that authenticated the actor.
-    pub(crate) scope: RequestScope,
+    scope: RequestScope,
 
     /// Authenticated account whose grant must still support this operation.
     actor_id: Ulid,
@@ -234,8 +270,9 @@ impl<P: Policy> Permit<P> {
     ///
     /// # Errors
     ///
-    /// Propagates the policy's denial or input error.
-    pub(crate) async fn issue(scope: &RequestScope, actor: &UserPermissions, input: P::Input) -> laravel::Result<Self> {
+    /// Returns 403 outside the issuing request or when the actor lacks
+    /// the required permissions. Propagates errors from the target policy.
+    async fn issue(scope: &RequestScope, actor: &UserPermissions, input: P::Input) -> laravel::Result<Self> {
         scope.require_current()?;
 
         let approved = actor.authorize_target::<P>(input).await?;
@@ -327,6 +364,12 @@ impl<P: Policy> Permit<P> {
 }
 
 /// Identifies the request currently dispatching a protected operation.
+///
+/// A fresh allocation distinguishes consecutive requests for the same account
+/// even when they carry identical scopes. Cloning the handle preserves that
+/// identity. Only this module can obtain the current handle or install one.
+/// The sibling privacy checks name the opaque type to check each runner
+/// independently of access to its fields.
 #[derive(Clone, Debug)]
 pub(crate) struct RequestScope(Arc<Option<Vec<Permission>>>);
 
@@ -337,17 +380,17 @@ tokio::task_local! {
 
 impl RequestScope {
     /// Runs a request with fresh authority, restoring the outer scope on return.
-    pub(crate) async fn run<T>(request: impl Future<Output = T>) -> T {
+    async fn run<T>(request: impl Future<Output = T>) -> T {
         CURRENT_REQUEST.scope(Self(Arc::new(None)), request).await
     }
 
     /// Runs the bearer-authenticated handler with a fresh request identity and scope limit.
-    pub(crate) async fn with_scopes<T>(scopes: Vec<Permission>, request: impl Future<Output = T>) -> T {
+    async fn with_scopes<T>(scopes: Vec<Permission>, request: impl Future<Output = T>) -> T {
         CURRENT_REQUEST.scope(Self(Arc::new(Some(scopes))), request).await
     }
 
     /// Returns the token's allowed permissions, or unrestricted session authority.
-    pub(crate) fn scopes(&self) -> Option<&[Permission]> {
+    fn scopes(&self) -> Option<&[Permission]> {
         self.0.as_deref()
     }
 
@@ -380,9 +423,12 @@ impl RequestScope {
 ///
 /// [`ActingUser`]'s `permissions().await?` returns a snapshot. A policy
 /// can use [`has`](Self::has) to check a key and [`id`](Self::id) to check
-/// who is acting. The role store supplies both values. This struct literal
-/// fails because the fields are private to the crate. Choosing an account
-/// ID and listing a desired permission would skip the assignment lookup.
+/// who is acting. The guard supplies the account ID. The role store
+/// supplies its grants, limited by the token scopes on bearer requests.
+///
+/// This struct literal fails because the fields are private to the issuer.
+/// Choosing an account ID and listing a desired permission would skip the
+/// assignment lookup.
 ///
 /// ```compile_fail,E0451
 /// # use laravel::str::Ulid;
@@ -394,10 +440,10 @@ impl RequestScope {
 #[derive(Debug)]
 pub struct UserPermissions {
     /// Account whose assignments supplied these permissions.
-    pub(crate) id: Ulid,
+    id: Ulid,
 
-    /// Permissions decoded from the account's assigned roles.
-    pub(crate) permissions: Vec<Permission>,
+    /// Assigned permissions available to this request's credential.
+    permissions: Vec<Permission>,
 }
 
 impl UserPermissions {
@@ -406,10 +452,15 @@ impl UserPermissions {
     /// # Errors
     ///
     /// Propagates permission denials and target errors.
-    pub(crate) async fn authorize_target<P: Policy>(&self, input: P::Input) -> laravel::Result<P::Target> {
+    async fn authorize_target<P: Policy>(&self, input: P::Input) -> laravel::Result<P::Target> {
         self.authorize(RolePolicy::meets_requirement, P::Requires::RULE).await?;
 
         P::authorize_target(self, input).await
+    }
+
+    /// Whether the effective permissions satisfy the policy's full expression.
+    pub(crate) fn has_required_permissions(&self, rule: PermissionRule) -> bool {
+        rule.supporting_keys(Some(&self.permissions)).is_some()
     }
 
     /// The account whose permissions were resolved.
@@ -417,7 +468,7 @@ impl UserPermissions {
         self.id
     }
 
-    /// Whether any assigned role supplied this permission when the snapshot was taken.
+    /// Whether the credential allowed this permission and an assigned role supplied it.
     pub fn has(&self, permission: Permission) -> bool {
         self.permissions.contains(&permission)
     }
@@ -426,13 +477,26 @@ impl UserPermissions {
 impl Authorizable for UserPermissions {}
 
 /// The authenticated user on whose behalf an operation runs.
+///
+/// Take this extractor when the handler chooses the policy input in code.
+/// Use [`Authorized`] when the request supplies the input. Both bind the
+/// account returned by Laravel's guard to the current request. The actor
+/// constructor is private, even to handlers in the roles crate.
+///
+/// ```compile_fail,E0624
+/// # use laravel::{auth::Authenticatable, str::Ulid};
+/// # use roles::ActingUser;
+/// fn impersonate<U: Authenticatable<Id = Ulid>>(account: U) -> laravel::Result<ActingUser<U>> {
+///     ActingUser::new(account)
+/// }
+/// ```
 pub type ActingUser<U> = Actor<U, DatabaseRolesRepository>;
 
 /// Resolves permissions using the same role store as the authenticated route.
 #[derive(Debug)]
 pub struct Actor<U, R> {
     /// Context in which the guard authenticated this account.
-    pub(crate) scope: RequestScope,
+    scope: RequestScope,
 
     /// Selects the action that supplies this actor's permissions.
     repository: PhantomData<R>,
@@ -447,7 +511,7 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Actor<U, R> {
     /// # Errors
     ///
     /// Returns 403 outside the request pipeline.
-    pub(crate) fn new(user: U) -> laravel::Result<Self> {
+    fn new(user: U) -> laravel::Result<Self> {
         Ok(Self {
             scope: RequestScope::current()?,
             user,

@@ -2,8 +2,9 @@
 
 #![cfg_attr(not(test), deny(clippy::missing_errors_doc, clippy::missing_panics_doc))]
 
-/// Rebuilds when a migration or a role query changes.
+/// Declares the sibling privacy check and tracks migrations and role queries.
 fn main() {
+    println!("cargo::rustc-check-cfg=cfg(permit_privacy)");
     println!("cargo::rerun-if-changed=database/migrations");
     println!("cargo::rerun-if-changed=database/queries");
     println!("cargo::rerun-if-changed=tests/migrations");

@@ -147,7 +147,7 @@ impl Policy for GrantRoles {
         actor.authorize(RolePolicy::grant, recipient_id).await?;
 
         Ok(Self {
-            actor_id: actor.id,
+            actor_id: actor.id(),
             recipient_id,
         })
     }
@@ -159,7 +159,7 @@ mod tests {
 
     use crate::{
         ResolvePermissionsAction,
-        permit::{Actor, RequestScope},
+        permit::Actor,
         repository::MockRolesRepository,
         testing::{TestAccount, VIEW_REPORTS, mock_roles_app},
     };
@@ -171,8 +171,7 @@ mod tests {
     async fn grant_permits_require_current_permission_and_a_different_recipient(
         app: Application,
     ) -> laravel::Result<()> {
-        RequestScope::run(async {
-            let actor = Actor::<_, MockRolesRepository>::new(TestAccount::new())?;
+        Actor::<_, MockRolesRepository>::in_request(TestAccount::new(), async |actor| {
             let actor_id = actor.user().id;
 
             let recipient = TestAccount::new().id;

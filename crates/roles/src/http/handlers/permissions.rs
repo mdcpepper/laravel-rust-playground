@@ -4,7 +4,7 @@ use std::future::{Ready, ready};
 
 use laravel::http::Json;
 
-use crate::{ManageRoles, PermissionCatalog, http::authorized::AuthorizedUser};
+use crate::{ManageRoles, PermissionCatalog, permit::AuthorizedUser};
 
 /// The host's permission catalog, visible to accounts with `roles.manage`.
 pub(crate) struct Permissions;

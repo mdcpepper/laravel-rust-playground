@@ -1,14 +1,6 @@
 //! Account identities and application setup for the roles crate's own tests.
 
-use std::sync::Arc;
-
-use laravel::{
-    Application,
-    auth::{Authenticated, Authorizable},
-    db,
-    foundation::ApplicationBuilder,
-    http,
-};
+use laravel::{Application, auth::Authorizable, db, foundation::ApplicationBuilder};
 
 #[path = "../../../tests/support/database_url.rs"]
 pub(crate) mod connection;
@@ -18,7 +10,9 @@ pub(crate) use support::{TestAccount, allow_role_grants};
 
 use crate::{
     ActingUser, GrantRoles, ManageRoles, Permission, RolePolicy, RolesServiceProvider,
-    http::authorized::AuthorizedUser, provider::Provider, repository::MockRolesRepository,
+    permit::{AuthorizedUser, testing::other_accounts_snapshot},
+    provider::Provider,
+    repository::MockRolesRepository,
 };
 
 /// Permission contributed by this test host.
@@ -68,17 +62,6 @@ pub(crate) fn mock_roles_app() -> Application {
         .create()
 }
 
-/// Simulates an earlier extractor having resolved permissions for a different identity.
-#[http::middleware]
-async fn other_accounts_snapshot(mut request: http::Request, next: http::Next) -> http::Response {
-    request.extensions_mut().insert(Arc::new(crate::UserPermissions {
-        id: TestAccount::new().id,
-        permissions: vec![GrantRoles::PERMISSION],
-    }));
-
-    next.run(request).await
-}
-
 /// Seeds committed assignments so two database sessions can access the same roles.
 pub(crate) fn roles_app_with_grantor() -> Application {
     configure().seed_once(seed_grantor).create()
@@ -124,8 +107,8 @@ pub(crate) fn configure() -> ApplicationBuilder {
 }
 
 /// Exercises a typed permission check for the signed-in account.
-async fn permission_check(Authenticated(user): Authenticated<TestAccount>) -> laravel::Result<()> {
-    ActingUser::new(user)?
+async fn permission_check(actor: ActingUser<TestAccount>) -> laravel::Result<()> {
+    actor
         .permissions()
         .await?
         .authorize(RolePolicy::has_permission, VIEW_REPORTS)

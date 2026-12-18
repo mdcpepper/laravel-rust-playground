@@ -2,7 +2,7 @@
 
 use laravel::{container::Inject, db, http::NoContent};
 
-use crate::{RevokeRole, actions::RevokeRoleAction, http::authorized::AuthorizedUser, repository::RolesRepository};
+use crate::{RevokeRole, actions::RevokeRoleAction, permit::AuthorizedUser, repository::RolesRepository};
 
 /// Handles removal of a role assignment for the host's account model.
 pub(crate) struct RoleAssignments;

@@ -5,19 +5,27 @@ use std::{ops::Deref, sync::Arc};
 use laravel::{
     auth::{Authenticatable, Authenticated},
     axum::{extract::FromRequestParts, http::request::Parts},
+    container::Registrar,
     http::{Next, Request, Response, middleware},
     str::Ulid,
 };
 
-use crate::{
-    Permit, Policy, UserPermissions,
-    permit::{Actor, RequestScope},
-    repository::{DatabaseRolesRepository, RolesRepository},
-};
+use crate::repository::{DatabaseRolesRepository, RolesRepository};
+
+use super::{Actor, Permit, Policy, RequestScope, UserPermissions};
+
+/// Installs the request boundary for the roles provider.
+///
+/// The provider registers the middleware once during application setup.
+/// Each invocation of [`scope_authority`] creates a fresh request identity.
+/// Account selection stays with the authentication guard.
+pub(crate) fn register_request_scope(app: &mut Registrar) {
+    app.middleware().append(scope_authority);
+}
 
 /// Keeps authenticated authority within the task polling this request's middleware and handler.
 #[middleware]
-pub(crate) async fn scope_authority(request: Request, next: Next) -> Response {
+async fn scope_authority(request: Request, next: Next) -> Response {
     RequestScope::run(next.run(request)).await
 }
 
@@ -26,6 +34,22 @@ pub(crate) async fn scope_authority(request: Request, next: Next) -> Response {
 /// In a handler parameter, `Authorized<User, P>` asks the framework to
 /// identify the signed-in user and run policy `P` before calling the
 /// handler. Pass `actor.permit()` to the action to borrow that decision.
+///
+/// For example, the route supplies the recipient to [`GrantRoles`](crate::GrantRoles).
+/// The action rechecks the grant in the same transaction that writes the assignment.
+///
+/// ```no_run
+/// use laravel::{auth::Authenticatable, db, str::Ulid};
+/// use roles::{Authorized, GrantRoleAction, GrantRoles, RoleGrantData, RoleKey};
+///
+/// async fn assign<U: Authenticatable<Id = Ulid>>(
+///     actor: Authorized<U, GrantRoles>,
+///     role: RoleKey,
+///     grants: &GrantRoleAction,
+/// ) -> laravel::Result<RoleGrantData> {
+///     db::transaction(async |tx| grants.execute(actor.permit(), tx, Ok(role.into())).await).await
+/// }
+/// ```
 ///
 /// Extractors in the same request can reuse the account's permission snapshot.
 /// Each policy still checks its own input. A new request resolves permissions

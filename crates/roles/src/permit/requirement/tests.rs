@@ -144,8 +144,7 @@ async fn compound_permits_recheck_and_lock_a_current_branch(app: Application) ->
         .await
         .assert_ok();
 
-    RequestScope::run(async {
-        let actor = ActingUser::new(account)?;
+    ActingUser::in_request(account, async |actor| {
         let permit = actor.permit::<ViewReport>(Ok(Params(target))).await?;
 
         db::table("user_roles")
@@ -197,7 +196,7 @@ async fn scoped_compound_permit_rejects_an_unscoped_alternative(_app: Applicatio
 
     let scopes = vec![ManageRoles::PERMISSION, GrantRoles::PERMISSION];
     RequestScope::with_scopes(scopes, async {
-        let actor = ActingUser::new(account)?;
+        let actor = ActingUser::extract(account).await?;
         let target = laravel::str::ulid();
         let permit = actor.permit::<ViewReport>(Ok(Params(target))).await?;
 

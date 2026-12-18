@@ -8,8 +8,6 @@ use crate::{
     data::{RoleChanges, RoleDefinition},
 };
 
-use super::permissions;
-
 /// Reads the full configured policy of every role.
 ///
 /// # Errors
@@ -83,7 +81,7 @@ impl<'tx, 'conn, 'request> LockedRoleEdit<'tx, 'conn, 'request> {
 
         let target = kernel::query_file!(tx, "database/queries/lock_role.sql", key.as_str(); scalar<String>).await?;
 
-        permissions::lock_permit(tx, permit).await?;
+        permit.lock_in(tx).await?;
 
         if target.is_none() {
             return Err(laravel::abort(404));

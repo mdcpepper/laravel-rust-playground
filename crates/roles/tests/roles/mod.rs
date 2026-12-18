@@ -1,7 +1,7 @@
 //! Feature coverage for role management and assignments.
 
-#[path = "roles/revocation.rs"]
 mod revocation;
+#[path = "../support/mod.rs"]
 mod support;
 
 use laravel::{db, testing::prelude::*};

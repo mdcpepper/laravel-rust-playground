@@ -4,7 +4,8 @@ use laravel::{db, prelude::*};
 
 use crate::{
     actions::{ListGrantableRoles, ListGrantableRolesAction},
-    http::{authorized::AuthorizedUser, resources::RoleResource},
+    http::resources::RoleResource,
+    permit::AuthorizedUser,
     repository::RolesRepository,
 };
 

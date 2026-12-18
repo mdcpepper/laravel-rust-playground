@@ -41,7 +41,6 @@ mod tests {
         ActingUser, EditRole, GrantRoles, ManageRoles, ResolvePermissionsAction, RoleKey,
         actions::{CreateRoleAction, EditRoleAction},
         data::{RoleChanges, RoleDefinition},
-        permit::RequestScope,
         repository::MockRolesRepository,
         testing::{TestAccount, management_account, roles_app},
     };
@@ -101,9 +100,7 @@ mod tests {
     /// A failed edit rolls back a role created by another action in the same transaction.
     #[laravel::test(app = roles_app)]
     async fn a_failed_edit_rolls_back_role_creation(app: Application) -> laravel::Result<()> {
-        RequestScope::run(async {
-            let actor = ActingUser::new(management_account().await?)?;
-
+        ActingUser::in_request(management_account().await?, async |actor| {
             let key = RoleKey::new("support");
 
             let manage = actor.permit::<ManageRoles>(()).await?;
@@ -146,15 +143,14 @@ mod tests {
     /// Losing management authority invalidates outstanding creation and edit permits.
     #[laravel::test(app = roles_app)]
     async fn stale_management_permits_cannot_create_or_edit_definitions(app: Application) -> laravel::Result<()> {
-        RequestScope::run(async {
-            let account = management_account().await?;
-            let actor = ActingUser::new(account.clone())?;
+        ActingUser::in_request(management_account().await?, async |actor| {
+            let account = actor.user();
 
             let create = actor.permit::<ManageRoles>(()).await?;
             let edit = actor.permit::<EditRole>(Ok(Params(RoleKey::new("reviewers")))).await?;
 
             app.patch("/api/roles/reviewers")
-                .acting_as(&account)
+                .acting_as(account)
                 .json(json!({"name":"Review team","permissions":["roles.grant"]}))
                 .await
                 .assert_ok();

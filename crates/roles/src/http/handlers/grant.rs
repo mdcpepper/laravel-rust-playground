@@ -3,8 +3,8 @@
 use laravel::{container::Inject, db, http::Request, validation::ValidationError};
 
 use crate::{
-    GrantRoles, RoleKey, actions::GrantRoleAction, data::RequestedRole, http::authorized::AuthorizedUser,
-    http::responses::RoleGrantResponse, repository::RolesRepository,
+    GrantRoles, RoleKey, actions::GrantRoleAction, data::RequestedRole, http::responses::RoleGrantResponse,
+    permit::AuthorizedUser, repository::RolesRepository,
 };
 
 /// A single role to assign to the account identified by the route.

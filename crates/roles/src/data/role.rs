@@ -225,7 +225,7 @@ pub struct RolePolicy;
 impl RolePolicy {
     /// Checks the policy's permission expression before authorizing its target.
     pub(crate) fn meets_requirement(actor: &UserPermissions, rule: crate::PermissionRule) -> bool {
-        rule.supporting_keys(Some(&actor.permissions)).is_some()
+        actor.has_required_permissions(rule)
     }
 
     /// Checks a typed permission against the actor's resolved permissions.
@@ -235,7 +235,7 @@ impl RolePolicy {
 
     /// Checks the general permission and recipient before the write checks the requested key.
     pub fn grant(actor: &UserPermissions, recipient: Ulid) -> bool {
-        actor.has(GrantRoles::PERMISSION) && actor.id != recipient
+        actor.has(GrantRoles::PERMISSION) && actor.id() != recipient
     }
 }
 

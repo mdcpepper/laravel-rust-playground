@@ -18,6 +18,7 @@ use crate::{
     },
     api_credentials,
     http::handlers::{GrantableRoles, Permissions, RoleAssignments, RoleGrants, Roles},
+    permit::register_request_scope,
     repository::{DatabaseRolesRepository, RolesRepository},
 };
 
@@ -48,7 +49,7 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository + Default> ServiceProvide
     }
 
     fn register(&self, app: &mut Registrar) {
-        app.middleware().append(crate::http::authorized::scope_authority);
+        register_request_scope(app);
 
         app.instance(ListRolesAction::<R>::default());
         app.instance(CreateRoleAction::<R>::default());

@@ -56,7 +56,9 @@
 //! skip the check that protects the listing. In review, follow the new entry
 //! point to the read or write and ask where it checks the actor and target.
 //! The [permit guide](Permit) explains which mistakes Rust catches at the
-//! call site and which decisions depend on live database state.
+//! call site and which decisions depend on live database state. Use
+//! [`Authorized`] when the route supplies the policy input or [`ActingUser`]
+//! when the handler chooses it in code.
 
 #![cfg_attr(not(test), deny(clippy::missing_errors_doc, clippy::missing_panics_doc))]
 
@@ -66,6 +68,9 @@ mod http;
 mod invitation_powers;
 mod permission_rule;
 mod permit;
+#[cfg(permit_privacy)]
+#[path = "../tests/privacy/sibling.rs"]
+mod permit_privacy;
 mod provider;
 mod repository;
 #[cfg(test)]
@@ -76,14 +81,11 @@ pub use data::{
     EditRole, GrantRecipient, GrantRoles, KeyArray, ManageRoles, PermissionCatalog, RequestedRole, RevokeRole,
     RoleGrantData, RoleKey, RolePolicy,
 };
-pub use http::api_credentials::{BearerLookup, BearerProvider, api_credentials, browser_session};
-pub use http::authorized::Authorized;
 pub use http::handlers::RolesApi;
 pub use permission_rule::{Permission, PermissionRule};
 pub use permit::{
-    requirement::{And, Or, PermissionKey, PermissionRequirement},
-    transaction::{ReadPermit, TransactionPermit, WritePermit},
-    {ActingUser, Permit, Policy, UserPermissions},
+    ActingUser, And, Authorized, BearerLookup, BearerProvider, Or, PermissionKey, PermissionRequirement, Permit,
+    Policy, ReadPermit, TransactionPermit, UserPermissions, WritePermit, api_credentials, browser_session,
 };
 pub use provider::RolesServiceProvider;
 pub use repository::postgres::assignments::invitations::{
