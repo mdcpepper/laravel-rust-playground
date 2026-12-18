@@ -68,6 +68,10 @@ jobs:
               with:
                   cache-on-failure: true
 
+            - uses: extractions/setup-just@v3
+            - name: Check protected data access
+              run: just check-data-access
+
             - name: Migrate PostgreSQL
               env:
                   SQLX_OFFLINE: 'true'
@@ -81,7 +85,6 @@ jobs:
             - name: Lint
               run: cargo clippy --all-targets -- -D warnings
 
-            - uses: extractions/setup-just@v3
             - name: Check permit and credential privacy in roles and users
               run: just check-permit-privacy
 

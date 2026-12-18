@@ -1,5 +1,13 @@
 [workspace]
-members = ["crates/api-docs", "crates/api-docs/macros", "crates/app", "crates/kernel", "crates/roles", "crates/users"]
+members = [
+    "crates/api-docs",
+    "crates/api-docs/macros",
+    "crates/app",
+    "crates/kernel",
+    "crates/roles",
+    "crates/users",
+    "tools/check-data-access",
+]
 resolver = "3"
 
 [workspace.dependencies]

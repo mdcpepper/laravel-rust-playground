@@ -34,6 +34,8 @@ The root is a virtual Cargo workspace.
 - Declare each permission as a `PERMISSION` constant on the action, register it in the owning provider, and add its key in a forward package migration. Fresh installs have an empty role catalog and grant no permissions to accounts. Use explicit role fixtures in tests. Authorize against permission keys so custom and renamed roles work.
 - Require an action-specific `Permit<P>` for protected operations exposed across crates. Bind it to the approved actor and target. Recheck permission in the transaction that uses it, and lock the supporting grant for protected writes. On protected endpoints, return authorization denials before field-validation errors.
 - Repository-backed actions take the caller's `&mut Transaction<'_>`. Open the transaction in the handler, command, or job and pass it through actions that must succeed together. If external delivery must survive a restart, store the pending work in that transaction, deliver after commit, and record completion after acknowledgement.
+- Keep database queries and model writes out of handlers, actions, jobs and commands. Call the protected operation as the [directory handler](crates/users/src/http/handlers/list.rs) does with `ListUsersAction`, the approved page in `reader.permit()` and the caller's transaction.
+- Keep direct access in `crates/users/src/repository/` and `crates/roles/src/repository/postgres/`. The transaction-bound [invitation writer](crates/users/src/invitations/acceptance.rs) also uses checked queries to lock and activate the pending account. To add a trusted location, identify the proof it consumes, justify the narrowest module or item in the [checker](tools/check-data-access/src/main.rs), and add a [fixture](tools/check-data-access/tests/check.rs) showing that adjacent code is still checked. Review that exception with the storage change.
 - Enforce uniqueness and referential integrity in PostgreSQL. Translate expected constraint violations into field errors or HTTP statuses and propagate unexpected storage errors. Keep reusable SQL in the owning crate's `database/queries/`. Check the transaction driver with `kernel::database::postgres_transaction`. Use `kernel::query_file!` to check repository SQL with SQLx at compile time and execute it on the same Laravel transaction.
 
 ### Tests and documentation
@@ -50,6 +52,7 @@ The root is a virtual Cargo workspace.
 - Run `just docs` from the workspace root to build and open Rustdoc for all crates, including private items.
 - Run app commands with `cargo run -p app -- <command>` from the workspace root or `laravel <command>` from `crates/app/`.
 - Format with `cargo fmt` and lint with `cargo clippy --all-targets -- -D warnings`.
+- Run `just check-data-access` to scan the app, users and roles source trees as CI does. The checker recognizes common Rust call sites. Review generated code, macro bodies, dynamic dispatch and ambiguous receiver types manually. Typed permits and database privileges remain separate controls.
 - After changing a checked query or its schema, regenerate the SQLx metadata with `just sqlx-prepare` and verify it with `just sqlx-prepare --check`.
 
 ## Agent Skills

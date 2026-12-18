@@ -66,16 +66,26 @@
 //! checks [who can cancel an invitation](../users/invitations/struct.CancelInvitation.html)
 //! while holding the reservation lock.
 //!
-//! When adding another way to perform an operation, reuse the protected
-//! action. A directory export that reads the accounts table directly would
-//! skip the check that protects the listing. In review, follow the new entry
-//! point to the read or write and ask where it checks the actor and target.
 //! Register [credential middleware](api_credentials()) on each protected API
 //! route. Use [`Authorized`] when the route supplies the policy input or
 //! [`ActingUser`] when the handler chooses it in code. Both return `403`
 //! if the route omits the middleware, even for a signed-in account.
 //! The [permit guide](Permit) explains which mistakes Rust catches at the
 //! call site and which decisions depend on live database state.
+//!
+//! ## Adding another entry point
+//!
+//! A directory export that reads the accounts table directly would skip
+//! the permission check. Pass the permit and transaction to
+//! [`ListUsersAction`](../users/struct.ListUsersAction.html) so the export
+//! reads only the approved page. For role assignments, use [`GrantRoleAction`].
+//!
+//! Run `just check-data-access` from the workspace root. CI runs the
+//! [same source check](../check_data_access/index.html) on pushes and pull
+//! requests. It catches common direct queries outside the persistence code.
+//! Code with database credentials can still issue SQL. In review, follow
+//! each entry point to the read or write and check where it verifies the
+//! actor and target, including calls hidden behind macros or dynamic dispatch.
 
 #![cfg_attr(not(test), deny(clippy::missing_errors_doc, clippy::missing_panics_doc))]
 

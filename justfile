@@ -9,6 +9,10 @@ default:
 docs:
     SQLX_OFFLINE=true cargo doc --workspace --no-deps --document-private-items --open
 
+# Check production Rust sources for direct queries outside trusted persistence code.
+check-data-access:
+    cargo run --locked -p check-data-access
+
 # Check access to permit issuance and credential storage from sibling modules.
 check-permit-privacy:
     SQLX_OFFLINE=true python3 tests/check_privacy.py
