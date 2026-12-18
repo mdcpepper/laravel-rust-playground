@@ -1,11 +1,13 @@
 //! Reclaiming an expired account reservation through the public API.
 
+#[path = "../../../tests/support/accounts.rs"]
+pub mod accounts;
+
+use accounts::Account;
 use laravel::{
     db,
-    model::update,
     testing::{TestResponse, prelude::*},
 };
-use users::{User, UserFactory};
 
 #[path = "support/inviters.rs"]
 mod invite_fixtures;
@@ -16,14 +18,14 @@ const EMAIL: &str = "Straße@example.test";
 /// A guest requests a new account using an equivalent address.
 async fn register(app: &Application) -> TestResponse {
     app.post("/api/register")
-        .json(json!({"name": "Registrant", "email": " STRASSE@EXAMPLE.TEST ", "password": UserFactory::PASSWORD}))
+        .json(json!({"name": "Registrant", "email": " STRASSE@EXAMPLE.TEST ", "password": accounts::PASSWORD}))
         .await
 }
 
 /// A signed-in inviter requests a fresh reservation.
-async fn invite(app: &Application, inviter: &User, email: &str) -> TestResponse {
+async fn invite(app: &Application, login: &TestResponse, email: &str) -> TestResponse {
     app.post("/api/invitations")
-        .acting_as(inviter)
+        .with_cookies_from(login)
         .json(json!({"name": "Invitee", "email": email}))
         .await
 }
@@ -34,8 +36,9 @@ async fn registration_reclaims_the_reservation_at_expiry(app: Application) -> la
     app.freeze_second();
 
     let inviter = invite_fixtures::inviter().await?;
+    let login = inviter.sign_in(&app).await?;
 
-    let pending = invite(&app, &inviter, EMAIL).await;
+    let pending = invite(&app, &login, EMAIL).await;
 
     pending.assert_status(201);
 
@@ -51,7 +54,8 @@ async fn registration_reclaims_the_reservation_at_expiry(app: Application) -> la
 
     register(&app).await.assert_unprocessable().assert_invalid(&["email"]);
 
-    invite(&app, &inviter, "strasse@EXAMPLE.TEST")
+    let login = inviter.sign_in(&app).await?;
+    invite(&app, &login, "strasse@EXAMPLE.TEST")
         .await
         .assert_unprocessable()
         .assert_invalid(&["email"]);
@@ -82,25 +86,25 @@ async fn registration_reclaims_the_reservation_at_expiry(app: Application) -> la
 #[laravel::test]
 async fn expiry_requires_the_pending_account_and_its_original_address(app: Application) -> laravel::Result<()> {
     let inviter = invite_fixtures::inviter().await?;
+    let login = inviter.sign_in(&app).await?;
 
-    invite(&app, &inviter, EMAIL).await.assert_status(201);
+    invite(&app, &login, EMAIL).await.assert_status(201);
 
-    let mut pending = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?;
+    let pending = Account::by_email(EMAIL).await?;
 
     app.travel(49.hours());
 
-    update!(pending {
-        email: EMAIL.to_lowercase()
-    })
-    .await?;
+    db::table("users")
+        .filter(db::col("id").eq(pending.id))
+        .update(db::values! { email: EMAIL.to_lowercase() })
+        .await?;
 
     register(&app).await.assert_unprocessable().assert_invalid(&["email"]);
 
-    update!(pending {
-        email: EMAIL.to_owned(),
-        invitation_accepted_at: laravel::now().timestamp()
-    })
-    .await?;
+    db::table("users")
+        .filter(db::col("id").eq(pending.id))
+        .update(db::values! { email: EMAIL, invitation_accepted_at: laravel::now().timestamp() })
+        .await?;
 
     register(&app).await.assert_unprocessable().assert_invalid(&["email"]);
 

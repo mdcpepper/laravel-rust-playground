@@ -1,5 +1,8 @@
 //! Delivery and retry of user invitations issued through the HTTP endpoint.
 
+#[path = "../../../tests/support/accounts.rs"]
+pub mod accounts;
+
 use laravel::{
     config::mail::{MailerConfig, Resend},
     db,
@@ -63,12 +66,12 @@ async fn a_mail_failure_retries_the_same_code_after_restart(app: Application) ->
     app.freeze_second();
 
     let http = client::fake();
-    let inviter = inviter().await?;
+    let login = inviter().await?.sign_in(&app).await?;
     let email = "recipient@example.test";
 
     let created = app
         .post("/api/invitations")
-        .acting_as(&inviter)
+        .with_cookies_from(&login)
         .json(json!({"name": "Recipient", "email": email}))
         .await;
 
@@ -77,7 +80,7 @@ async fn a_mail_failure_retries_the_same_code_after_restart(app: Application) ->
     let id = created.json()["id"].as_str().unwrap().to_owned();
 
     app.post(format!("/api/invitations/{id}/resend"))
-        .acting_as(&inviter)
+        .with_cookies_from(&login)
         .await
         .assert_status(202);
 
@@ -169,10 +172,10 @@ async fn nested_log_fallback_keeps_the_invitation_queued(app: Application) -> la
 async fn assert_invitation_stays_queued(app: &Application) -> laravel::Result<()> {
     let mail = laravel::mail::fake();
 
-    let inviter = inviter().await?;
+    let login = inviter().await?.sign_in(app).await?;
 
     app.post("/api/invitations")
-        .acting_as(&inviter)
+        .with_cookies_from(&login)
         .json(json!({"name":"Invitee", "email":"new@example.test"}))
         .await
         .assert_status(201);
@@ -205,9 +208,10 @@ async fn delivery_cannot_claim_a_code_that_expired_while_waiting(fixture: Applic
     let issued_at = laravel::now().timestamp();
     let expires_at = issued_at.checked_add(48.hours())?;
 
+    let login = inviter().await?.sign_in(&fixture).await?;
     fixture
         .post("/api/invitations")
-        .acting_as(&inviter().await?)
+        .with_cookies_from(&login)
         .json(json!({"name": "Invitee", "email": "waiting@example.test"}))
         .await
         .assert_status(201);

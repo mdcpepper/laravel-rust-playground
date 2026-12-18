@@ -1,10 +1,14 @@
 //! User invitations through the application API.
 
-use laravel::{db, model::update, prelude::route, testing::prelude::*};
+#[path = "../../../tests/support/accounts.rs"]
+pub mod accounts;
+
+use accounts::Account;
+use laravel::{db, hash::PasswordHash, model::FillValue, prelude::route, testing::prelude::*};
 
 use roles::GrantRoles;
 use users::{
-    AccountPassword, ListUsers, User, UserFactory,
+    AccountPassword, ListUsers,
     http::handlers::{Users, sessions},
 };
 
@@ -22,10 +26,10 @@ async fn inviting_users_checks_permission_before_validating_fields(app: Applicat
 
     app.post("/api/invitations").json(&body).await.assert_unauthorized();
 
-    let caller = User::factory().create().await?;
+    let caller = Account::verified().create().await?;
 
     app.post("/api/invitations")
-        .acting_as(&caller)
+        .with_cookies_from(&caller.sign_in(&app).await?)
         .json(&body)
         .await
         .assert_forbidden();
@@ -41,6 +45,7 @@ async fn inviting_users_checks_permission_before_validating_fields(app: Applicat
 #[laravel::test]
 async fn inviting_users_requires_an_array_for_roles(app: Application) -> laravel::Result<()> {
     let inviter = inviter().await?;
+    let login = inviter.sign_in(&app).await?;
     let mut body = json!({"name":"Recipient", "email":"recipient@example.test"});
 
     for roles in [
@@ -53,7 +58,7 @@ async fn inviting_users_requires_an_array_for_roles(app: Application) -> laravel
     ] {
         body["roles"] = roles;
         app.post("/api/invitations")
-            .acting_as(&inviter)
+            .with_cookies_from(&login)
             .json(&body)
             .await
             .assert_unprocessable()
@@ -67,7 +72,7 @@ async fn inviting_users_requires_an_array_for_roles(app: Application) -> laravel
     body["roles"] = json!([]);
 
     app.post("/api/invitations")
-        .acting_as(&inviter)
+        .with_cookies_from(&login)
         .json(body)
         .await
         .assert_status(201)
@@ -80,10 +85,11 @@ async fn inviting_users_requires_an_array_for_roles(app: Application) -> laravel
 #[laravel::test]
 async fn inviting_users_reserves_roleless_pending_accounts(app: Application) -> laravel::Result<()> {
     let inviter = inviter().await?;
+    let login = inviter.sign_in(&app).await?;
 
     for catalog in ["/api/roles", "/api/permissions", "/api/roles/grantable"] {
         app.get(catalog).await.assert_unauthorized();
-        app.get(catalog).acting_as(&inviter).await.assert_forbidden();
+        app.get(catalog).with_cookies_from(&login).await.assert_forbidden();
     }
 
     for (i, requested) in [None, Some(json!([]))].into_iter().enumerate() {
@@ -95,8 +101,8 @@ async fn inviting_users_reserves_roleless_pending_accounts(app: Application) -> 
             body["roles"] = roles;
         }
 
-        let created = app.post("/api/invitations").acting_as(&inviter).json(body).await;
-        let invited = User::query().filter(User::email.eq(&email)).first_or_fail().await?;
+        let created = app.post("/api/invitations").with_cookies_from(&login).json(body).await;
+        let invited = Account::by_email(&email).await?;
 
         created
             .assert_status(201)
@@ -122,6 +128,7 @@ async fn inviting_users_reserves_roleless_pending_accounts(app: Application) -> 
 #[laravel::test]
 async fn issuing_an_invitation_stages_only_the_requested_roles(app: Application) -> laravel::Result<()> {
     let inviter = inviter().await?;
+    let login = inviter.sign_in(&app).await?;
 
     for role in ["west", "east"] {
         assign_role(&inviter, role, &[GrantRoles::PERMISSION]).await?;
@@ -133,7 +140,7 @@ async fn issuing_an_invitation_stages_only_the_requested_roles(app: Application)
 
     for malformed in [json!({}), json!({"0":"east"}), json!([123])] {
         app.post("/api/invitations")
-            .acting_as(&inviter)
+            .with_cookies_from(&login)
             .json(json!({"name":"Recipient","email":"recipient@example.test","roles":malformed}))
             .await
             .assert_unprocessable()
@@ -142,16 +149,13 @@ async fn issuing_an_invitation_stages_only_the_requested_roles(app: Application)
 
     let created = app
         .post("/api/invitations")
-        .acting_as(&inviter)
+        .with_cookies_from(&login)
         .json(json!({"name":"Recipient", "email":"recipient@example.test", "roles":["west","east","west"]}))
         .await;
 
     created.assert_status(201);
 
-    let recipient = User::query()
-        .filter(User::email.eq("recipient@example.test"))
-        .first_or_fail()
-        .await?;
+    let recipient = Account::by_email("recipient@example.test").await?;
 
     created.assert_exact_json(json!({"id":recipient.id,"name":"Recipient","email":"recipient@example.test","requested_roles":["east","west"]}));
 
@@ -165,13 +169,7 @@ async fn issuing_an_invitation_stages_only_the_requested_roles(app: Application)
 #[laravel::test(app = session_app)]
 async fn creation_preserves_the_inviters_session(app: Application) -> laravel::Result<()> {
     let inviter = inviter().await?;
-
-    let login = app
-        .post(route!(sessions::store)?)
-        .json(json!({"email": inviter.email, "password": UserFactory::PASSWORD}))
-        .await;
-
-    login.assert_no_content();
+    let login = inviter.sign_in(&app).await?;
 
     let body = json!({"name": "Recipient", "email": "recipient@example.test"});
 
@@ -185,15 +183,16 @@ async fn creation_preserves_the_inviters_session(app: Application) -> laravel::R
 
     let created = app.post("/api/invitations").with_cookies_from(&login).json(&body).await;
 
-    created.assert_status(201).assert_authenticated_as(&inviter);
+    created.assert_status(201);
+    inviter.assert_authenticated(&created);
 
-    app.post("/api/invitations")
+    let rejected = app
+        .post("/api/invitations")
         .with_cookies_from(&created)
         .json(json!({"name": "Replacement", "email": " RECIPIENT@Example.Test "}))
-        .await
-        .assert_unprocessable()
-        .assert_invalid(&["email"])
-        .assert_authenticated_as(&inviter);
+        .await;
+    rejected.assert_unprocessable().assert_invalid(&["email"]);
+    inviter.assert_authenticated(&rejected);
 
     app.assert_database_count("invitations", 1).await;
 
@@ -210,6 +209,7 @@ async fn creation_preserves_the_inviters_session(app: Application) -> laravel::R
 #[laravel::test]
 async fn inviting_users_reports_invalid_fields_without_creating_accounts(app: Application) -> laravel::Result<()> {
     let inviter = inviter().await?;
+    let login = inviter.sign_in(&app).await?;
 
     assign_role(&inviter, "sponsors", &[GrantRoles::PERMISSION]).await?;
 
@@ -223,7 +223,7 @@ async fn inviting_users_reports_invalid_fields_without_creating_accounts(app: Ap
         ("roles", json!(["invalid/key"])),
         ("roles", json!("auditor")),
         ("roles", json!(null)),
-        ("password", json!(UserFactory::PASSWORD)),
+        ("password", json!(accounts::PASSWORD)),
         ("unknown", json!(null)),
         ("inviter_id", json!(inviter.id)),
     ] {
@@ -232,7 +232,7 @@ async fn inviting_users_reports_invalid_fields_without_creating_accounts(app: Ap
         body[key] = value;
 
         app.post("/api/invitations")
-            .acting_as(&inviter)
+            .with_cookies_from(&login)
             .json(body)
             .await
             .assert_unprocessable()
@@ -250,14 +250,15 @@ async fn inviting_users_reports_invalid_fields_without_creating_accounts(app: Ap
 #[laravel::test(app = session_app)]
 async fn inviting_users_cannot_replace_a_public_registrant(app: Application) -> laravel::Result<()> {
     let inviter = inviter().await?;
+    let login = inviter.sign_in(&app).await?;
 
     app.post("/api/register")
-        .json(json!({"name": "Reader", "email": "Reader@example.test", "password": UserFactory::PASSWORD}))
+        .json(json!({"name": "Reader", "email": "Reader@example.test", "password": accounts::PASSWORD}))
         .await
         .assert_status(201);
 
     app.post("/api/invitations")
-        .acting_as(&inviter)
+        .with_cookies_from(&login)
         .json(json!({"name": "Other", "email": " reader@EXAMPLE.test "}))
         .await
         .assert_unprocessable()
@@ -267,10 +268,8 @@ async fn inviting_users_cannot_replace_a_public_registrant(app: Application) -> 
     app.assert_database_count("user_roles", 1).await;
     app.assert_database_count("invitations", 0).await;
 
-    app.post(route!(sessions::store)?)
-        .json(json!({"email": "Reader@example.test", "password": UserFactory::PASSWORD}))
-        .await
-        .assert_no_content();
+    let reader = Account::by_email("Reader@example.test").await?;
+    reader.sign_in(&app).await?;
 
     Ok(())
 }
@@ -279,6 +278,7 @@ async fn inviting_users_cannot_replace_a_public_registrant(app: Application) -> 
 #[laravel::test(app = session_app)]
 async fn pending_accounts_are_excluded_from_sign_in_listing_and_role_grants(app: Application) -> laravel::Result<()> {
     let inviter = inviter().await?;
+    let login = inviter.sign_in(&app).await?;
 
     assign_role(
         &inviter,
@@ -294,45 +294,38 @@ async fn pending_accounts_are_excluded_from_sign_in_listing_and_role_grants(app:
     const EMAIL: &str = "pending@example.test";
 
     app.post("/api/invitations")
-        .acting_as(&inviter)
+        .with_cookies_from(&login)
         .json(json!({ "name": "Pending invitee", "email": EMAIL, "roles":["coordinators"] }))
         .await
         .assert_status(201);
 
-    let mut pending = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?;
+    let pending = Account::by_email(EMAIL).await?;
+    let password = FillValue::<PasswordHash>::fill(AccountPassword::from(accounts::PASSWORD)).await?;
 
-    update!(pending {
-        password: AccountPassword::from(UserFactory::PASSWORD)
-    })
-    .await?;
+    // Make the account eligible just long enough to obtain a genuine session.
+    db::table("users")
+        .filter(db::col("id").eq(pending.id))
+        .update(db::values! { password: password, invitation_accepted_at: laravel::now().timestamp() })
+        .await?;
+    let old_session = pending.sign_in(&app).await?;
 
-    let credentials = json!({ "email": EMAIL, "password": UserFactory::PASSWORD });
-
-    // Give the pending identity a real session to exercise the guard's session lookup.
-    update!(pending {
-        invitation_accepted_at: laravel::now().timestamp()
-    })
-    .await?;
-
-    let login = app.post(route!(sessions::store)?).json(&credentials).await;
-    login.assert_no_content().assert_authenticated_as(&pending);
-
-    update!(pending {
-        invitation_accepted_at: None::<laravel::time::Timestamp>
-    })
-    .await?;
+    db::table("users")
+        .filter(db::col("id").eq(pending.id))
+        .update(db::values! { invitation_accepted_at: None::<laravel::time::Timestamp> })
+        .await?;
 
     app.get(route!(Users::index)?)
-        .with_cookies_from(&login)
+        .with_cookies_from(&old_session)
         .await
         .assert_unauthorized();
 
+    let credentials = json!({ "email": EMAIL, "password": accounts::PASSWORD });
     let denied = app.post(route!(sessions::store)?).json(&credentials).await;
     denied.assert_unprocessable().assert_guest().assert_invalid(&["email"]);
 
     for (email, password) in [
-        ("unknown@example.test", UserFactory::PASSWORD),
-        ("unknown\0@example.test", UserFactory::PASSWORD),
+        ("unknown@example.test", accounts::PASSWORD),
+        ("unknown\0@example.test", accounts::PASSWORD),
         (inviter.email.as_str(), "incorrect password"),
     ] {
         app.post(route!(sessions::store)?)
@@ -343,9 +336,9 @@ async fn pending_accounts_are_excluded_from_sign_in_listing_and_role_grants(app:
             .assert_exact_json(denied.json());
     }
 
-    let registrant = User::factory().unverified().create().await?;
+    let registrant = Account::unverified().create().await?;
 
-    let page = app.get(route!(Users::index)?).acting_as(&inviter).await;
+    let page = app.get(route!(Users::index)?).with_cookies_from(&login).await;
 
     page.assert_ok()
         .assert_json_path("total", 2)
@@ -354,7 +347,7 @@ async fn pending_accounts_are_excluded_from_sign_in_listing_and_role_grants(app:
 
     for body in [json!({ "role": "coordinators" }), json!({})] {
         app.post(format!("/api/users/{}/roles", pending.id))
-            .acting_as(&inviter)
+            .with_cookies_from(&login)
             .json(body)
             .await
             .assert_not_found();
@@ -364,7 +357,7 @@ async fn pending_accounts_are_excluded_from_sign_in_listing_and_role_grants(app:
         .await;
 
     app.post(format!("/api/users/{}/roles", registrant.id))
-        .acting_as(&inviter)
+        .with_cookies_from(&login)
         .json(json!({ "role": "coordinators" }))
         .await
         .assert_status(201);
@@ -382,9 +375,10 @@ async fn pending_accounts_are_excluded_from_sign_in_listing_and_role_grants(app:
 #[laravel::test]
 async fn forbidden_role_selections_create_nothing(app: Application) -> laravel::Result<()> {
     let inviter = inviter().await?;
+    let login = inviter.sign_in(&app).await?;
 
     app.post("/api/invitations")
-        .acting_as(&inviter)
+        .with_cookies_from(&login)
         .json(json!({"roles":["missing"]}))
         .await
         .assert_forbidden();
@@ -406,13 +400,13 @@ async fn forbidden_role_selections_create_nothing(app: Application) -> laravel::
     }
 
     app.post("/api/invitations")
-        .acting_as(&inviter)
+        .with_cookies_from(&login)
         .json(json!({"roles":["first","second"],"email":false}))
         .await
         .assert_forbidden();
 
     app.post("/api/invitations")
-        .acting_as(&inviter)
+        .with_cookies_from(&login)
         .json(json!({"roles":[{}, "second"]}))
         .await
         .assert_forbidden();
@@ -420,7 +414,7 @@ async fn forbidden_role_selections_create_nothing(app: Application) -> laravel::
     let request = |roles: &[&str]| json!({"name":"Recipient", "email":"recipient@example.test", "roles":roles});
 
     app.post("/api/invitations")
-        .acting_as(&inviter)
+        .with_cookies_from(&login)
         .json(request(&["first", "second"]))
         .await
         .assert_forbidden();
@@ -432,7 +426,7 @@ async fn forbidden_role_selections_create_nothing(app: Application) -> laravel::
         .await?;
 
     app.post("/api/invitations")
-        .acting_as(&inviter)
+        .with_cookies_from(&login)
         .json(request(&["first"]))
         .await
         .assert_forbidden();

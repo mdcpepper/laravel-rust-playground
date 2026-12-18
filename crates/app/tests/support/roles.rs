@@ -1,11 +1,15 @@
 //! Host-defined roles for application tests.
 
+use crate::accounts::Account;
 use laravel::db;
 use roles::Permission;
-use users::User;
 
 /// Creates a role with the specified permissions and assigns it to the account.
-pub(crate) async fn assign_role(user: &User, role: &str, permissions: &[Permission]) -> laravel::Result<()> {
+///
+/// # Errors
+///
+/// Returns a database error if a role, permission mapping or assignment cannot be inserted.
+pub(crate) async fn assign_role(user: &Account, role: &str, permissions: &[Permission]) -> laravel::Result<()> {
     db::table("roles").insert(db::values! { key: role, name: role }).await?;
 
     for permission in permissions {

@@ -1,11 +1,12 @@
 //! Feature coverage for application API routing.
 
+#[path = "../../../tests/support/accounts.rs"]
+pub mod accounts;
+
+use accounts::Account;
 use laravel::{db, http::Method, prelude::route, testing::prelude::*};
 use roles::{GrantRoles, ManageRoles, PermissionCatalog};
-use users::{
-    InviteUsers, ListUsers, User, UserFactory,
-    http::handlers::{Users, sessions},
-};
+use users::{InviteUsers, ListUsers, http::handlers::Users};
 
 #[path = "support/locks.rs"]
 mod locks;
@@ -60,16 +61,12 @@ async fn the_api_host_exposes_its_health_check(app: Application) {
     app.post("/api/invitations").json(json!({})).await.assert_unauthorized();
 }
 
-/// A grantor with `users.list` can look up the recipient before assigning a role.
+/// A grantor with `users.list` can assign a role by listed ID and retry without duplicating it.
 #[laravel::test(app = session_app)]
 async fn a_grantor_can_assign_a_role_using_the_listed_account_id(app: Application) -> laravel::Result<()> {
-    let grantor = User::factory().create().await?;
+    let grantor = Account::verified().create().await?;
 
-    let recipient = User::factory()
-        .unverified()
-        .create()
-        .email("recipient@example.com")
-        .await?;
+    let recipient = Account::unverified().email("recipient@example.com").create().await?;
 
     assign_role(
         &grantor,
@@ -90,12 +87,7 @@ async fn a_grantor_can_assign_a_role_using_the_listed_account_id(app: Applicatio
         .insert(db::values! { source: "coordinators", target: "readers" })
         .await?;
 
-    let login = app
-        .post(route!(sessions::store)?)
-        .json(json!({"email": grantor.email, "password": UserFactory::PASSWORD}))
-        .await;
-
-    login.assert_no_content();
+    let login = grantor.sign_in(&app).await?;
 
     let response = app.get(route!(Users::index)?).with_cookies_from(&login).await;
 
@@ -125,16 +117,24 @@ async fn a_grantor_can_assign_a_role_using_the_listed_account_id(app: Applicatio
         .assert_status(403)
         .assert_header("X-CSRF-Error", "token-mismatch");
 
-    app.post(&grants)
-        .with_cookies_from(&login)
-        .json(json!({ "role": "readers" }))
+    let assignment = json!({ "user_id": recipient.id, "role": "readers" });
+    for status in [201, 200] {
+        app.post(&grants)
+            .with_cookies_from(&login)
+            .json(json!({ "role": "readers" }))
+            .await
+            .assert_status(status)
+            .assert_exact_json(&assignment);
+
+        app.assert_database_has("user_roles", &assignment).await;
+        app.assert_database_count("user_roles", 2).await;
+    }
+
+    let recipient_login = recipient.sign_in(&app).await?;
+    app.get(route!(Users::index)?)
+        .with_cookies_from(&recipient_login)
         .await
-        .assert_status(201);
-
-    app.assert_database_has("user_roles", json!({ "user_id": recipient.id, "role": "readers" }))
-        .await;
-
-    app.get(route!(Users::index)?).acting_as(&recipient).await.assert_ok();
+        .assert_ok();
 
     Ok(())
 }
@@ -153,16 +153,11 @@ async fn management_requires_a_session_and_rejects_forged_writes(app: Applicatio
         .await
         .assert_unauthorized();
 
-    let editor = User::factory().create().await?;
+    let editor = Account::verified().create().await?;
 
     assign_role(&editor, "editors", &[ManageRoles::PERMISSION]).await?;
 
-    let login = app
-        .post(route!(sessions::store)?)
-        .json(json!({"email": editor.email, "password": UserFactory::PASSWORD}))
-        .await;
-
-    login.assert_no_content();
+    let login = editor.sign_in(&app).await?;
 
     app.get("/api/permissions")
         .with_cookies_from(&login)
@@ -200,9 +195,9 @@ async fn management_requires_a_session_and_rejects_forged_writes(app: Applicatio
 /// The same session sees newly granted powers, display name changes and individual revocations.
 #[laravel::test(app = session_app)]
 async fn granted_permissions_follow_a_role_through_rename_and_revocation(app: Application) -> laravel::Result<()> {
-    let delegator = User::factory().create().await?;
-    let delegate = User::factory().create().await?;
-    let target = User::factory().create().await?;
+    let delegator = Account::verified().create().await?;
+    let delegate = Account::verified().create().await?;
+    let target = Account::verified().create().await?;
 
     let grant = format!("/api/users/{}/roles", target.id);
 
@@ -217,27 +212,23 @@ async fn granted_permissions_follow_a_role_through_rename_and_revocation(app: Ap
         .insert(db::values! { key: "readers", name: "readers" })
         .await?;
 
+    let delegator_login = delegator.sign_in(&app).await?;
     app.post("/api/roles")
-        .acting_as(&delegator)
+        .with_cookies_from(&delegator_login)
         .json(json!({"key":"operators","name":"Operators","permissions":["roles.grant"],"grantable_roles":["readers"]}))
         .await
         .assert_status(201);
 
-    let login = app
-        .post(route!(sessions::store)?)
-        .json(json!({"email": delegate.email, "password": UserFactory::PASSWORD}))
-        .await;
-
-    login.assert_no_content();
+    let login = delegate.sign_in(&app).await?;
 
     app.patch("/api/roles/delegates")
-        .acting_as(&delegator)
+        .with_cookies_from(&delegator_login)
         .json(json!({"grantable_roles":["operators"]}))
         .await
         .assert_ok();
 
     app.post(format!("/api/users/{}/roles", delegate.id))
-        .acting_as(&delegator)
+        .with_cookies_from(&delegator_login)
         .json(json!({ "role": "operators" }))
         .await
         .assert_status(201);
@@ -250,7 +241,7 @@ async fn granted_permissions_follow_a_role_through_rename_and_revocation(app: Ap
         .assert_forbidden();
 
     app.patch(url)
-        .acting_as(&delegator)
+        .with_cookies_from(&delegator_login)
         .json(json!({"permissions":["roles.grant","users.list"]}))
         .await
         .assert_ok();
@@ -261,7 +252,7 @@ async fn granted_permissions_follow_a_role_through_rename_and_revocation(app: Ap
         .assert_ok();
 
     app.patch(url)
-        .acting_as(&delegator)
+        .with_cookies_from(&delegator_login)
         .json(json!({"name":"Coordinators"}))
         .await
         .assert_ok();
@@ -275,7 +266,7 @@ async fn granted_permissions_follow_a_role_through_rename_and_revocation(app: Ap
         .await;
 
     app.patch(url)
-        .acting_as(&delegator)
+        .with_cookies_from(&delegator_login)
         .json(json!({"permissions":["roles.grant"]}))
         .await
         .assert_ok();
@@ -293,7 +284,7 @@ async fn granted_permissions_follow_a_role_through_rename_and_revocation(app: Ap
         .assert_status(201);
 
     app.patch(url)
-        .acting_as(&delegator)
+        .with_cookies_from(&delegator_login)
         .json(json!({"permissions":[]}))
         .await
         .assert_ok();
@@ -310,10 +301,10 @@ async fn granted_permissions_follow_a_role_through_rename_and_revocation(app: Ap
 /// A blocked grant uses the policy that commits first, including a newly added alternate path.
 #[laravel::test]
 async fn concurrent_rule_transfer_rechecks_each_grantors_paths(_fixture: Application) -> laravel::Result<()> {
-    let losing = User::factory().create().await?;
-    let retaining = User::factory().create().await?;
-    let first = User::factory().create().await?;
-    let second = User::factory().create().await?;
+    let losing = Account::verified().create().await?;
+    let retaining = Account::verified().create().await?;
+    let first = Account::verified().create().await?;
+    let second = Account::verified().create().await?;
 
     assign_role(&losing, "original", &[GrantRoles::PERMISSION]).await?;
     assign_role(&retaining, "alternate", &[GrantRoles::PERMISSION]).await?;
@@ -336,6 +327,9 @@ async fn concurrent_rule_transfer_rechecks_each_grantors_paths(_fixture: Applica
     app.scope(async || {
         let pool = sqlx::PgPool::connect(&crate::postgres::database_url().await?).await?;
 
+        let losing_login = losing.sign_in(&app).await?;
+        let retaining_login = retaining.sign_in(&app).await?;
+
         let mut edit = pool.begin().await?;
 
         sqlx::query("DELETE FROM role_grant_rules WHERE source = 'original' AND target = 'original'")
@@ -350,10 +344,10 @@ async fn concurrent_rule_transfer_rechecks_each_grantors_paths(_fixture: Applica
 
         let (denied, granted, committed) = tokio::join!(
             app.post(format!("/api/users/{}/roles", first.id))
-                .acting_as(&losing)
+                .with_cookies_from(&losing_login)
                 .json(&body),
             app.post(format!("/api/users/{}/roles", second.id))
-                .acting_as(&retaining)
+                .with_cookies_from(&retaining_login)
                 .json(&body),
             async {
                 locks::wait_for_blocked_sessions(&pool, 2).await?;
@@ -391,14 +385,18 @@ async fn api_preflights_have_zero_max_age(app: Application) {
 /// Directory readers can list accounts but cannot reserve one for an invitee.
 #[laravel::test]
 async fn a_directory_reader_can_list_users_but_cannot_invite(app: Application) -> laravel::Result<()> {
-    let user = User::factory().create().await?;
+    let user = Account::verified().create().await?;
 
     assign_role(&user, "readers", &[ListUsers::PERMISSION]).await?;
 
-    app.get(route!(Users::index)?).acting_as(&user).await.assert_ok();
+    let login = user.sign_in(&app).await?;
+    app.get(route!(Users::index)?)
+        .with_cookies_from(&login)
+        .await
+        .assert_ok();
 
     app.post("/api/invitations")
-        .acting_as(&user)
+        .with_cookies_from(&login)
         .json(json!({ "name": "Recipient", "email": "recipient@example.test" }))
         .await
         .assert_forbidden();

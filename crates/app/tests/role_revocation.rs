@@ -1,8 +1,11 @@
 //! Role revocation with application sessions and pending invitations.
 
-use laravel::{prelude::route, testing::prelude::*};
+#[path = "../../../tests/support/accounts.rs"]
+pub mod accounts;
+
+use accounts::Account;
+use laravel::testing::prelude::*;
 use roles::ManageRoles;
-use users::{User, UserFactory, http::handlers::sessions};
 
 #[path = "support/inviters.rs"]
 mod invite_fixtures;
@@ -15,17 +18,12 @@ use session_fixtures::session_app;
 /// The session retains `roles.manage` until the account revokes its last supporting assignment.
 #[laravel::test(app = session_app)]
 async fn self_revocation_updates_the_existing_session(app: Application) -> laravel::Result<()> {
-    let actor = User::factory().create().await?;
+    let actor = Account::verified().create().await?;
 
     assign_role(&actor, "first", &[ManageRoles::PERMISSION]).await?;
     assign_role(&actor, "second", &[ManageRoles::PERMISSION]).await?;
 
-    let login = app
-        .post(route!(sessions::store)?)
-        .json(json!({"email":actor.email, "password":UserFactory::PASSWORD}))
-        .await;
-
-    login.assert_no_content();
+    let login = actor.sign_in(&app).await?;
 
     let first = format!("/api/users/{}/roles/first", actor.id);
     let second = format!("/api/users/{}/roles/second", actor.id);
@@ -49,11 +47,9 @@ async fn self_revocation_updates_the_existing_session(app: Application) -> larav
     app.delete(&second).with_cookies_from(&login).await.assert_no_content();
     app.delete(&second).with_cookies_from(&login).await.assert_forbidden();
 
-    app.get("/api/roles")
-        .with_cookies_from(&login)
-        .await
-        .assert_forbidden()
-        .assert_authenticated_as(&actor);
+    let denied = app.get("/api/roles").with_cookies_from(&login).await;
+    denied.assert_forbidden();
+    actor.assert_authenticated(&denied);
 
     app.assert_database_empty("user_roles").await;
 
@@ -64,22 +60,22 @@ async fn self_revocation_updates_the_existing_session(app: Application) -> larav
 #[laravel::test]
 async fn revocation_preserves_a_pending_invitation(app: Application) -> laravel::Result<()> {
     let inviter = inviter().await?;
-    let actor = User::factory().create().await?;
+    let actor = Account::verified().create().await?;
 
     assign_role(&actor, "curators", &[ManageRoles::PERMISSION]).await?;
 
     let email = "pending@example.test";
 
     app.post("/api/invitations")
-        .acting_as(&inviter)
+        .with_cookies_from(&inviter.sign_in(&app).await?)
         .json(json!({"name":"Recipient", "email":email}))
         .await
         .assert_created();
 
-    let pending = User::query().filter(User::email.eq(email)).first_or_fail().await?;
+    let pending = Account::by_email(email).await?;
 
     app.delete(format!("/api/users/{}/roles/recruiters", pending.id))
-        .acting_as(&actor)
+        .with_cookies_from(&actor.sign_in(&app).await?)
         .await
         .assert_no_content();
 

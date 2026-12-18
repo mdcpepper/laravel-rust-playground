@@ -1,7 +1,8 @@
 //! Resending a private code for an existing reservation.
 
-use laravel::{db, mail, prelude::route, testing::prelude::*};
-use users::{User, UserFactory, http::handlers::sessions, invitations::deliver_pending};
+use crate::accounts::{self, Account};
+use laravel::{db, mail, testing::prelude::*};
+use users::invitations::deliver_pending;
 
 use super::{EMAIL, accept, invitation_app, invite_as, invite_fixtures, role_invitations};
 
@@ -9,29 +10,24 @@ use super::{EMAIL, accept, invitation_app, invite_as, invite_fixtures, role_invi
 #[laravel::test(app = invitation_app)]
 async fn resend_rotates_the_code_and_preserves_the_inviters_session(app: Application) -> laravel::Result<()> {
     let inviter = invite_fixtures::inviter().await?;
+    let login = inviter.sign_in(&app).await?;
 
-    let old = invite_as(&app, &inviter).await?;
+    let old = invite_as(&app, &login).await?;
 
-    let pending = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?;
+    let pending = Account::by_email(EMAIL).await?;
 
     let path = format!("/api/invitations/{}/resend", pending.id);
 
     let mailbox = mail::fake();
 
-    let login = app
-        .post(route!(sessions::store)?)
-        .json(json!({"email":inviter.email,"password":UserFactory::PASSWORD}))
-        .await;
-
-    login.assert_authenticated_as(&inviter);
-
     let response = app.post(&path).with_cookies_from(&login).await;
-    response.assert_status(202).assert_authenticated_as(&inviter);
+    response.assert_status(202);
+    inviter.assert_authenticated(&response);
     assert!(response.text().is_empty());
 
     mailbox.assert_nothing_sent();
 
-    accept(&app, &old, UserFactory::PASSWORD)
+    accept(&app, &old, accounts::PASSWORD)
         .await
         .assert_unprocessable()
         .assert_invalid(&["token"]);
@@ -46,12 +42,12 @@ async fn resend_rotates_the_code_and_preserves_the_inviters_session(app: Applica
 
     let new = message.text().unwrap().lines().last().unwrap();
 
-    accept(&app, new, UserFactory::PASSWORD).await.assert_no_content();
+    accept(&app, new, accounts::PASSWORD).await.assert_no_content();
 
     app.assert_database_has("users", json!({"id":pending.id,"email":EMAIL}))
         .await;
 
-    app.post(path).acting_as(&inviter).await.assert_not_found();
+    app.post(path).with_cookies_from(&login).await.assert_not_found();
 
     Ok(())
 }
@@ -64,15 +60,17 @@ async fn resend_one_second_before_expiry_keeps_the_deadline(app: Application) ->
     let expires = laravel::now().plus(48.hours()).timestamp();
 
     let inviter = invite_fixtures::inviter().await?;
+    let login = inviter.sign_in(&app).await?;
 
-    invite_as(&app, &inviter).await?;
+    invite_as(&app, &login).await?;
 
-    let pending = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?;
+    let pending = Account::by_email(EMAIL).await?;
 
     let path = format!("/api/invitations/{}/resend", pending.id);
 
     app.travel_to(expires.checked_sub(1.seconds())?);
-    app.post(&path).acting_as(&inviter).await.assert_status(202);
+    let login = inviter.sign_in(&app).await?;
+    app.post(&path).with_cookies_from(&login).await.assert_status(202);
 
     let mailbox = mail::fake();
 
@@ -91,19 +89,19 @@ async fn resend_one_second_before_expiry_keeps_the_deadline(app: Application) ->
 
     app.travel_to(expires);
 
-    accept(&app, code, UserFactory::PASSWORD)
+    accept(&app, code, accounts::PASSWORD)
         .await
         .assert_unprocessable()
         .assert_invalid(&["token"]);
 
-    app.post(&path).acting_as(&inviter).await.assert_not_found();
+    app.post(&path).with_cookies_from(&login).await.assert_not_found();
 
     app.post("/api/register")
-        .json(json!({"name":"New registrant","email":EMAIL,"password":UserFactory::PASSWORD}))
+        .json(json!({"name":"New registrant","email":EMAIL,"password":accounts::PASSWORD}))
         .await
         .assert_status(201);
 
-    app.assert_model_missing(&pending).await;
+    app.assert_database_missing("users", json!({ "id": pending.id })).await;
 
     Ok(())
 }
@@ -112,14 +110,15 @@ async fn resend_one_second_before_expiry_keeps_the_deadline(app: Application) ->
 #[laravel::test(app = invitation_app)]
 async fn resend_checks_authority_before_fields(app: Application) -> laravel::Result<()> {
     let owner = invite_fixtures::inviter().await?;
+    let login = owner.sign_in(&app).await?;
 
-    let old = invite_as(&app, &owner).await?;
+    let old = invite_as(&app, &login).await?;
 
-    let id = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?.id;
+    let id = Account::by_email(EMAIL).await?.id;
 
     let path = format!("/api/invitations/{id}/resend");
 
-    let other = User::factory().create().await?;
+    let other = Account::verified().create().await?;
 
     invite_fixtures::assign_role(
         &other,
@@ -131,34 +130,37 @@ async fn resend_checks_authority_before_fields(app: Application) -> laravel::Res
     app.post(&path).await.assert_unauthorized();
 
     app.post(&path)
-        .acting_as(&owner)
+        .with_cookies_from(&login)
         .header("sec-fetch-site", "cross-site")
         .await
         .assert_status(403)
         .assert_header("X-CSRF-Error", "token-mismatch");
 
+    let other_login = other.sign_in(&app).await?;
     for field in ["email", "inviter_id", "roles", "expires_at"] {
         app.post(&path)
-            .acting_as(&owner)
+            .with_cookies_from(&login)
             .json(json!({field:"override"}))
             .await
             .assert_unprocessable();
 
-        app.post(&path)
-            .acting_as(&other)
+        let denied = app
+            .post(&path)
+            .with_cookies_from(&other_login)
             .json(json!({field:"override"}))
-            .await
-            .assert_forbidden();
+            .await;
+        denied.assert_forbidden();
+        other.assert_authenticated(&denied);
     }
 
     app.post(format!("{path}?email=other"))
-        .acting_as(&owner)
+        .with_cookies_from(&login)
         .await
         .assert_unprocessable();
 
     for target in [owner.id, laravel::str::ulid()] {
         app.post(format!("/api/invitations/{target}/resend"))
-            .acting_as(&owner)
+            .with_cookies_from(&login)
             .await
             .assert_not_found();
     }
@@ -168,17 +170,19 @@ async fn resend_checks_authority_before_fields(app: Application) -> laravel::Res
         .delete()
         .await?;
 
-    app.post(&path)
-        .acting_as(&owner)
+    let revoked = app
+        .post(&path)
+        .with_cookies_from(&login)
         .json(json!({"roles":[]}))
-        .await
-        .assert_forbidden();
+        .await;
+    revoked.assert_forbidden();
+    owner.assert_authenticated(&revoked);
 
     app.assert_database_empty("invitation_resend_limits").await;
 
     invite_fixtures::assign_role(&owner, "recovered", &[users::InviteUsers::PERMISSION]).await?;
 
-    accept(&app, &old, UserFactory::PASSWORD).await.assert_no_content();
+    accept(&app, &old, accounts::PASSWORD).await.assert_no_content();
 
     Ok(())
 }
@@ -187,9 +191,10 @@ async fn resend_checks_authority_before_fields(app: Application) -> laravel::Res
 #[laravel::test(app = invitation_app)]
 async fn resend_rechecks_staged_roles_without_refreshing_the_approval(app: Application) -> laravel::Result<()> {
     let owner = role_invitations::sponsor().await?;
-    let old = super::invite_with_roles(&app, &owner, &["alpha", "extra"]).await?;
+    let login = owner.sign_in(&app).await?;
+    let old = super::invite_with_roles(&app, &login, &["alpha", "extra"]).await?;
 
-    let id = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?.id;
+    let id = Account::by_email(EMAIL).await?.id;
     let path = format!("/api/invitations/{id}/resend");
 
     db::query!("DELETE FROM role_grant_rules WHERE source='sponsors' AND target='extra'")
@@ -197,7 +202,7 @@ async fn resend_rechecks_staged_roles_without_refreshing_the_approval(app: Appli
         .await?;
 
     app.post(&path)
-        .acting_as(&owner)
+        .with_cookies_from(&login)
         .json(json!({"email":EMAIL}))
         .await
         .assert_forbidden();
@@ -206,7 +211,7 @@ async fn resend_rechecks_staged_roles_without_refreshing_the_approval(app: Appli
 
     db::query!("INSERT INTO role_grant_rules VALUES ('substitute','extra'); INSERT INTO role_permissions VALUES ('gamma','roles.manage')").unprepared().await?;
 
-    app.post(&path).acting_as(&owner).await.assert_status(409);
+    app.post(&path).with_cookies_from(&login).await.assert_status(409);
 
     let original_code_is_current = db::default_connection()?
         .query(include_str!("../queries/invitation_code_matches.sql"))
@@ -221,7 +226,7 @@ async fn resend_rechecks_staged_roles_without_refreshing_the_approval(app: Appli
         .unprepared()
         .await?;
 
-    app.post(&path).acting_as(&owner).await.assert_status(202);
+    app.post(&path).with_cookies_from(&login).await.assert_status(202);
 
     app.assert_database_missing("user_roles", json!({"user_id":id})).await;
 
@@ -233,7 +238,7 @@ async fn resend_rechecks_staged_roles_without_refreshing_the_approval(app: Appli
 
     let code = messages.first().unwrap().text().unwrap().lines().last().unwrap();
 
-    accept(&app, &old, UserFactory::PASSWORD)
+    accept(&app, &old, accounts::PASSWORD)
         .await
         .assert_unprocessable()
         .assert_invalid(&["token"]);
@@ -242,7 +247,7 @@ async fn resend_rechecks_staged_roles_without_refreshing_the_approval(app: Appli
         .unprepared()
         .await?;
 
-    accept(&app, code, UserFactory::PASSWORD)
+    accept(&app, code, accounts::PASSWORD)
         .await
         .assert_unprocessable()
         .assert_invalid(&["token"]);
@@ -253,7 +258,7 @@ async fn resend_rechecks_staged_roles_without_refreshing_the_approval(app: Appli
     .unprepared()
     .await?;
 
-    accept(&app, code, UserFactory::PASSWORD).await.assert_no_content();
+    accept(&app, code, accounts::PASSWORD).await.assert_no_content();
 
     let assigned = db::table("user_roles")
         .filter(db::col("user_id").eq(id))
@@ -270,17 +275,18 @@ async fn resend_rechecks_staged_roles_without_refreshing_the_approval(app: Appli
 #[laravel::test(app = invitation_app)]
 async fn a_missing_requested_role_conflicts_on_resend(app: Application) -> laravel::Result<()> {
     let owner = role_invitations::sponsor().await?;
+    let login = owner.sign_in(&app).await?;
 
-    super::invite_with_roles(&app, &owner, &["extra"]).await?;
+    super::invite_with_roles(&app, &login, &["extra"]).await?;
 
-    let id = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?.id;
+    let id = Account::by_email(EMAIL).await?.id;
 
     db::query!("DELETE FROM role_grant_rules WHERE target='extra'; DELETE FROM roles WHERE key='extra'")
         .unprepared()
         .await?;
 
     app.post(format!("/api/invitations/{id}/resend"))
-        .acting_as(&owner)
+        .with_cookies_from(&login)
         .await
         .assert_status(409);
 
@@ -295,15 +301,17 @@ async fn resend_allowance_follows_the_normalized_email(app: Application) -> lara
     app.freeze_second();
 
     let first = invite_fixtures::inviter().await?;
-    let second = User::factory().create().await?;
+    let second = Account::verified().create().await?;
 
     invite_fixtures::assign_role(&second, "senders", &[users::InviteUsers::PERMISSION]).await?;
 
+    let first_login = first.sign_in(&app).await?;
+    let second_login = second.sign_in(&app).await?;
     let issue = |email: &str| json!({"name":"Recipient", "email":email});
 
     let issued = app
         .post("/api/invitations")
-        .acting_as(&first)
+        .with_cookies_from(&first_login)
         .json(issue("Straße@example.test"))
         .await;
 
@@ -312,20 +320,23 @@ async fn resend_allowance_follows_the_normalized_email(app: Application) -> lara
     let path = format!("/api/invitations/{}", issued.json()["id"].as_str().unwrap());
 
     app.post(format!("{path}/resend"))
-        .acting_as(&first)
+        .with_cookies_from(&first_login)
         .await
         .assert_status(202);
 
-    app.delete(&path).acting_as(&first).await.assert_no_content();
+    app.delete(&path)
+        .with_cookies_from(&first_login)
+        .await
+        .assert_no_content();
 
     app.post(format!("{path}/resend"))
-        .acting_as(&first)
+        .with_cookies_from(&first_login)
         .await
         .assert_not_found();
 
     let fresh = app
         .post("/api/invitations")
-        .acting_as(&second)
+        .with_cookies_from(&second_login)
         .json(issue(" STRASSE@example.test "))
         .await;
 
@@ -339,7 +350,7 @@ async fn resend_allowance_follows_the_normalized_email(app: Application) -> lara
     app.travel(61.seconds());
 
     app.post(&resend)
-        .acting_as(&second)
+        .with_cookies_from(&second_login)
         .await
         .assert_status(429)
         .assert_header("retry-after", "60");
@@ -353,7 +364,10 @@ async fn resend_allowance_follows_the_normalized_email(app: Application) -> lara
         .unprepared()
         .await?;
 
-    app.post(&resend).acting_as(&second).await.assert_status(202);
+    app.post(&resend)
+        .with_cookies_from(&second_login)
+        .await
+        .assert_status(202);
 
     Ok(())
 }
@@ -362,10 +376,11 @@ async fn resend_allowance_follows_the_normalized_email(app: Application) -> lara
 #[laravel::test(app = invitation_app)]
 async fn resend_rolls_back_delivery_and_allowance_together(app: Application) -> laravel::Result<()> {
     let owner = invite_fixtures::inviter().await?;
+    let login = owner.sign_in(&app).await?;
 
     let issued = app
         .post("/api/invitations")
-        .acting_as(&owner)
+        .with_cookies_from(&login)
         .json(json!({"email":EMAIL,"name":"Invitee"}))
         .await;
 
@@ -378,7 +393,10 @@ async fn resend_rolls_back_delivery_and_allowance_together(app: Application) -> 
     db::query!("CREATE FUNCTION fail_resend() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'simulated resend failure'; END $$;
                 CREATE TRIGGER reject_rotation AFTER UPDATE ON invitations FOR EACH ROW EXECUTE FUNCTION fail_resend()").unprepared().await?;
 
-    app.post(&path).acting_as(&owner).await.assert_internal_server_error();
+    app.post(&path)
+        .with_cookies_from(&login)
+        .await
+        .assert_internal_server_error();
 
     app.assert_database_empty("invitation_resend_limits").await;
 
@@ -391,7 +409,7 @@ async fn resend_rolls_back_delivery_and_allowance_together(app: Application) -> 
         .unprepared()
         .await?;
 
-    app.post(path).acting_as(&owner).await.assert_status(202);
+    app.post(path).with_cookies_from(&login).await.assert_status(202);
 
     Ok(())
 }
@@ -402,10 +420,11 @@ async fn concurrent_resends_share_one_window_starting_at_rotation(fixture: Appli
     fixture.freeze_second();
 
     let owner = invite_fixtures::inviter().await?;
+    let fixture_login = owner.sign_in(&fixture).await?;
 
-    invite_as(&fixture, &owner).await?;
+    invite_as(&fixture, &fixture_login).await?;
 
-    let id = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?.id;
+    let id = Account::by_email(EMAIL).await?.id;
     let path = format!("/api/invitations/{id}/resend");
 
     let now = laravel::now().timestamp();
@@ -416,22 +435,26 @@ async fn concurrent_resends_share_one_window_starting_at_rotation(fixture: Appli
     app.scope(async || {
         let pool = sqlx::PgPool::connect(&crate::postgres::database_url().await?).await?;
 
+        let first_login = owner.sign_in(&app).await?;
+        let second_login = owner.sign_in(&app).await?;
         let mut barrier = pool.begin().await?;
 
         sqlx::query("LOCK TABLE invitation_resend_limits IN SHARE MODE")
             .execute(&mut *barrier)
             .await?;
 
-        let resend = || async { app.post(&path).acting_as(&owner).await };
+        let (first, second, released) = tokio::join!(
+            app.post(&path).with_cookies_from(&first_login),
+            app.post(&path).with_cookies_from(&second_login),
+            async {
+                super::wait_for_blocked_sessions(&pool, 2).await?;
 
-        let (first, second, released) = tokio::join!(resend(), resend(), async {
-            super::wait_for_blocked_sessions(&pool, 2).await?;
+                // Cross a whole database-clock second while both requests are waiting.
+                tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
 
-            // Cross a whole database-clock second while both requests are waiting.
-            tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
-
-            Ok::<_, laravel::Error>(barrier.commit().await?)
-        });
+                Ok::<_, laravel::Error>(barrier.commit().await?)
+            }
+        );
 
         released?;
 
@@ -453,26 +476,28 @@ async fn concurrent_resends_share_one_window_starting_at_rotation(fixture: Appli
 #[laravel::test(app = invitation_app)]
 async fn resend_races_acceptance_of_the_original_code(fixture: Application) -> laravel::Result<()> {
     let owner = invite_fixtures::inviter().await?;
+    let fixture_login = owner.sign_in(&fixture).await?;
 
-    let code = invite_as(&fixture, &owner).await?;
+    let code = invite_as(&fixture, &fixture_login).await?;
 
-    let id = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?.id;
+    let id = Account::by_email(EMAIL).await?.id;
 
     let path = format!("/api/invitations/{id}/resend");
 
     let app = super::app_with_committed_invitation().await?;
 
     app.scope(async || {
+        let login = owner.sign_in(&app).await?;
         let (resend, accepted) = super::race_on_pending_account(
-            async { app.post(&path).acting_as(&owner).await },
-            accept(&app, &code, UserFactory::PASSWORD),
+            async { app.post(&path).with_cookies_from(&login).await },
+            accept(&app, &code, accounts::PASSWORD),
         )
         .await?;
 
         if accepted.status().as_u16() == 204 {
             resend.assert_not_found();
             app.assert_database_empty("invitations").await;
-            app.post(&path).acting_as(&owner).await.assert_not_found();
+            app.post(&path).with_cookies_from(&login).await.assert_not_found();
         } else {
             accepted.assert_unprocessable().assert_invalid(&["token"]);
             resend.assert_status(202);
@@ -488,10 +513,11 @@ async fn resend_races_acceptance_of_the_original_code(fixture: Application) -> l
 #[laravel::test(app = invitation_app)]
 async fn resend_races_cancellation(fixture: Application) -> laravel::Result<()> {
     let owner = invite_fixtures::inviter().await?;
+    let fixture_login = owner.sign_in(&fixture).await?;
 
-    invite_as(&fixture, &owner).await?;
+    invite_as(&fixture, &fixture_login).await?;
 
-    let pending = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?;
+    let pending = Account::by_email(EMAIL).await?;
 
     let path = format!("/api/invitations/{}", pending.id);
     let resend = format!("{path}/resend");
@@ -499,9 +525,11 @@ async fn resend_races_cancellation(fixture: Application) -> laravel::Result<()> 
     let app = super::app_with_committed_invitation().await?;
 
     app.scope(async || {
+        let login = owner.sign_in(&app).await?;
+        let cancellation_login = owner.sign_in(&app).await?;
         let (rotated, cancelled) =
-            super::race_on_pending_account(async { app.post(&resend).acting_as(&owner).await }, async {
-                app.delete(&path).acting_as(&owner).await
+            super::race_on_pending_account(async { app.post(&resend).with_cookies_from(&login).await }, async {
+                app.delete(&path).with_cookies_from(&cancellation_login).await
             })
             .await?;
 
@@ -509,9 +537,9 @@ async fn resend_races_cancellation(fixture: Application) -> laravel::Result<()> 
 
         assert!(matches!(rotated.status().as_u16(), 202 | 404));
 
-        app.assert_model_missing(&pending).await;
+        app.assert_database_missing("users", json!({ "id": pending.id })).await;
         app.assert_database_empty("invitations").await;
-        app.post(&resend).acting_as(&owner).await.assert_not_found();
+        app.post(&resend).with_cookies_from(&login).await.assert_not_found();
 
         Ok(())
     })

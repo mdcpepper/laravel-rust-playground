@@ -21,8 +21,8 @@
 //!
 //! Users integration tests use these fixtures for account state and pass session
 //! cookies to the authenticated actor route when composing actions.
-//! The application still uses its existing setup for other
-//! registration cases, sessions, passwords, tokens, seeders, roles and invitations (09).
+//! Application tests assign roles explicitly and use the same host for each
+//! session and the authenticated requests that follow it.
 
 use laravel::{
     auth::Authenticatable,

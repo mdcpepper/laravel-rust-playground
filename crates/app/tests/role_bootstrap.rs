@@ -1,10 +1,11 @@
 //! Trusted console access to bootstrap and recover role management.
 
+#[path = "../../../tests/support/accounts.rs"]
+pub mod accounts;
+
+use accounts::Account;
 use laravel::{db, prelude::route, str::ulid, testing::prelude::*};
-use users::{
-    User, UserFactory,
-    http::handlers::{Users, sessions},
-};
+use users::http::handlers::Users;
 
 #[path = "support/inviters.rs"]
 mod invite_fixtures;
@@ -22,20 +23,17 @@ async fn bootstrap_gives_a_roleless_registrant_only_management(app: Application)
     app.assert_database_empty("roles").await;
     app.assert_database_empty("users").await;
 
-    let credentials = json!({"email":"reader@example.test", "password":UserFactory::PASSWORD});
-
     app.post("/api/register")
-        .json(json!({"name":"Reader", "email":"reader@example.test", "password":UserFactory::PASSWORD}))
+        .json(json!({"name":"Reader", "email":"reader@example.test", "password":accounts::PASSWORD}))
         .await
         .assert_status(201);
 
-    let reader = User::query().first_or_fail().await?;
+    let reader = Account::by_email("reader@example.test").await?;
     assert!(reader.email_verified_at.is_none());
 
     app.assert_database_empty("user_roles").await;
 
-    let session = app.post(route!(sessions::store)?).json(credentials).await;
-    session.assert_authenticated_as(&reader);
+    let session = reader.sign_in(&app).await?;
 
     app.get("/api/roles")
         .with_cookies_from(&session)
@@ -75,7 +73,7 @@ async fn bootstrap_gives_a_roleless_registrant_only_management(app: Application)
         .await
         .assert_forbidden();
 
-    let other = User::factory().create().await?;
+    let other = Account::verified().create().await?;
 
     app.post(format!("/api/users/{}/roles", other.id))
         .with_cookies_from(&session)
@@ -92,7 +90,7 @@ async fn bootstrap_gives_a_roleless_registrant_only_management(app: Application)
 /// An overflowing ULID must never resolve to a different, valid account.
 #[laravel::test]
 async fn bootstrap_rejects_malformed_account_ids(app: Application) -> laravel::Result<()> {
-    let reader = User::factory().create().await?;
+    let reader = Account::verified().create().await?;
 
     let mut overflow = reader.id.to_string();
 
@@ -114,7 +112,7 @@ async fn bootstrap_rejects_malformed_account_ids(app: Application) -> laravel::R
 /// An account that removes its own `roles.manage` permission can recover access through bootstrap.
 #[laravel::test]
 async fn recovery_preserves_the_original_role_and_assignment(app: Application) -> laravel::Result<()> {
-    let user = User::factory().create().await?;
+    let user = Account::verified().create().await?;
 
     let id = user.id.to_string();
 
@@ -122,28 +120,35 @@ async fn recovery_preserves_the_original_role_and_assignment(app: Application) -
         .await
         .assert_successful();
 
+    let login = user.sign_in(&app).await?;
     app.patch("/api/roles/original")
-        .acting_as(&user)
+        .with_cookies_from(&login)
         .json(json!({"permissions":["users.invite", "users.list", "roles.grant"]}))
         .await
         .assert_ok();
 
-    app.get(route!(Users::index)?).acting_as(&user).await.assert_ok();
-    app.get("/api/permissions").acting_as(&user).await.assert_forbidden();
+    app.get(route!(Users::index)?)
+        .with_cookies_from(&login)
+        .await
+        .assert_ok();
+    app.get("/api/permissions")
+        .with_cookies_from(&login)
+        .await
+        .assert_forbidden();
 
     app.command_args(["roles:bootstrap", &id, "original", "Hijacked"])
         .await
         .assert_failed()
         .assert_error_output_contains("already in use");
 
-    app.get("/api/roles").acting_as(&user).await.assert_forbidden();
+    app.get("/api/roles").with_cookies_from(&login).await.assert_forbidden();
 
     app.command_args(["roles:bootstrap", &id, "recovered", "New editors"])
         .await
         .assert_successful();
 
     app.get("/api/roles")
-        .acting_as(&user)
+        .with_cookies_from(&login)
         .await
         .assert_ok()
         .assert_exact_json(json!([
@@ -166,15 +171,12 @@ async fn bootstrap_rejects_pending_and_missing_accounts(app: Application) -> lar
     let inviter = invite_fixtures::inviter().await?;
 
     app.post("/api/invitations")
-        .acting_as(&inviter)
+        .with_cookies_from(&inviter.sign_in(&app).await?)
         .json(json!({"name":"Pending", "email":"pending@example.test"}))
         .await
         .assert_status(201);
 
-    let pending = User::query()
-        .filter(User::email.eq("pending@example.test"))
-        .first_or_fail()
-        .await?;
+    let pending = Account::by_email("pending@example.test").await?;
 
     for (id, reason) in [(pending.id, "pending invitation"), (ulid(), "does not exist")] {
         app.command_args(["roles:bootstrap", &id.to_string(), "editors", "Editors"])
@@ -196,7 +198,7 @@ async fn bootstrap_rejects_pending_and_missing_accounts(app: Application) -> lar
 /// The console applies the role editor's key and display name rules.
 #[laravel::test]
 async fn invalid_bootstrap_definitions_leave_the_catalog_empty(app: Application) -> laravel::Result<()> {
-    let id = User::factory().create().await?.id.to_string();
+    let id = Account::verified().create().await?.id.to_string();
 
     for (key, name, reason) in [
         ("bad/key", "Editors", "ASCII"),
@@ -218,7 +220,7 @@ async fn invalid_bootstrap_definitions_leave_the_catalog_empty(app: Application)
 /// A failure of the final write rolls back both the role and the management permission.
 #[laravel::test]
 async fn a_failed_assignment_rolls_back_bootstrap(app: Application) -> laravel::Result<()> {
-    let id = User::factory().create().await?.id.to_string();
+    let id = Account::verified().create().await?.id.to_string();
 
     db::query!("ALTER TABLE user_roles ADD CONSTRAINT reject_assignment CHECK (false)")
         .unprepared()
@@ -239,8 +241,8 @@ async fn a_failed_assignment_rolls_back_bootstrap(app: Application) -> laravel::
 /// Both commands wait on their accounts. Only the winner of the key collision gains the role.
 #[laravel::test]
 async fn concurrent_bootstraps_cannot_share_a_new_role(_fixture: Application) -> laravel::Result<()> {
-    let first = User::factory().create().await?.id.to_string();
-    let second = User::factory().create().await?.id.to_string();
+    let first = Account::verified().create().await?.id.to_string();
+    let second = Account::verified().create().await?.id.to_string();
 
     let app = app::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))

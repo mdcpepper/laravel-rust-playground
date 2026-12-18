@@ -5,10 +5,7 @@ pub mod accounts;
 
 use accounts::Account;
 use laravel::{db, mail, prelude::*, testing::prelude::*};
-use users::{
-    User, UserFactory,
-    http::handlers::{Users, sessions},
-};
+use users::http::handlers::{Users, sessions};
 
 #[path = "support/sessions.rs"]
 mod session_fixtures;
@@ -29,7 +26,7 @@ async fn a_guest_registers_one_unverified_roleless_account(app: Application) -> 
 
     response.assert_status(201).assert_guest();
 
-    let user = User::query().first_or_fail().await?;
+    let user = Account::by_email("Reader@example.test").await?;
 
     response.assert_exact_json(json!({
         "id": user.id, "name": "Reader", "email": "Reader@example.test", "roles": []
@@ -55,7 +52,8 @@ async fn a_guest_registers_one_unverified_roleless_account(app: Application) -> 
         .json(json!({ "email": "Reader@example.test", "password": password }))
         .await;
 
-    session.assert_no_content().assert_authenticated_as(&user);
+    session.assert_no_content();
+    user.assert_authenticated(&session);
 
     app.get(route!(Users::index)?)
         .with_cookies_from(&session)
@@ -116,7 +114,7 @@ async fn registration_rejects_unknown_fields(app: Application) {
         ("nickname", json!(null)),
     ] {
         app.post("/api/register")
-            .json(json!({ "name": "Reader", "email": "reader@example.test", "password": UserFactory::PASSWORD, (key): value }))
+            .json(json!({ "name": "Reader", "email": "reader@example.test", "password": accounts::PASSWORD, (key): value }))
             .await
             .assert_unprocessable()
             .assert_invalid(&[key]);
@@ -132,11 +130,11 @@ async fn invalid_registration_details_create_no_account(app: Application) {
     let cases = [
         (json!({}), vec!["name", "email", "password"]),
         (
-            json!({ "name": "   ", "email": "not-an-email", "password": UserFactory::PASSWORD }),
+            json!({ "name": "   ", "email": "not-an-email", "password": accounts::PASSWORD }),
             vec!["name", "email"],
         ),
         (
-            json!({ "name": "界".repeat(256), "email": long_email(64), "password": UserFactory::PASSWORD }),
+            json!({ "name": "界".repeat(256), "email": long_email(64), "password": accounts::PASSWORD }),
             vec!["name", "email"],
         ),
         (
@@ -184,7 +182,7 @@ async fn registration_accepts_the_name_and_email_length_limits(app: Application)
 /// A conflicting registration cannot change the existing account's credentials or assignments.
 #[laravel::test(app = session_app)]
 async fn an_equivalent_email_preserves_the_existing_account(app: Application) -> laravel::Result<()> {
-    let user = User::factory().create().email("Reader@example.test").await?;
+    let user = Account::verified().email("Reader@example.test").create().await?;
 
     db::table("roles")
         .insert(db::values! { key: "auditors", name: "auditors" })
@@ -205,11 +203,7 @@ async fn an_equivalent_email_preserves_the_existing_account(app: Application) ->
     app.assert_database_has("user_roles", json!({ "user_id": user.id, "role": "auditors" }))
         .await;
 
-    app.post(route!(sessions::store)?)
-        .json(json!({ "email": user.email, "password": UserFactory::PASSWORD }))
-        .await
-        .assert_no_content()
-        .assert_authenticated_as(&user);
+    user.sign_in(&app).await?;
 
     Ok(())
 }
@@ -219,7 +213,7 @@ async fn an_equivalent_email_preserves_the_existing_account(app: Application) ->
 async fn registration_limits_attempts_for_a_full_hour_per_ip(app: Application) {
     app.freeze_time();
 
-    let body = json!({ "name": "Reader", "email": "reader@example.test", "password": UserFactory::PASSWORD });
+    let body = json!({ "name": "Reader", "email": "reader@example.test", "password": accounts::PASSWORD });
 
     app.post("/api/register").json(body).await.assert_status(201);
 
@@ -229,7 +223,7 @@ async fn registration_limits_attempts_for_a_full_hour_per_ip(app: Application) {
 
     app.travel(30.minutes());
 
-    let other = json!({ "name": "Other", "email": "other@example.test", "password": UserFactory::PASSWORD });
+    let other = json!({ "name": "Other", "email": "other@example.test", "password": accounts::PASSWORD });
 
     app.post("/api/register")
         .json(&other)

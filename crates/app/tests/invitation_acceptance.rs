@@ -1,20 +1,23 @@
 //! Guest acceptance of account invitations sent by email.
 
+#[path = "../../../tests/support/accounts.rs"]
+pub mod accounts;
+
 #[path = "invitation_acceptance/roles.rs"]
 mod role_invitations;
 
 #[path = "invitation_acceptance/resends.rs"]
 mod resends;
 
+use accounts::Account;
 use laravel::{
     db, mail,
-    model::update,
     prelude::route,
     testing::{TestResponse, prelude::*},
 };
 use sqlx::{PgPool, Postgres};
 use users::{
-    AcceptInvitationAction, AccountPassword, RegisterUserAction, User, UserFactory,
+    AcceptInvitationAction, AccountPassword, RegisterUserAction,
     http::handlers::{Users, sessions},
     invitations::deliver_pending,
 };
@@ -50,22 +53,47 @@ fn invitation_app() -> Application {
         .create()
 }
 
-/// Issues an account invitation and reads the code delivered to its recipient.
+/// Signs in a fresh inviter and reads the code sent to the recipient.
+///
+/// # Errors
+///
+/// Returns a fixture, sign-in or delivery error.
+///
+/// # Panics
+///
+/// Panics if sign-in or invitation creation fails an assertion, or the email has no code.
 async fn invite(app: &Application) -> laravel::Result<String> {
-    invite_as(app, &invite_fixtures::inviter().await?).await
+    let login = invite_fixtures::inviter().await?.sign_in(app).await?;
+    invite_as(app, &login).await
 }
 
-/// Issues an invitation using a specific inviter.
-async fn invite_as(app: &Application, inviter: &User) -> laravel::Result<String> {
-    invite_with_roles(app, inviter, &[]).await
+/// Issues a roleless invitation with the given session.
+///
+/// # Errors
+///
+/// Returns a delivery error or timeout.
+///
+/// # Panics
+///
+/// Panics if the server rejects the invitation or the recipient gets no code.
+async fn invite_as(app: &Application, login: &TestResponse) -> laravel::Result<String> {
+    invite_with_roles(app, login, &[]).await
 }
 
 /// Issues the selected roles and returns the code from the private delivery.
-async fn invite_with_roles(app: &Application, inviter: &User, roles: &[&str]) -> laravel::Result<String> {
+///
+/// # Errors
+///
+/// Returns a delivery error or timeout.
+///
+/// # Panics
+///
+/// Panics if the server rejects the invitation or the recipient gets no code.
+async fn invite_with_roles(app: &Application, login: &TestResponse, roles: &[&str]) -> laravel::Result<String> {
     let mail = mail::fake();
 
     app.post("/api/invitations")
-        .acting_as(inviter)
+        .with_cookies_from(login)
         .json(json!({ "name": "Recipient", "email": EMAIL, "roles":roles }))
         .await
         .assert_status(201);
@@ -94,8 +122,8 @@ async fn registration_and_acceptance_roll_back_with_the_callers_transaction(app:
     let register = app.resolve::<RegisterUserAction>().await;
     let accept_invitation = app.resolve::<AcceptInvitationAction>().await;
 
-    let registration_password = AccountPassword::from(UserFactory::PASSWORD).hash().await?;
-    let invitee_password = AccountPassword::from(UserFactory::PASSWORD).hash().await?;
+    let registration_password = AccountPassword::from(accounts::PASSWORD).hash().await?;
+    let invitee_password = AccountPassword::from(accounts::PASSWORD).hash().await?;
 
     let mut tx = db::begin().await?;
 
@@ -118,7 +146,7 @@ async fn registration_and_acceptance_roll_back_with_the_callers_transaction(app:
     app.assert_database_has("users", json!({ "email": EMAIL, "invitation_accepted_at": null }))
         .await;
 
-    accept(&app, &code, UserFactory::PASSWORD).await.assert_no_content();
+    accept(&app, &code, accounts::PASSWORD).await.assert_no_content();
 
     Ok(())
 }
@@ -142,7 +170,7 @@ async fn a_guest_accepts_the_emailed_code_and_then_signs_in(app: Application) ->
         .await
         .assert_unauthorized();
 
-    let user = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?;
+    let user = Account::by_email(EMAIL).await?;
 
     assert!(user.email_verified_at.is_some());
     assert_eq!(user.invitation_accepted_at, Some(laravel::now().timestamp()));
@@ -158,7 +186,8 @@ async fn a_guest_accepts_the_emailed_code_and_then_signs_in(app: Application) ->
         .json(json!({ "email": EMAIL, "password": password }))
         .await;
 
-    login.assert_no_content().assert_authenticated_as(&user);
+    login.assert_no_content();
+    user.assert_authenticated(&login);
 
     app.get(route!(Users::index)?)
         .with_cookies_from(&login)
@@ -179,25 +208,21 @@ async fn a_guest_accepts_the_emailed_code_and_then_signs_in(app: Application) ->
 async fn a_signed_in_caller_cannot_accept_for_someone_else(app: Application) -> laravel::Result<()> {
     let code = invite(&app).await?;
 
-    let caller = User::factory().create().await?;
+    let caller = Account::verified().create().await?;
 
-    let login = app
-        .post(route!(sessions::store)?)
-        .json(json!({ "email": caller.email, "password": UserFactory::PASSWORD }))
-        .await;
+    let login = caller.sign_in(&app).await?;
 
-    login.assert_no_content();
-
-    for password in ["short", UserFactory::PASSWORD] {
-        app.post(ACCEPT)
+    for password in ["short", accounts::PASSWORD] {
+        let denied = app
+            .post(ACCEPT)
             .with_cookies_from(&login)
             .json(json!({ "token": code, "password": password }))
-            .await
-            .assert_forbidden()
-            .assert_authenticated_as(&caller);
+            .await;
+        denied.assert_forbidden();
+        caller.assert_authenticated(&denied);
     }
 
-    accept(&app, &code, UserFactory::PASSWORD).await.assert_no_content();
+    accept(&app, &code, accounts::PASSWORD).await.assert_no_content();
 
     Ok(())
 }
@@ -215,7 +240,7 @@ async fn throttling_preserves_the_invitation_for_a_retry(app: Application) -> la
 
     app.travel(30.seconds());
 
-    let body = json!({ "token": code, "password": UserFactory::PASSWORD });
+    let body = json!({ "token": code, "password": accounts::PASSWORD });
 
     app.post(ACCEPT)
         .json(&body)
@@ -246,7 +271,7 @@ async fn acceptance_reports_missing_and_unexpected_fields(app: Application) {
         .assert_invalid(&["token", "password"]);
 
     app.post(ACCEPT)
-        .json(json!({ "token": "unknown", "password": UserFactory::PASSWORD, "email": EMAIL }))
+        .json(json!({ "token": "unknown", "password": accounts::PASSWORD, "email": EMAIL }))
         .await
         .assert_unprocessable()
         .assert_invalid(&["email"]);
@@ -278,22 +303,22 @@ async fn expired_and_unknown_codes_leave_the_account_inactive(app: Application) 
 
     app.travel(48.hours());
 
-    let unknown = accept(&app, "unknown", UserFactory::PASSWORD).await;
+    let unknown = accept(&app, "unknown", accounts::PASSWORD).await;
 
     unknown.assert_unprocessable().assert_invalid(&["token"]);
 
-    accept(&app, &code, UserFactory::PASSWORD)
+    accept(&app, &code, accounts::PASSWORD)
         .await
         .assert_unprocessable()
         .assert_exact_json(unknown.json());
 
-    let user = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?;
+    let user = Account::by_email(EMAIL).await?;
 
     assert!(user.email_verified_at.is_none());
     assert!(user.invitation_accepted_at.is_none());
 
     app.post(route!(sessions::store)?)
-        .json(json!({ "email": EMAIL, "password": UserFactory::PASSWORD }))
+        .json(json!({ "email": EMAIL, "password": accounts::PASSWORD }))
         .await
         .assert_unprocessable()
         .assert_guest();
@@ -305,8 +330,9 @@ async fn expired_and_unknown_codes_leave_the_account_inactive(app: Application) 
 #[laravel::test(app = invitation_app)]
 async fn acceptance_requires_the_original_inviters_current_permission(app: Application) -> laravel::Result<()> {
     let inviter = invite_fixtures::inviter().await?;
-    let code = invite_as(&app, &inviter).await?;
-    let unknown = accept(&app, "unknown", UserFactory::PASSWORD).await;
+    let login = inviter.sign_in(&app).await?;
+    let code = invite_as(&app, &login).await?;
+    let unknown = accept(&app, "unknown", accounts::PASSWORD).await;
 
     unknown.assert_unprocessable().assert_invalid(&["token"]);
 
@@ -315,14 +341,14 @@ async fn acceptance_requires_the_original_inviters_current_permission(app: Appli
         .delete()
         .await?;
 
-    accept(&app, &code, UserFactory::PASSWORD)
+    accept(&app, &code, accounts::PASSWORD)
         .await
         .assert_unprocessable()
         .assert_exact_json(unknown.json());
 
-    inviter.delete().await?;
+    db::table("users").filter(db::col("id").eq(inviter.id)).delete().await?;
 
-    accept(&app, &code, UserFactory::PASSWORD)
+    accept(&app, &code, accounts::PASSWORD)
         .await
         .assert_unprocessable()
         .assert_exact_json(unknown.json());
@@ -346,21 +372,21 @@ async fn an_existing_account_cannot_be_activated_again(app: Application) -> lara
 
     let code = invite(&app).await?;
 
-    let mut recipient = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?;
+    let recipient = Account::by_email(EMAIL).await?;
 
     let accepted_at = laravel::now().timestamp();
 
-    update!(recipient {
-        invitation_accepted_at: accepted_at
-    })
-    .await?;
+    db::table("users")
+        .filter(db::col("id").eq(recipient.id))
+        .update(db::values! { invitation_accepted_at: accepted_at })
+        .await?;
 
-    accept(&app, &code, UserFactory::PASSWORD)
+    accept(&app, &code, accounts::PASSWORD)
         .await
         .assert_unprocessable()
         .assert_invalid(&["token"]);
 
-    let user = User::find_or_fail(recipient.id).await?;
+    let user = Account::by_id(recipient.id).await?;
 
     assert!(user.email_verified_at.is_none());
     assert_eq!(user.invitation_accepted_at, Some(accepted_at));
@@ -376,14 +402,14 @@ async fn an_existing_account_cannot_be_activated_again(app: Application) -> lara
 async fn the_code_requires_both_the_original_account_and_its_email(app: Application) -> laravel::Result<()> {
     let code = invite(&app).await?;
 
-    let mut recipient = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?;
+    let recipient = Account::by_email(EMAIL).await?;
 
-    update!(recipient {
-        email: "changed@example.test"
-    })
-    .await?;
+    db::table("users")
+        .filter(db::col("id").eq(recipient.id))
+        .update(db::values! { email: "changed@example.test" })
+        .await?;
 
-    let other = User::factory().unverified().create().email(EMAIL).await?;
+    let other = Account::unverified().email(EMAIL).create().await?;
 
     accept(&app, &code, "replacement password")
         .await
@@ -391,7 +417,7 @@ async fn the_code_requires_both_the_original_account_and_its_email(app: Applicat
         .assert_invalid(&["token"]);
 
     for user in [recipient, other] {
-        let user = User::find_or_fail(user.id).await?;
+        let user = Account::by_id(user.id).await?;
 
         assert!(user.email_verified_at.is_none());
 
@@ -410,8 +436,7 @@ async fn the_code_requires_both_the_original_account_and_its_email(app: Applicat
 /// Two HTTP requests waiting on the same pending account can activate its account only once.
 #[laravel::test(app = invitation_app)]
 async fn concurrent_acceptances_allow_only_the_winning_password(fixture: Application) -> laravel::Result<()> {
-    let inviter = role_invitations::sponsor().await?;
-    let code = invite_with_roles(&fixture, &inviter, &["alpha"]).await?;
+    let code = role_invitations::sponsored_invitation(&fixture, &["alpha"]).await?;
 
     let app = app_with_committed_invitation().await?;
 
@@ -447,13 +472,14 @@ async fn concurrent_acceptances_allow_only_the_winning_password(fixture: Applica
             .assert_unprocessable()
             .assert_guest();
 
-        let recipient = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?;
+        let recipient = Account::by_email(EMAIL).await?;
 
-        app.post(route!(sessions::store)?)
+        let login = app
+            .post(route!(sessions::store)?)
             .json(json!({ "email": EMAIL, "password": winner }))
-            .await
-            .assert_no_content()
-            .assert_authenticated_as(&recipient);
+            .await;
+        login.assert_no_content();
+        recipient.assert_authenticated(&login);
 
         assert_eq!(
             db::table("user_roles")
@@ -473,34 +499,36 @@ async fn concurrent_acceptances_allow_only_the_winning_password(fixture: Applica
 async fn cancellation_and_acceptance_have_one_winner(fixture: Application) -> laravel::Result<()> {
     let inviter = invite_fixtures::inviter().await?;
 
-    let code = invite_as(&fixture, &inviter).await?;
+    let fixture_login = inviter.sign_in(&fixture).await?;
+    let code = invite_as(&fixture, &fixture_login).await?;
 
-    let pending = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?;
+    let pending = Account::by_email(EMAIL).await?;
 
     let path = format!("/api/invitations/{}", pending.id);
 
     let app = app_with_committed_invitation().await?;
 
     app.scope(async || {
-        let (accepted, cancelled) = race_on_pending_account(accept(&app, &code, UserFactory::PASSWORD), async {
-            app.delete(&path).acting_as(&inviter).await
+        let login = inviter.sign_in(&app).await?;
+        let (accepted, cancelled) = race_on_pending_account(accept(&app, &code, accounts::PASSWORD), async {
+            app.delete(&path).with_cookies_from(&login).await
         })
         .await?;
 
         if accepted.status().as_u16() == 204 {
             cancelled.assert_not_found();
 
-            let recipient = User::find_or_fail(pending.id).await?;
+            let recipient = Account::by_id(pending.id).await?;
 
             assert!(recipient.invitation_accepted_at.is_some());
         } else {
             accepted.assert_unprocessable().assert_invalid(&["token"]);
             cancelled.assert_no_content();
-            app.assert_model_missing(&pending).await;
+            app.assert_database_missing("users", json!({ "id": pending.id })).await;
         }
 
         app.assert_database_empty("invitations").await;
-        app.delete(&path).acting_as(&inviter).await.assert_not_found();
+        app.delete(&path).with_cookies_from(&login).await.assert_not_found();
 
         Ok(())
     })
@@ -514,9 +542,10 @@ async fn competing_requests_at_expiry_leave_one_fresh_account(fixture: Applicati
 
     let inviter = invite_fixtures::inviter().await?;
 
-    let code = invite_as(&fixture, &inviter).await?;
+    let fixture_login = inviter.sign_in(&fixture).await?;
+    let code = invite_as(&fixture, &fixture_login).await?;
 
-    let pending = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?;
+    let pending = Account::by_email(EMAIL).await?;
 
     let expires_at = laravel::now().plus(48.hours()).timestamp();
 
@@ -525,23 +554,28 @@ async fn competing_requests_at_expiry_leave_one_fresh_account(fixture: Applicati
 
     app.scope(async || {
         let pool = sqlx::PgPool::connect(&crate::postgres::database_url().await?).await?;
+        let invite_login = inviter.sign_in(&app).await?;
+        let resend_login = inviter.sign_in(&app).await?;
         let lock = lock_row(&pool, LOCK_ACCOUNT).await?;
 
         let registration = app.post("/api/register").json(json!({
-            "name": "Registrant", "email": EMAIL, "password": UserFactory::PASSWORD
+            "name": "Registrant", "email": EMAIL, "password": accounts::PASSWORD
         }));
 
-        let invitation = app.post("/api/invitations").acting_as(&inviter).json(json!({
-            "name": "Replacement", "email": EMAIL.to_uppercase()
-        }));
+        let invitation = app
+            .post("/api/invitations")
+            .with_cookies_from(&invite_login)
+            .json(json!({
+                "name": "Replacement", "email": EMAIL.to_uppercase()
+            }));
 
         let (registered, invited, accepted, resent, released) = tokio::join!(
             async { registration.await },
             async { invitation.await },
-            accept(&app, &code, UserFactory::PASSWORD),
+            accept(&app, &code, accounts::PASSWORD),
             async {
                 app.post(format!("/api/invitations/{}/resend", pending.id))
-                    .acting_as(&inviter)
+                    .with_cookies_from(&resend_login)
                     .await
             },
             async {
@@ -572,7 +606,7 @@ async fn competing_requests_at_expiry_leave_one_fresh_account(fixture: Applicati
         let id = winner.json()["id"].clone();
 
         app.assert_database_has("users", json!({"id": id})).await;
-        app.assert_model_missing(&pending).await;
+        app.assert_database_missing("users", json!({ "id": pending.id })).await;
         app.assert_database_count("users", 2).await;
         app.assert_database_count("invitations", invitations).await;
 
@@ -607,7 +641,7 @@ async fn assert_expiry_after_lock_wait(fixture: &Application, lock_query: &'stat
         let pool = sqlx::PgPool::connect(&crate::postgres::database_url().await?).await?;
         let lock = lock_row(&pool, lock_query).await?;
 
-        let (response, released) = tokio::join!(accept(&app, &code, UserFactory::PASSWORD), async {
+        let (response, released) = tokio::join!(accept(&app, &code, accounts::PASSWORD), async {
             wait_for_blocked_sessions(&pool, 1).await?;
             app.travel_to(expires_at);
             Ok::<_, laravel::Error>(lock.commit().await?)
@@ -620,7 +654,7 @@ async fn assert_expiry_after_lock_wait(fixture: &Application, lock_query: &'stat
             .assert_invalid(&["token"])
             .assert_guest();
 
-        let recipient = User::query().filter(User::email.eq(EMAIL)).first_or_fail().await?;
+        let recipient = Account::by_email(EMAIL).await?;
 
         assert!(recipient.email_verified_at.is_none());
         assert!(recipient.invitation_accepted_at.is_none());
