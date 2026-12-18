@@ -151,57 +151,61 @@ mod tests {
     /// Revoking a rule invalidates an issued permit unless another assigned role still authorizes the key.
     #[laravel::test(app = roles_app_with_grantor)]
     async fn grants_recheck_remaining_roles_after_concurrent_revocation(app: Application) -> laravel::Result<()> {
-        ActingUser::in_request(TestAccount::persist().await?, async |single_source| {
-            let two_source = ActingUser::extract(TestAccount::persist().await?).await?;
-            let target = TestAccount::persist().await?;
+        let single_source = TestAccount::persist().await?;
+        let two_source = TestAccount::persist().await?;
+        let target = TestAccount::persist().await?;
 
-            for (id, role) in [
-                (single_source.user().id, "delegates"),
-                (two_source.user().id, "delegates"),
-                (two_source.user().id, "coordinators"),
-            ] {
-                db::table("user_roles")
-                    .insert(db::values! { user_id: id, role: role })
-                    .await?;
-            }
-
-            // Commit the revocation independently of Laravel's per-test rollback.
-            let url = connection::database_url().await?;
-
-            let mut writer = PgConnection::connect(&url).await?;
-
-            sqlx::query("INSERT INTO role_grant_rules (source, target) VALUES ('delegates', 'reviewers')")
-                .execute(&mut writer)
+        for (id, role) in [
+            (single_source.id, "delegates"),
+            (two_source.id, "delegates"),
+            (two_source.id, "coordinators"),
+        ] {
+            db::table("user_roles")
+                .insert(db::values! { user_id: id, role: role })
                 .await?;
+        }
 
-            let single_source_permit = single_source.permit::<GrantRoles>(Ok(Params(target.id))).await?;
+        // Commit the revocation independently of Laravel's per-test rollback.
+        let url = connection::database_url().await?;
+        let mut writer = PgConnection::connect(&url).await?;
 
-            let two_source_permit = two_source.permit::<GrantRoles>(Ok(Params(target.id))).await?;
+        sqlx::query("INSERT INTO role_grant_rules (source, target) VALUES ('delegates', 'reviewers')")
+            .execute(&mut writer)
+            .await?;
 
-            let action = app.resolve::<GrantRoleAction>().await;
+        let action = app.resolve::<GrantRoleAction>().await;
 
-            let mut grant = db::begin().await?;
+        ActingUser::in_request(two_source, async |actor| {
+            let two_source_permit = actor.permit::<GrantRoles>(Ok(Params(target.id))).await?;
 
-            let removed =
-                sqlx::query("DELETE FROM role_grant_rules WHERE source = 'delegates' AND target = 'reviewers'")
-                    .execute(&mut writer)
+            let mut grant = ActingUser::in_request(single_source, async |actor| {
+                let single_source_permit = actor.permit::<GrantRoles>(Ok(Params(target.id))).await?;
+                let mut grant = db::begin().await?;
+
+                let removed =
+                    sqlx::query("DELETE FROM role_grant_rules WHERE source = 'delegates' AND target = 'reviewers'")
+                        .execute(&mut writer)
+                        .await?;
+
+                assert_eq!(removed.rows_affected(), 1);
+
+                let denied = action
+                    .execute(&single_source_permit, &mut grant, Ok(RoleKey::new("reviewers").into()))
+                    .await;
+
+                assert_eq!(denied.err().map(|error| error.status()), Some(StatusCode::FORBIDDEN));
+
+                grant
+                    .scope(async |_| {
+                        app.assert_database_missing("user_roles", json!({"user_id": target.id}))
+                            .await;
+                        Ok(())
+                    })
                     .await?;
 
-            assert_eq!(removed.rows_affected(), 1);
-
-            let denied = action
-                .execute(&single_source_permit, &mut grant, Ok(RoleKey::new("reviewers").into()))
-                .await;
-
-            assert_eq!(denied.err().map(|error| error.status()), Some(StatusCode::FORBIDDEN));
-
-            grant
-                .scope(async |_| {
-                    app.assert_database_missing("user_roles", json!({"user_id": target.id}))
-                        .await;
-                    Ok(())
-                })
-                .await?;
+                Ok(grant)
+            })
+            .await?;
 
             let assignment = action
                 .execute(&two_source_permit, &mut grant, Ok(RoleKey::new("reviewers").into()))

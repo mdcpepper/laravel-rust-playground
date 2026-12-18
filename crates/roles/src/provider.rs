@@ -49,7 +49,7 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository + Default> ServiceProvide
     }
 
     fn register(&self, app: &mut Registrar) {
-        register_request_scope(app);
+        register_request_scope::<U>(app);
 
         app.instance(ListRolesAction::<R>::default());
         app.instance(CreateRoleAction::<R>::default());

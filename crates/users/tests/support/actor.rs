@@ -15,20 +15,22 @@ type Exercise = Box<dyn FnOnce(ActingUser<User>) -> Pin<Box<dyn Future<Output = 
 
 /// Runs the installed exercise inside the HTTP request that authenticated its actor.
 pub(crate) fn routes(route: &mut Router) {
-    route.get(
-        "/test/actor",
-        async |actor: ActingUser<User>, exercise: Inject<Mutex<Option<Exercise>>>| -> laravel::Result<()> {
-            let run = exercise
-                .lock()
-                .map_err(|_poisoned| laravel::Error::msg("Exercise lock poisoned"))?
-                .take()
-                .ok_or_else(|| laravel::Error::msg("Missing actor exercise"))?;
+    route
+        .get(
+            "/test/actor",
+            async |actor: ActingUser<User>, exercise: Inject<Mutex<Option<Exercise>>>| -> laravel::Result<()> {
+                let run = exercise
+                    .lock()
+                    .map_err(|_poisoned| laravel::Error::msg("Exercise lock poisoned"))?
+                    .take()
+                    .ok_or_else(|| laravel::Error::msg("Missing actor exercise"))?;
 
-            run(actor).await;
+                run(actor).await;
 
-            Ok(())
-        },
-    );
+                Ok(())
+            },
+        )
+        .middleware(roles::api_credentials::<User>());
 }
 
 /// Sends a request as the user and returns the result of its action calls.
@@ -49,7 +51,7 @@ pub(crate) async fn with_actor<T: Send + 'static, F: Future<Output = laravel::Re
 
     app.swap(Mutex::new(Some(exercise)));
 
-    app.get("/test/actor").acting_as(user).await.assert_ok();
+    app.get("/api/test/actor").acting_as(user).await.assert_ok();
 
     receive.try_recv()?
 }

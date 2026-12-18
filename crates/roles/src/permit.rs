@@ -1,9 +1,9 @@
 //! Issuing policy-checked permits for an authenticated account.
 //!
-//! The [roles provider](crate::RolesServiceProvider) installs the [request
-//! boundary](register_request_scope) once. [Credential middleware](api_credentials())
-//! limits bearer requests to the token's scopes. The [actor extractor](Actor)
-//! obtains the account from the guard and binds it to the current [request](RequestScope).
+//! The [roles provider](crate::RolesServiceProvider) starts each request
+//! [without authority](register_request_scope). Only [credential middleware](api_credentials())
+//! can bind a verified account and credential to a fresh [request](RequestScope).
+//! The [actor extractor](Actor) uses that account for every policy.
 //!
 //! Both [handler extraction](Authorized) and [explicit authorization](Actor::permit)
 //! go through [the same issuer](Permit::issue). It checks the request before
@@ -18,9 +18,10 @@ mod requirement;
 pub(crate) mod testing;
 mod transaction;
 
+pub(crate) use api_credentials::register_request_scope;
 pub use api_credentials::{BearerLookup, BearerProvider, api_credentials, browser_session};
 pub use authorized::Authorized;
-pub(crate) use authorized::{AuthorizedUser, register_request_scope};
+pub(crate) use authorized::AuthorizedUser;
 pub use requirement::{And, Or, PermissionKey, PermissionRequirement};
 pub use transaction::{ReadPermit, TransactionPermit, WritePermit};
 
@@ -29,9 +30,11 @@ use std::{fmt, marker::PhantomData, sync::Arc};
 
 use laravel::{
     auth::{Authenticatable, Authorizable},
+    axum::http::Extensions,
     db::{self, Transaction},
     str::Ulid,
 };
+use tokio::sync::OnceCell;
 
 use crate::{
     Permission, PermissionRule, ResolvePermissionsAction, RolePolicy,
@@ -219,11 +222,11 @@ pub trait Policy: Sized + Send + Sync + 'static {
 /// the example. A well-typed call can still return `403` when it runs
 /// the policy or rechecks the grant.
 ///
-/// [`ActingUser`] and [`Authorized`] trust Laravel's `Authenticated<U>`
-/// to identify the account. Rust restricts who can turn that identity into
-/// an actor, build its [permission snapshot](UserPermissions) and issue a
-/// permit. Only the `permit` module and its children have access to those
-/// constructors and the request binding.
+/// [`ActingUser`] and [`Authorized`] require the account verified by
+/// [`api_credentials`](crate::api_credentials()). A framework account alone
+/// cannot establish authority. Only the `permit` module tree can bind a
+/// credential to a request, construct an actor and its [permission snapshot](UserPermissions),
+/// or issue a permit.
 ///
 /// These restrictions apply inside the roles crate too. A handler cannot
 /// call the actor constructor on a loaded account. A repository cannot move
@@ -255,9 +258,6 @@ pub struct Permit<P: Policy> {
     /// Request that authenticated the actor.
     scope: RequestScope,
 
-    /// Authenticated account whose grant must still support this operation.
-    actor_id: Ulid,
-
     /// The data returned by the successful policy check.
     approved: P::Target,
 
@@ -281,7 +281,6 @@ impl<P: Policy> Permit<P> {
 
         Ok(Self {
             approved,
-            actor_id: actor.id,
             scope: scope.clone(),
             requirement: PhantomData,
         })
@@ -315,7 +314,7 @@ impl<P: Policy> Permit<P> {
     pub(crate) fn actor_id(&self) -> laravel::Result<Ulid> {
         self.scope.require_current()?;
 
-        Ok(self.actor_id)
+        Ok(self.scope.0.id)
     }
 
     /// Checks the token scope for an additional permission required by the stored target.
@@ -363,35 +362,70 @@ impl<P: Policy> Permit<P> {
     }
 }
 
-/// Identifies the request currently dispatching a protected operation.
-///
-/// A fresh allocation distinguishes consecutive requests for the same account
-/// even when they carry identical scopes. Cloning the handle preserves that
-/// identity. Only this module can obtain the current handle or install one.
-/// The sibling privacy checks name the opaque type to check each runner
-/// independently of access to its fields.
+/// Credential selected by the route. An empty bearer scope list grants nothing.
+#[derive(Debug)]
+enum Credential {
+    /// A browser session can exercise any current account grant.
+    Session,
+    /// The token limits the account's grants throughout this request.
+    Bearer(Vec<Permission>),
+}
+
+/// The authority shared by extractors and permits for one verified request.
+#[derive(Debug)]
+struct Principal {
+    /// Account ID captured when the guard returned its model.
+    id: Ulid,
+    /// Limits applied at issuance and in every transaction.
+    credential: Credential,
+    /// Only handler extractors share this lookup. Explicit checks reload grants.
+    snapshot: OnceCell<UserPermissions>,
+}
+
+/// The concrete guard model stays in the request, separate from the permit's scope.
+#[derive(Clone)]
+struct VerifiedAccount<U> {
+    /// Model returned by the selected guard.
+    user: Arc<U>,
+    /// Binds this exact model to the principal active in the handler.
+    scope: RequestScope,
+}
+
+/// A fresh allocation distinguishes requests even for identical credentials.
 #[derive(Clone, Debug)]
-pub(crate) struct RequestScope(Arc<Option<Vec<Permission>>>);
+pub(crate) struct RequestScope(Arc<Principal>);
 
 tokio::task_local! {
-    /// Private scope installed by the roles provider around request handling.
-    static CURRENT_REQUEST: RequestScope;
+    /// A nested request starts without access to the outer request's principal.
+    static CURRENT_REQUEST: Option<RequestScope>;
 }
 
 impl RequestScope {
-    /// Runs a request with fresh authority, restoring the outer scope on return.
-    async fn run<T>(request: impl Future<Output = T>) -> T {
-        CURRENT_REQUEST.scope(Self(Arc::new(None)), request).await
+    /// Binds the verified model and its credential to one request.
+    fn verified<U: Authenticatable<Id = Ulid>>(extensions: &mut Extensions, user: U, credential: Credential) -> Self {
+        let scope = Self(Arc::new(Principal {
+            id: user.auth_id(),
+            credential,
+            snapshot: OnceCell::new(),
+        }));
+        extensions.insert(VerifiedAccount {
+            user: Arc::new(user),
+            scope: scope.clone(),
+        });
+        scope
     }
 
-    /// Runs the bearer-authenticated handler with a fresh request identity and scope limit.
-    async fn with_scopes<T>(scopes: Vec<Permission>, request: impl Future<Output = T>) -> T {
-        CURRENT_REQUEST.scope(Self(Arc::new(Some(scopes))), request).await
+    /// Makes the verified principal current only while dispatching its request.
+    async fn run<T>(self, request: impl Future<Output = T>) -> T {
+        CURRENT_REQUEST.scope(Some(self), request).await
     }
 
     /// Returns the token's allowed permissions, or unrestricted session authority.
     fn scopes(&self) -> Option<&[Permission]> {
-        self.0.as_deref()
+        match &self.0.credential {
+            Credential::Session => None,
+            Credential::Bearer(scopes) => Some(scopes),
+        }
     }
 
     /// Returns 403 if the operation is running outside the request pipeline.
@@ -402,7 +436,9 @@ impl RequestScope {
     fn current() -> laravel::Result<Self> {
         CURRENT_REQUEST
             .try_with(Clone::clone)
-            .map_err(|_outside_request| laravel::abort(403))
+            .ok()
+            .flatten()
+            .ok_or_else(|| laravel::abort(403))
     }
 
     /// Rejects a saved actor or permit presented outside its original request.
@@ -486,14 +522,13 @@ impl Authorizable for UserPermissions {}
 /// ```compile_fail,E0624
 /// # use laravel::{auth::Authenticatable, str::Ulid};
 /// # use roles::ActingUser;
-/// fn impersonate<U: Authenticatable<Id = Ulid>>(account: U) -> laravel::Result<ActingUser<U>> {
-///     ActingUser::new(account)
+/// fn obtain_constructor<U: Authenticatable<Id = Ulid>>() {
+///     let _constructor = ActingUser::<U>::new;
 /// }
 /// ```
 pub type ActingUser<U> = Actor<U, DatabaseRolesRepository>;
 
 /// Resolves permissions using the same role store as the authenticated route.
-#[derive(Debug)]
 pub struct Actor<U, R> {
     /// Context in which the guard authenticated this account.
     scope: RequestScope,
@@ -502,7 +537,16 @@ pub struct Actor<U, R> {
     repository: PhantomData<R>,
 
     /// The model returned by the authentication guard.
-    user: U,
+    user: Arc<U>,
+}
+
+impl<U, R> fmt::Debug for Actor<U, R> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Actor")
+            .field("id", &self.scope.0.id)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Actor<U, R> {
@@ -511,10 +555,12 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Actor<U, R> {
     /// # Errors
     ///
     /// Returns 403 outside the request pipeline.
-    fn new(user: U) -> laravel::Result<Self> {
+    fn new(account: &VerifiedAccount<U>) -> laravel::Result<Self> {
+        account.scope.require_current()?;
+
         Ok(Self {
-            scope: RequestScope::current()?,
-            user,
+            scope: account.scope.clone(),
+            user: Arc::clone(&account.user),
             repository: PhantomData,
         })
     }
@@ -533,6 +579,16 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Actor<U, R> {
         Permit::<P>::issue(&self.scope, &self.permissions().await?, input.into()).await
     }
 
+    /// Shares one permission lookup among policy extractors for this principal.
+    ///
+    /// # Errors
+    ///
+    /// Propagates request denials and permission lookup failures.
+    async fn snapshot(&self) -> laravel::Result<&UserPermissions> {
+        self.scope.require_current()?;
+        self.scope.0.snapshot.get_or_try_init(|| self.permissions()).await
+    }
+
     /// Loads the account's current permissions from the registered roles action.
     ///
     /// # Errors
@@ -541,7 +597,7 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Actor<U, R> {
     pub async fn permissions(&self) -> laravel::Result<UserPermissions> {
         self.scope.require_current()?;
 
-        let id = self.user.auth_id();
+        let id = self.scope.0.id;
         let action = laravel::resolve::<ResolvePermissionsAction<R>>().await?;
 
         let mut permissions = db::transaction(async |tx| action.execute(tx, id).await).await?;

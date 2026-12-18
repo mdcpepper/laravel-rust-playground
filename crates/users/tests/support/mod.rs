@@ -54,7 +54,7 @@ fn configure() -> ApplicationBuilder {
         .with_env("SESSION_DRIVER", "database")
         .with_env("CACHE_STORE", "memory")
         .with_routing(|routing, _| {
-            routing.web(actor::routes);
+            routing.api(actor::routes);
         })
 }
 

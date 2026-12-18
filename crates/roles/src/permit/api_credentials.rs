@@ -1,22 +1,67 @@
 //! Credential selection for permission-protected API routes.
 //!
 //! The presence of an authorization header selects the bearer path before
-//! the session middleware runs. A successful lookup replaces any cached
-//! account and permission snapshot, then [limits the request](RequestScope::with_scopes)
-//! to the returned scopes. Browser requests keep the [outer scope](RequestScope::run).
+//! the session middleware runs. Both paths bind the selected account and
+//! credential to a fresh [request](RequestScope). Only sessions run the CSRF check.
 
 use std::{future::Future, marker::PhantomData, pin::Pin};
 
 use laravel::{
     auth::Authenticatable,
+    config::app::Environment,
+    container::Registrar,
     cookie::EncryptCookies,
     http::{Middleware, MiddlewareGroup, Next, Request, Response, header, middleware::PreventRequestForgery},
     session::StartSession,
     str::Ulid,
 };
-use laravel_http::auth::{AuthCache, RequestUser};
+use laravel_http::auth::{AuthCache, Registry, RequestUser};
 
-use super::{Permission, RequestScope, UserPermissions};
+use super::{CURRENT_REQUEST, Credential, Permission, RequestScope};
+
+/// Starts each request without a principal, including nested requests on the same task.
+pub(crate) fn register_request_scope<U: Authenticatable<Id = Ulid>>(app: &mut Registrar) {
+    app.middleware().prepend(RequestBoundary::<U>(PhantomData));
+}
+
+/// Identifies the account model registered by the host.
+struct RequestBoundary<U>(PhantomData<fn() -> U>);
+
+/// A route can select credentials once, for the host's model. Preserve Laravel's
+/// test sign-in only when it was present before any route middleware ran.
+#[derive(Clone)]
+struct IncomingAccount<U>(Option<RequestUser<U>>);
+
+impl<U: Authenticatable<Id = Ulid>> Middleware for RequestBoundary<U> {
+    async fn handle(&self, mut request: Request, next: Next) -> laravel::Result<Response> {
+        let preset = if laravel::config().app.env == Environment::Testing {
+            request.extension::<RequestUser<U>>().cloned()
+        } else {
+            None
+        };
+        request.extensions_mut().insert(IncomingAccount(preset));
+        Ok(CURRENT_REQUEST.scope(None, next.run(request)).await)
+    }
+}
+
+impl<U: Authenticatable<Id = Ulid>> IncomingAccount<U> {
+    /// Resolves the session guard's account without trusting a route-supplied request user.
+    ///
+    /// # Errors
+    ///
+    /// Returns 401 for a guest or missing guard and propagates session lookup failures.
+    async fn session_user(self, request: &mut Request) -> laravel::Result<U> {
+        if let Some(user) = self.0 {
+            request.extensions_mut().insert(user);
+        } else if request.extension::<RequestUser<U>>().is_some()
+            || laravel::resolve::<Registry>().await?.definition::<U>().is_err()
+        {
+            return Err(laravel::abort(401));
+        }
+
+        request.user::<U>().await?.ok_or_else(|| laravel::abort(401))
+    }
+}
 
 /// Result of looking up a secret against the account package's token store.
 pub type BearerLookup<U> = Pin<Box<dyn Future<Output = laravel::Result<Option<(U, Vec<Permission>)>>> + Send>>;
@@ -48,8 +93,26 @@ impl<M: Middleware> Middleware for WithoutAuthorization<M> {
 
 /// Protects a route with scoped bearer authentication or a CSRF-protected browser session.
 ///
-/// Register this group for the same account type used by the route's
-/// [actor](crate::ActingUser) or [policy extractor](crate::Authorized).
+/// Register the route in the API group. Use the same account type for
+/// the [roles provider](crate::RolesServiceProvider),
+/// this middleware and the [actor](crate::ActingUser) or [policy extractor](crate::Authorized).
+/// This group already starts the browser session when needed.
+///
+/// ```no_run
+/// use laravel::{auth::Authenticatable, routing::Router, str::Ulid};
+/// use roles::{Authorized, ManageRoles, api_credentials};
+///
+/// fn routes<U: Authenticatable<Id = Ulid>>(route: &mut Router) {
+///     route.get("/management-check", async |_: Authorized<U, ManageRoles>| {})
+///         .middleware(api_credentials::<U>());
+/// }
+/// ```
+///
+/// Without this middleware both extractors return `403` before the handler
+/// runs, even if Laravel already resolved an account. On a protected route
+/// a guest or invalid credential receives `401`. A verified account without
+/// sufficient permission receives `403`.
+///
 /// A request with an authorization header must present a valid bearer
 /// secret, even when it also carries a session cookie. The host supplies
 /// the token lookup through [`BearerProvider`]. An empty scope list grants
@@ -68,12 +131,17 @@ struct ApiCredentials<U>(PhantomData<fn() -> U>);
 
 impl<U: Authenticatable<Id = Ulid>> Middleware for ApiCredentials<U> {
     async fn handle(&self, mut request: Request, next: Next) -> laravel::Result<Response> {
-        if !request.headers().contains_key(header::AUTHORIZATION) {
-            if !request.authenticated().await? {
-                return Err(laravel::abort(401));
-            }
+        let incoming = request
+            .extensions_mut()
+            .remove::<IncomingAccount<U>>()
+            .ok_or_else(|| laravel::abort(403))?;
+        // A guard resolved by earlier middleware may have cached a different account.
+        request.extensions_mut().insert(AuthCache::default());
 
-            return PreventRequestForgery::new().handle(request, next).await;
+        if !request.headers().contains_key(header::AUTHORIZATION) {
+            let user = incoming.session_user(&mut request).await?;
+            let scope = RequestScope::verified(request.extensions_mut(), user, Credential::Session);
+            return scope.run(PreventRequestForgery::new().handle(request, next)).await;
         }
 
         let config = laravel::config();
@@ -84,11 +152,9 @@ impl<U: Authenticatable<Id = Ulid>> Middleware for ApiCredentials<U> {
             .await?
             .ok_or_else(|| laravel::abort(401))?;
 
-        request.extensions_mut().insert(AuthCache::default());
+        RequestUser::insert(request.extensions_mut(), user.clone());
+        let scope = RequestScope::verified(request.extensions_mut(), user, Credential::Bearer(scopes));
 
-        request.extensions_mut().remove::<std::sync::Arc<UserPermissions>>();
-        RequestUser::insert(request.extensions_mut(), user);
-
-        Ok(RequestScope::with_scopes(scopes, next.run(request)).await)
+        Ok(scope.run(next.run(request)).await)
     }
 }

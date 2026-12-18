@@ -1,38 +1,21 @@
 //! Handler extraction of an authenticated user and the requested policy proof.
 
-use std::{ops::Deref, sync::Arc};
+use std::{future::ready, ops::Deref};
 
 use laravel::{
-    auth::{Authenticatable, Authenticated},
+    auth::Authenticatable,
     axum::{extract::FromRequestParts, http::request::Parts},
-    container::Registrar,
-    http::{Next, Request, Response, middleware},
     str::Ulid,
 };
 
 use crate::repository::{DatabaseRolesRepository, RolesRepository};
 
-use super::{Actor, Permit, Policy, RequestScope, UserPermissions};
-
-/// Installs the request boundary for the roles provider.
-///
-/// The provider registers the middleware once during application setup.
-/// Each invocation of [`scope_authority`] creates a fresh request identity.
-/// Account selection stays with the authentication guard.
-pub(crate) fn register_request_scope(app: &mut Registrar) {
-    app.middleware().append(scope_authority);
-}
-
-/// Keeps authenticated authority within the task polling this request's middleware and handler.
-#[middleware]
-async fn scope_authority(request: Request, next: Next) -> Response {
-    RequestScope::run(next.run(request)).await
-}
+use super::{Actor, Permit, Policy, VerifiedAccount};
 
 /// Extracts the signed-in account and a [permit](Permit) for the handler's policy.
 ///
-/// In a handler parameter, `Authorized<User, P>` asks the framework to
-/// identify the signed-in user and run policy `P` before calling the
+/// In a handler parameter, `Authorized<User, P>` uses the account verified by
+/// [`api_credentials`](crate::api_credentials()) and runs policy `P` before calling the
 /// handler. Pass `actor.permit()` to the action to borrow that decision.
 ///
 /// For example, the route supplies the recipient to [`GrantRoles`](crate::GrantRoles).
@@ -101,18 +84,7 @@ where
 
         let input = P::Input::from_request_parts(parts, state).await.map_err(Into::into)?;
 
-        let permissions = match parts.extensions.get::<Arc<UserPermissions>>() {
-            Some(cached) if cached.id == actor.user().auth_id() => Arc::clone(cached),
-            _ => {
-                let resolved = Arc::new(actor.permissions().await?);
-
-                parts.extensions.insert(Arc::clone(&resolved));
-
-                resolved
-            }
-        };
-
-        let permit = Permit::<P>::issue(&actor.scope, &permissions, input).await?;
+        let permit = Permit::<P>::issue(&actor.scope, actor.snapshot().await?, input).await?;
 
         Ok(Self { actor, permit })
     }
@@ -121,10 +93,12 @@ where
 impl<U: Authenticatable<Id = Ulid>, R: RolesRepository, S: Send + Sync> FromRequestParts<S> for Actor<U, R> {
     type Rejection = laravel::Error;
 
-    async fn from_request_parts(parts: &mut Parts, state: &S) -> laravel::Result<Self> {
-        let Authenticated(user) = Authenticated::<U>::from_request_parts(parts, state).await?;
-
-        Self::new(user)
+    fn from_request_parts(parts: &mut Parts, _: &S) -> impl Future<Output = laravel::Result<Self>> + Send {
+        let account = parts
+            .extensions
+            .get::<VerifiedAccount<U>>()
+            .ok_or_else(|| laravel::abort(403));
+        ready(account.and_then(Self::new))
     }
 }
 
@@ -135,8 +109,71 @@ mod tests {
     use crate::{
         GrantRoles, ResolvePermissionsAction,
         repository::MockRolesRepository,
-        testing::{TestAccount, mock_roles_app},
+        testing::{OtherAccount, TestAccount, management_account, mock_roles_app, roles_app},
     };
+
+    /// A host using only Laravel's test sign-in still rejects anonymous requests as guests.
+    #[laravel::test(app = roles_app)]
+    async fn guests_without_a_session_guard_receive_unauthorized(app: Application) {
+        app.get("/api/permissions").await.assert_unauthorized();
+        app.get("/api/preset-actor").await.assert_unauthorized();
+    }
+
+    /// Neither a replacement user nor a different authenticated model can redirect a permit.
+    #[laravel::test(app = roles_app)]
+    async fn permits_stay_with_the_verified_account_and_model(app: Application) -> laravel::Result<()> {
+        let manager = management_account().await?;
+        app.get("/api/selected-actor")
+            .acting_as(&manager)
+            .await
+            .assert_ok()
+            .assert_exact_json(json!([manager.id, manager.id]));
+
+        let other = OtherAccount {
+            id: manager.id,
+            password: None,
+            remember_token: None,
+        };
+        app.get("/api/other-model")
+            .acting_as(&manager)
+            .acting_as(&other)
+            .await
+            .assert_forbidden();
+
+        Ok(())
+    }
+
+    /// Resolving a framework account alone cannot authorize a handler or expose input errors.
+    #[laravel::test(app = roles_app)]
+    async fn extractors_require_credential_middleware(app: Application) -> laravel::Result<()> {
+        let manager = management_account().await?;
+
+        app.get("/api/unverified-actor")
+            .acting_as(&manager)
+            .await
+            .assert_forbidden()
+            .assert_json_missing(manager.id);
+
+        let role = json!({"key": "operators", "name": "Operators", "permissions": []});
+        for body in [json!({}), role.clone()] {
+            app.post("/api/unverified-roles")
+                .acting_as(&manager)
+                .json(body)
+                .await
+                .assert_forbidden()
+                .assert_json_missing_path("errors");
+        }
+        app.assert_database_missing("roles", json!({"key": "operators"})).await;
+
+        app.post("/api/roles")
+            .acting_as(&manager)
+            .json(role)
+            .await
+            .assert_created();
+        app.assert_database_has("roles", json!({"key": "operators"})).await;
+
+        Ok(())
+    }
 
     /// Multiple permit extractors for one signed-in account share its permission lookup.
     #[laravel::test(app = mock_roles_app)]

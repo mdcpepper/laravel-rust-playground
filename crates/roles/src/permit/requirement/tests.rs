@@ -10,7 +10,7 @@ use laravel::{db, http::StatusCode, routing::Params, str::Ulid, testing::prelude
 use crate::{
     ActingUser, And, Authorized, GrantRoles, ManageRoles, Or, Permission, PermissionKey, PermissionRequirement, Permit,
     Policy, UserPermissions,
-    permit::RequestScope,
+    permit::Credential,
     testing::{TestAccount, VIEW_REPORTS},
 };
 
@@ -92,7 +92,9 @@ fn reports_app() -> laravel::Application {
     crate::testing::configure()
         .with_routing(|routes, _| {
             routes.api(|route| {
-                route.get("/reports/{id}", async |_: Authorized<TestAccount, ViewReport>| {});
+                route
+                    .get("/reports/{id}", async |_: Authorized<TestAccount, ViewReport>| {})
+                    .middleware(crate::api_credentials::<TestAccount>());
             });
         })
         .seed_once(report_roles)
@@ -195,8 +197,7 @@ async fn scoped_compound_permit_rejects_an_unscoped_alternative(_app: Applicatio
     }
 
     let scopes = vec![ManageRoles::PERMISSION, GrantRoles::PERMISSION];
-    RequestScope::with_scopes(scopes, async {
-        let actor = ActingUser::extract(account).await?;
+    ActingUser::with_credential(account, Credential::Bearer(scopes), async |actor| {
         let target = laravel::str::ulid();
         let permit = actor.permit::<ViewReport>(Ok(Params(target))).await?;
 

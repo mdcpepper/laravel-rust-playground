@@ -6,11 +6,10 @@ use laravel::{
     axum::{extract::FromRequestParts, http::Request},
     http,
 };
-use laravel_http::auth::{AuthCache, RequestUser};
 
 use crate::{GrantRoles, UserPermissions, repository::RolesRepository, testing::TestAccount};
 
-use super::{Actor, RequestScope};
+use super::{Actor, Credential, RequestScope};
 
 impl<R: RolesRepository> Actor<TestAccount, R> {
     /// Runs an action test inside the request that issued its permits.
@@ -22,26 +21,28 @@ impl<R: RolesRepository> Actor<TestAccount, R> {
     /// # Errors
     ///
     /// Propagates errors from the extractor or the test.
-    pub(crate) async fn in_request(
+    pub(crate) async fn in_request<T>(
         account: TestAccount,
-        exercise: impl AsyncFnOnce(Self) -> laravel::Result<()>,
-    ) -> laravel::Result<()> {
-        RequestScope::run(async { exercise(Self::extract(account).await?).await }).await
+        exercise: impl AsyncFnOnce(Self) -> laravel::Result<T>,
+    ) -> laravel::Result<T> {
+        Self::with_credential(account, Credential::Session, exercise).await
     }
 
-    /// Supplies the guard's account to the production extractor in an active test scope.
-    ///
-    /// Give each request its own guard cache. Otherwise Laravel falls back to
-    /// the enclosing test context and a second grantor can inherit the first.
+    /// Supplies a verified account and credential to the production extractor.
     ///
     /// # Errors
     ///
     /// Returns the extractor's error if the account or request cannot be resolved.
-    pub(crate) async fn extract(account: TestAccount) -> laravel::Result<Self> {
+    pub(super) async fn with_credential<T>(
+        account: TestAccount,
+        credential: Credential,
+        exercise: impl AsyncFnOnce(Self) -> laravel::Result<T>,
+    ) -> laravel::Result<T> {
         let (mut parts, ()) = Request::new(()).into_parts();
-        parts.extensions.insert(AuthCache::default());
-        RequestUser::insert(&mut parts.extensions, account);
-        Self::from_request_parts(&mut parts, &()).await
+        let scope = RequestScope::verified(&mut parts.extensions, account, credential);
+        scope
+            .run(async { exercise(Self::from_request_parts(&mut parts, &()).await?).await })
+            .await
     }
 }
 

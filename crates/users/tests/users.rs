@@ -184,7 +184,7 @@ async fn directory_authority_belongs_to_the_authenticated_request(app: Applicati
 
     assign_custom_reader(&reader, "auditor").await?;
 
-    let (reader_actor, permit) = with_actor(&app, &reader, async move |app, actor| {
+    let (mut reader_actor, mut permit) = with_actor(&app, &reader, async move |app, actor| {
         let list_users = app.resolve::<ListUsersAction>().await;
 
         let permit = actor.permit::<ListUsers>(ListUsers { page: 1 }).await?;
@@ -197,21 +197,29 @@ async fn directory_authority_belongs_to_the_authenticated_request(app: Applicati
     })
     .await?;
 
-    with_actor(&app, &other, async move |app, _other| {
-        let list_users = app.resolve::<ListUsersAction>().await;
+    let denied = Some(StatusCode::FORBIDDEN);
+    assert_eq!(permit.target().err().map(|error| error.status()), denied);
+    assert_eq!(
+        reader_actor.permissions().await.err().map(|error| error.status()),
+        denied
+    );
 
-        let mut tx = db::begin().await?;
+    for next in [&reader, &other] {
+        (reader_actor, permit) = with_actor(&app, next, async move |app, _actor| {
+            let list_users = app.resolve::<ListUsersAction>().await;
+            let mut tx = db::begin().await?;
 
-        let result = list_users.execute(&permit, &mut tx).await;
-        assert_eq!(result.err().map(|error| error.status()), Some(StatusCode::FORBIDDEN));
+            assert_eq!(permit.target().err().map(|error| error.status()), denied);
+            let result = list_users.execute(&permit, &mut tx).await;
+            assert_eq!(result.err().map(|error| error.status()), denied);
 
-        let result = reader_actor.permit::<ListUsers>(ListUsers { page: 1 }).await;
+            let result = reader_actor.permit::<ListUsers>(ListUsers { page: 1 }).await;
+            assert_eq!(result.err().map(|error| error.status()), denied);
 
-        assert_eq!(result.err().map(|error| error.status()), Some(StatusCode::FORBIDDEN));
-
-        Ok(())
-    })
-    .await?;
+            Ok((reader_actor, permit))
+        })
+        .await?;
+    }
 
     app.get(route!(Users::index)?).acting_as(&reader).await.assert_ok();
 

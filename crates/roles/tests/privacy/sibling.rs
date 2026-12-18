@@ -29,11 +29,11 @@ async fn handler<U: Authenticatable<Id = Ulid>>(
     let _: Ulid = claims.id();
 
     #[cfg(probe = "actor")]
-    let _ = ActingUser::new(user)?;
+    let _ = ActingUser::<U>::new;
 
     #[cfg(probe = "account")]
     {
-        actor.user = user;
+        actor.user = user.into();
     }
 
     #[cfg(probe = "snapshot")]
@@ -56,14 +56,20 @@ async fn handler<U: Authenticatable<Id = Ulid>>(
     #[cfg(probe = "target")]
     let _ = &mut permit.approved;
 
-    #[cfg(probe = "grantor")]
-    let _ = &mut permit.actor_id;
+    #[cfg(probe = "principal")]
+    let _ = &_replacement.0;
 
-    #[cfg(probe = "session")]
-    RequestScope::run(async {}).await;
+    #[cfg(probe = "verified_account")]
+    let _ = std::any::TypeId::of::<crate::permit::VerifiedAccount<U>>();
 
-    #[cfg(probe = "bearer")]
-    RequestScope::with_scopes(vec![GrantRoles::PERMISSION], async {}).await;
+    #[cfg(probe = "verify")]
+    let _ = RequestScope::verified::<U>;
+
+    #[cfg(probe = "install")]
+    _replacement.run(async {}).await;
+
+    #[cfg(probe = "task_local")]
+    let _ = &crate::permit::CURRENT_REQUEST;
 
     #[cfg(probe = "current")]
     let _ = RequestScope::current()?;

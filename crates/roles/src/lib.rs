@@ -56,7 +56,8 @@
 //! skip the check that protects the listing. In review, follow the new entry
 //! point to the read or write and ask where it checks the actor and target.
 //! The [permit guide](Permit) explains which mistakes Rust catches at the
-//! call site and which decisions depend on live database state. Use
+//! call site and which decisions depend on live database state. Register
+//! [credential middleware](api_credentials()) on each protected API route. Use
 //! [`Authorized`] when the route supplies the policy input or [`ActingUser`]
 //! when the handler chooses it in code.
 

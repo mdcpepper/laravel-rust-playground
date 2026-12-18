@@ -72,7 +72,7 @@ fn users_builder(provider: impl ServiceProvider) -> ApplicationBuilder {
         })
         .with_auth(configure_session_auth)
         .with_routing(|routing, _| {
-            routing.web(actor::routes);
+            routing.api(actor::routes);
         })
 }
 
