@@ -1,13 +1,14 @@
 use laravel::db::Transaction;
 
-/// Keeps account eligibility independent of the caller's invitation visibility.
+/// Adds account eligibility in its own transaction so PostgreSQL releases the
+/// exclusive table lock before the reservation update and credential lookups.
 ///
 /// # Errors
 ///
-/// Returns a database error if the account column, view or credential lookups cannot be installed.
+/// Returns a database error if the eligibility columns cannot be added.
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.query(include_str!("../queries/global_account_eligibility.sql"))
-        .unprepared()
+        .statement()
         .await?;
 
     Ok(())
