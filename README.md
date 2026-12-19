@@ -66,9 +66,10 @@ Use the application `DATABASE_URL` from [crates/app/.env.example](crates/app/.en
 | --- | --- |
 | `laravel_app` | HTTP requests, database sessions and rate limits on `127.0.0.1:5433` |
 | `laravel_worker` | Invitation delivery via `just worker` |
+| `laravel_operator` | Tenant provisioning only |
 | `laravel_migrator` | Schema ownership, `just migrate` and `just sqlx-prepare --check` |
 
-Rerun `just setup-database` after pulling migrations or grant changes. Run `cargo test -p app --test global_accounts --test tenancies` to test the restricted logins on a separate PostgreSQL container. See the [application configuration guide](crates/app/src/config/mod.rs) for deployment credentials.
+Rerun `just setup-database` after pulling migrations or grant changes. Run `cargo test -p app --test global_accounts --test tenancies --test provisioning` to test the restricted logins on a separate PostgreSQL container. See the [application configuration guide](crates/app/src/config/mod.rs) for deployment credentials.
 
 Run `docker compose down` to stop the service. The named volume keeps your database for the next run.
 

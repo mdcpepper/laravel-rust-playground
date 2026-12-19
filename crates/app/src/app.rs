@@ -42,6 +42,7 @@ pub fn configure() -> ApplicationBuilder {
         })
         .with_commands(|commands, _| {
             commands.discover("roles");
+            commands.discover("tenancy");
         })
         .with_auth(configure_session_auth)
         .with_routing(|routing, _| {

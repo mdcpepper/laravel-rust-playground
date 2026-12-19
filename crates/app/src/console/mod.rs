@@ -1,6 +1,9 @@
 //! Operator instructions for role management and scheduled invitation delivery.
 //!
-//! # Bootstrap or recover role management
+//! See [tenant provisioning](tenancy) for the operator-only `tenants:create`
+//! command. The account-based command below does not grant local tenant roles.
+//!
+//! # Bootstrap or recover account-based role management
 //!
 //! Registration grants no roles, even to the first account. **Restrict access
 //! to `roles:bootstrap` and its database credentials to trusted operators.**

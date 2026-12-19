@@ -123,7 +123,7 @@ pub use permit::{
     ActingUser, And, Authorized, BearerLookup, BearerProvider, Or, PermissionKey, PermissionRequirement, Permit,
     Policy, ReadPermit, TransactionPermit, UserPermissions, WritePermit, api_credentials, browser_session,
 };
-pub use provider::RolesServiceProvider;
+pub use provider::{RolesServiceProvider, register_tenant_roles};
 pub use repository::postgres::assignments::invitations::{
     InvitationGrantPermit, InvitationPermission, InvitationRoles, LockedRolePolicy,
 };

@@ -1,4 +1,8 @@
-//! Operations on the authenticated account's tenancies.
+//! Tenant provisioning and discovery.
+
+mod provision;
+
+pub(crate) use provision::{ProvisionRequest, ProvisionTenantAction};
 
 use laravel::{auth::Authenticatable, db::Transaction, str::Ulid};
 

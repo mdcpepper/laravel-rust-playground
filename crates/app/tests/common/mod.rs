@@ -8,10 +8,12 @@ pub mod locks;
 pub mod postgres;
 mod roles;
 mod sessions;
+mod tenants;
 
 pub use inviters::inviter;
 pub use roles::assign_role;
 pub use sessions::session_app;
+pub use tenants::TwoTenants;
 
 use laravel::{Application, foundation::ApplicationBuilder};
 

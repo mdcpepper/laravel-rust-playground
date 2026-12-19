@@ -24,6 +24,13 @@ use crate::{
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
+laravel::db::migrations!(fn tenant_migrations = "database/tenant_migrations");
+
+/// Installs scoped roles only in hosts that supply tenants and the eligibility view.
+pub fn register_tenant_roles(app: &mut Registrar) {
+    app.migrations().add(tenant_migrations());
+}
+
 /// Installs PostgreSQL role management and assignment routes for the host's guard identity.
 ///
 /// Register `RolesServiceProvider::for_user::<User>()` with the [identity type](trait@Authenticatable)

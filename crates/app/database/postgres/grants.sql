@@ -29,3 +29,5 @@ GRANT EXECUTE ON PROCEDURE acknowledge_invitation(bytea, timestamp) TO laravel_w
 GRANT SELECT, UPDATE (available_at), DELETE ON invitation_resend_limits TO laravel_worker;
 
 GRANT EXECUTE ON PROCEDURE discover_tenancies(text, bigint, bigint) TO laravel_app;
+
+GRANT EXECUTE ON PROCEDURE provision_tenant(text, text, text, text, timestamp) TO laravel_operator;

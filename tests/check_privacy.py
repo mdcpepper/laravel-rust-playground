@@ -24,6 +24,14 @@ ROLE_PROBES = {
     "replace_permit": ("E0616", "scope"),
 }
 
+TENANCY_PROBES = {
+    "operator": ("E0451", "ProvisionRequest"),
+    "forge": ("E0451", "TenantTransaction"),
+    "commit": ("E0505", "tx"),
+    "replace": ("E0616", "tx"),
+    "reuse": ("E0382", "request"),
+}
+
 USER_PROBES = {
     "password": ("E0603", "update_password"),
     "token": ("E0603", "update_remember_token"),
@@ -85,7 +93,7 @@ def compile_sibling(package, probes, probe):
     sys.exit(f"{result.stderr}Privacy check failed for {package}/{probe}, expected {probes.get(probe, 'success')}")
 
 
-for package, probes in [("roles", ROLE_PROBES), ("users", USER_PROBES)]:
+for package, probes in [("roles", ROLE_PROBES), ("users", USER_PROBES), ("tenancy", TENANCY_PROBES)]:
     compile_sibling(package, probes, "control")
     for name in probes:
         compile_sibling(package, probes, name)

@@ -8,7 +8,8 @@
 //! The application needs database cache access to enforce guest attempt limits.
 //!
 //! Provision independent login roles with deployment-specific passwords.
-//! Neither runtime login may own application objects, create schema objects,
+//! Reserve the separate `laravel_operator` login for tenant provisioning.
+//! No runtime login may own application objects, create schema objects,
 //! bypass row security, inherit privileged grants or assume a privileged role.
 //! Use a separate schema owner for migrations and checked query preparation.
 //! Give that owner schema creation rights and keep the public schema closed

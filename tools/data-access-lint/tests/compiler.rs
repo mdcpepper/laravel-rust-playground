@@ -164,6 +164,7 @@ fn protected_data_access() -> io::Result<()> {
             "unchecked laravel::db::table",
             "unchecked laravel::db::query!",
             "unchecked Transaction::query",
+            "inline Transaction::query",
             "assignments returning Builder",
             "role_count returning Query",
             "Builder::delete",
@@ -173,6 +174,7 @@ fn protected_data_access() -> io::Result<()> {
         ],
         &[
             "lib.rs:",
+            "database/tenant_migrations/install.rs:",
             "src/repository/postgres/backup.rs:",
             "src/repository/postgres/mod.rs:",
             "return domain data",

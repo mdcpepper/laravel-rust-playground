@@ -100,8 +100,8 @@ jobs:
                   just migrate
                   psql "$MIGRATION_DATABASE_URL" -v ON_ERROR_STOP=1 -f crates/app/database/postgres/grants.sql
 
-            - name: Test restricted application and worker logins
-              run: cargo test --locked -p app --test global_accounts --test tenancies
+            - name: Test restricted application, worker and operator logins
+              run: cargo test --locked -p app --test global_accounts --test tenancies --test provisioning
 
             - name: Check SQLx queries against PostgreSQL
               env:

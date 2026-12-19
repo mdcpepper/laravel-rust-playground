@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "CALL public.provision_tenant($1, $2, $3, $4, $5::timestamp)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Timestamp"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3f13c5dc5ab49eb3402bbfacf0cf70b8933292fbc2692c0f7eeffbf15bf5a14a"
+}

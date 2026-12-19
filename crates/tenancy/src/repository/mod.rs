@@ -1,16 +1,35 @@
-//! Account discovery runs before the browser selects a tenant.
+//! Account discovery and trusted creation of new organisations.
+
+#[cfg(permit_privacy)]
+mod permit_privacy;
+mod provision;
 
 use laravel::{
     db::{Json, Transaction},
     stream::iter,
 };
+pub use provision::TenantTransaction;
 
-use kernel::{UserId, database::postgres_transaction, pagination::PageOptions};
+use kernel::{TenantId, UserId, database::postgres_transaction, pagination::PageOptions};
 
-use crate::data::{TenanciesPage, TenancyData};
+use crate::{
+    actions::ProvisionRequest,
+    data::{TenanciesPage, TenancyData},
+};
 
-/// Reads current access for one authenticated account.
+/// Reads current access and provisions new tenants for eligible accounts.
 pub trait TenancyRepository: Send + Sync + 'static {
+    /// Creates the organisation and its first grant under console authority.
+    ///
+    /// # Errors
+    ///
+    /// Rejects ineligible recipients, previously bound transactions and failed writes.
+    fn provision(
+        &self,
+        tx: &mut Transaction<'_>,
+        request: ProvisionRequest,
+    ) -> impl Future<Output = laravel::Result<TenantId>> + Send;
+
     /// Returns the account's current tenancies in tenant ID order.
     ///
     /// # Errors
@@ -29,6 +48,10 @@ pub trait TenancyRepository: Send + Sync + 'static {
 pub struct DatabaseTenancyRepository;
 
 impl TenancyRepository for DatabaseTenancyRepository {
+    async fn provision(&self, tx: &mut Transaction<'_>, request: ProvisionRequest) -> laravel::Result<TenantId> {
+        Ok(TenantTransaction::provision(tx, request).await?.tenant())
+    }
+
     async fn discover<'tx>(
         &self,
         tx: &'tx mut Transaction<'_>,

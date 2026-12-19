@@ -5,9 +5,11 @@ pub mod common;
 use laravel::testing::prelude::*;
 use sqlx::{Acquire, PgPool};
 
-use common::postgres::{application, runtime_database};
+use common::{
+    TwoTenants,
+    postgres::{application, runtime_database},
+};
 use test_accounts::Account;
-use test_tenancy::Tenant;
 
 /// Overlapping access reveals only current tenancies of the verified session.
 #[laravel::test(app = common::create)]
@@ -272,32 +274,4 @@ async fn restricted_tenancy_queries_require_local_context(_fixtures: Application
     }
 
     Ok(())
-}
-
-/// Two independent organisations for tests with overlapping accounts.
-#[derive(Debug)]
-struct TwoTenants {
-    /// The first organisation.
-    acme: Tenant,
-
-    /// The second organisation.
-    globex: Tenant,
-}
-
-impl TwoTenants {
-    /// Creates both organisations without establishing access.
-    ///
-    /// # Errors
-    ///
-    /// Returns a database error if either insertion fails.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the operating system cannot supply randomness for a ULID.
-    async fn create() -> laravel::Result<Self> {
-        Ok(Self {
-            acme: Tenant::create("Acme").await?,
-            globex: Tenant::create("Globex").await?,
-        })
-    }
 }

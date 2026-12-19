@@ -5,7 +5,7 @@ use std::marker::PhantomData;
 use laravel::{auth::Authenticatable, container::Registrar, foundation::ServiceProvider, str::Ulid};
 
 use crate::{
-    actions::DiscoverTenanciesAction,
+    actions::{DiscoverTenanciesAction, ProvisionTenantAction},
     http::handlers::list::Tenancies,
     repository::{DatabaseTenancyRepository, TenancyRepository},
 };
@@ -30,7 +30,9 @@ impl<R> Provider<R> {
 impl<R: TenancyRepository + Default, U: Authenticatable<Id = Ulid>> ServiceProvider for Provider<R, U> {
     fn register(&self, app: &mut Registrar) {
         app.instance(DiscoverTenanciesAction::<R>::default());
+        app.instance(ProvisionTenantAction::<R>::default());
         app.migrations().add(migrations());
+        roles::register_tenant_roles(app);
 
         app.routing().api(|route| {
             route

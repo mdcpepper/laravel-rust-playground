@@ -1,5 +1,8 @@
 //! Only the PostgreSQL adapter can access role assignments.
 
+#[path = "../database/tenant_migrations/install.rs"]
+pub mod install;
+
 /// The repository contract also contains adapters outside the trusted module.
 pub mod repository {
     pub mod postgres;

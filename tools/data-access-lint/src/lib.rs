@@ -19,6 +19,8 @@
 //! binary sharing the library's name or a file imported from outside that directory
 //! with `#[path]` cannot claim the exception. Library modules directly under the
 //! package's `database/migrations/` and `database/seeders/` may run setup queries.
+//! The roles package also installs `database/tenant_migrations/` when its host
+//! provides tenants and tenancies. These migrations require file-backed SQL too.
 //!
 //! Production queries must originate in `kernel::query_file!`, including in seeders.
 //! Migrations may use file-backed SQL and schema builders. Only repositories in
@@ -382,11 +384,13 @@ fn query_policy(tcx: TyCtxt<'_>, expr: &Expr<'_>, span: Span, access: &Access) -
         return QueryPolicy::Forbidden;
     };
 
-    if file.parent() == Some(Path::new("database/migrations")) {
+    let name = path(tcx, tcx.parent_module(expr.hir_id).to_def_id());
+
+    if file.parent() == Some(Path::new("database/migrations"))
+        || (name.starts_with("roles::") && file.parent() == Some(Path::new("database/tenant_migrations")))
+    {
         return QueryPolicy::Migration;
     }
-
-    let name = path(tcx, tcx.parent_module(expr.hir_id).to_def_id());
 
     if repository(&name, &file) {
         return if test_package() {
