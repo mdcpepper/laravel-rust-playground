@@ -80,6 +80,45 @@ async fn registration_reclaims_the_reservation_at_expiry(app: Application) -> la
     Ok(())
 }
 
+/// Releasing the expired address and creating its replacement must commit together.
+#[laravel::test(app = common::create)]
+async fn a_skipped_registration_restores_the_expired_reservation(app: Application) -> laravel::Result<()> {
+    let inviter = common::inviter().await?;
+    let login = inviter.sign_in(&app).await?;
+
+    invite(&app, &login, EMAIL).await.assert_created();
+
+    let pending = Account::by_email(EMAIL).await?;
+
+    app.travel(49.hours());
+
+    db::query!(
+        "CREATE FUNCTION skip_registration() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN RETURN NULL; END $$;
+         CREATE TRIGGER skip_registration BEFORE INSERT ON users
+            FOR EACH ROW EXECUTE FUNCTION skip_registration()"
+    )
+    .unprepared()
+    .await?;
+
+    register(&app).await.assert_internal_server_error();
+
+    assert_eq!(Account::by_email(EMAIL).await?, pending);
+
+    app.assert_database_has("invitations", json!({"user_id": pending.id, "email": EMAIL}))
+        .await;
+
+    db::query!("DROP TRIGGER skip_registration ON users")
+        .statement()
+        .await?;
+
+    register(&app).await.assert_created();
+
+    app.assert_database_empty("invitations").await;
+
+    Ok(())
+}
+
 /// A stale invitation cannot release an account whose stored address or pending state has changed.
 #[laravel::test(app = common::create)]
 async fn expiry_requires_the_pending_account_and_its_original_address(app: Application) -> laravel::Result<()> {

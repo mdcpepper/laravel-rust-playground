@@ -233,6 +233,32 @@ async fn a_failed_assignment_rolls_back_bootstrap(app: Application) -> laravel::
     Ok(())
 }
 
+/// A successful statement that assigned no role must not leave an orphaned management role.
+#[laravel::test(app = common::create)]
+async fn bootstrap_rolls_back_when_the_assignment_is_skipped(app: Application) -> laravel::Result<()> {
+    let id = Account::verified().create().await?.id.to_string();
+
+    db::query!(
+        "CREATE FUNCTION skip_assignment() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN RETURN NULL; END $$;
+         CREATE TRIGGER skip_assignment BEFORE INSERT ON user_roles
+            FOR EACH ROW EXECUTE FUNCTION skip_assignment()"
+    )
+    .unprepared()
+    .await?;
+
+    app.command_args(["roles:bootstrap", &id, "editors", "Editors"])
+        .await
+        .assert_failed()
+        .assert_error_output_contains("The new role could not be assigned.");
+
+    app.assert_database_empty("roles").await;
+    app.assert_database_empty("role_permissions").await;
+    app.assert_database_empty("user_roles").await;
+
+    Ok(())
+}
+
 /// Both commands wait on their accounts. Only the winner of the key collision gains the role.
 #[laravel::test(app = common::create)]
 async fn concurrent_bootstraps_cannot_share_a_new_role(_fixture: Application) -> laravel::Result<()> {

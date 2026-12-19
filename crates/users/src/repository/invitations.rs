@@ -429,13 +429,8 @@ mod tests {
         Ok(())
     }
 
-    /// An acknowledgement for an in-flight code cannot clear a resend, even with identical lease times.
-    #[laravel::test(app = users_app)]
-    async fn an_old_acknowledgement_cannot_clear_a_resent_code(app: Application) -> laravel::Result<()> {
-        app.freeze_second();
-
-        let _mail = laravel::mail::fake();
-
+    /// Queue one invitation and return its owner and pending account ID.
+    async fn queue_invitation(app: &Application) -> laravel::Result<(crate::User, String)> {
         let owner = verified_user().await?;
 
         assign_reader(&owner).await?;
@@ -452,7 +447,71 @@ mod tests {
 
         issued.assert_status(201);
 
-        let id = String::deserialize(&issued.json()["id"])?;
+        Ok((owner, String::deserialize(&issued.json()["id"])?))
+    }
+
+    /// A late acknowledgement cannot clear a newer lease, even when both workers sent the same code.
+    #[laravel::test(app = users_app)]
+    async fn a_late_acknowledgement_preserves_the_renewed_lease(app: Application) -> laravel::Result<()> {
+        app.freeze_second();
+
+        let _mail = laravel::mail::fake();
+        let (_, id) = queue_invitation(&app).await?;
+
+        let claim = app.resolve::<ClaimInvitationDeliveryAction>().await;
+        let acknowledge = app.resolve::<AcknowledgeInvitationDeliveryAction>().await;
+
+        let first = claim_due(&claim)
+            .await?
+            .ok_or_else(|| laravel::Error::msg("Expected the initial lease"))?;
+
+        let late = first.send().await?;
+
+        app.travel(5.minutes());
+
+        let renewed = claim_due(&claim)
+            .await?
+            .ok_or_else(|| laravel::Error::msg("Expected a new lease at the deadline"))?;
+
+        assert_eq!(late.token_hash, renewed.delivery.token_hash);
+        assert!(late.lease_until < renewed.lease_until);
+
+        db::transaction(async |tx| acknowledge.execute(tx, late).await).await?;
+
+        let invitation = db::table("invitations").filter(db::col("user_id").eq(&id));
+
+        assert_eq!(
+            invitation.value::<laravel::time::Timestamp>("deliver_at").await?,
+            Some(renewed.lease_until)
+        );
+
+        app.assert_database_has(
+            "invitations",
+            json!({"user_id": id, "encrypted_code": renewed.delivery.encrypted_code}),
+        )
+        .await;
+
+        let sent = renewed.send().await?;
+
+        db::transaction(async |tx| acknowledge.execute(tx, sent).await).await?;
+
+        app.assert_database_has(
+            "invitations",
+            json!({"user_id": id, "encrypted_code": null, "deliver_at": null}),
+        )
+        .await;
+
+        Ok(())
+    }
+
+    /// An acknowledgement for an in-flight code cannot clear a resend, even with identical lease times.
+    #[laravel::test(app = users_app)]
+    async fn an_old_acknowledgement_cannot_clear_a_resent_code(app: Application) -> laravel::Result<()> {
+        app.freeze_second();
+
+        let _mail = laravel::mail::fake();
+
+        let (owner, id) = queue_invitation(&app).await?;
 
         let claim = app.resolve::<ClaimInvitationDeliveryAction>().await;
         let acknowledge = app.resolve::<AcknowledgeInvitationDeliveryAction>().await;

@@ -424,6 +424,41 @@ async fn resend_rolls_back_delivery_and_allowance_together(app: Application) -> 
     Ok(())
 }
 
+/// If the allowance update affects no rows, the original delivered code must still work.
+#[laravel::test(app = invitation_app)]
+async fn a_skipped_allowance_update_rolls_back_the_rotation(app: Application) -> laravel::Result<()> {
+    let owner = common::inviter().await?;
+    let login = owner.sign_in(&app).await?;
+    let original = invite_as(&app, &login).await?;
+    let id = Account::by_email(EMAIL).await?.id;
+
+    db::query!(
+        "CREATE FUNCTION skip_allowance() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN RETURN NULL; END $$;
+         CREATE TRIGGER skip_allowance BEFORE UPDATE ON invitation_resend_limits
+            FOR EACH ROW EXECUTE FUNCTION skip_allowance()"
+    )
+    .unprepared()
+    .await?;
+
+    app.post(format!("/api/invitations/{id}/resend"))
+        .with_cookies_from(&login)
+        .await
+        .assert_not_found();
+
+    app.assert_database_empty("invitation_resend_limits").await;
+
+    app.assert_database_has(
+        "invitations",
+        json!({"user_id":id, "encrypted_code":null, "deliver_at":null}),
+    )
+    .await;
+
+    accept(&app, &original, PASSWORD).await.assert_no_content();
+
+    Ok(())
+}
+
 /// The first rotation gets the full minute even when both transactions wait for the allowance table.
 #[laravel::test(app = invitation_app)]
 async fn concurrent_resends_share_one_window_starting_at_rotation(fixture: Application) -> laravel::Result<()> {

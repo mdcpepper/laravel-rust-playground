@@ -71,6 +71,59 @@ fn discovers_new_packages_and_uses_their_declared_targets() -> io::Result<()> {
     Ok(())
 }
 
+/// A root outside src can register a shared file, but an integration test cannot.
+#[test]
+fn follows_external_library_roots_without_counting_test_imports() -> io::Result<()> {
+    let diagnostics = check(
+        &[
+            (
+                "reports/Cargo.toml",
+                "[package]\nname='reports'\nversion='0.1.0'\n[lib]\npath='lib.rs'",
+            ),
+            (
+                "reports/lib.rs",
+                r#"
+                    #[cfg(test)] #[path = "./src/shared.rs"] mod fixture;
+                    #[cfg(not(test))] #[path = "./src/shared.rs"] mod shared;
+                "#,
+            ),
+            ("reports/src/shared.rs", "mod detail;"),
+            ("reports/src/detail.rs", ""),
+            ("reports/src/orphan.rs", ""),
+            ("reports/tests/export.rs", r#"#[path = "../src/orphan.rs"] mod orphan;"#),
+        ],
+        false,
+    )?;
+
+    assert!(diagnostics.contains("reports/src/orphan.rs:1:1"), "{diagnostics}");
+    assert!(!diagnostics.contains("shared.rs:"), "{diagnostics}");
+    assert!(!diagnostics.contains("detail.rs:"), "{diagnostics}");
+
+    Ok(())
+}
+
+/// An unsupported override must not implicitly register another source in the package.
+#[test]
+fn rejects_unreachable_files_with_invalid_path_overrides() -> io::Result<()> {
+    let diagnostics = check(
+        &[
+            (
+                "app/src/lib.rs",
+                r#"
+                    #[path("hidden.rs")] mod malformed;
+                    #[path = "../../../../crates/app/src/hidden.rs"] mod outside;
+                "#,
+            ),
+            ("app/src/hidden.rs", ""),
+        ],
+        false,
+    )?;
+
+    assert!(diagnostics.contains("app/src/hidden.rs:1:1"), "{diagnostics}");
+
+    Ok(())
+}
+
 /// Assert the process exit status and preserve diagnostics for more specific assertions.
 ///
 /// # Errors

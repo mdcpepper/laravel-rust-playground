@@ -173,6 +173,27 @@ async fn invitations_store_exactly_the_reachable_role_powers(app: Application) -
     Ok(())
 }
 
+/// A missing descendant in the stored offer cannot authorize its current powers.
+#[laravel::test(app = invitation_app)]
+async fn an_incomplete_offer_blocks_resend_and_activation(app: Application) -> laravel::Result<()> {
+    let owner = sponsor().await?;
+    let login = owner.sign_in(&app).await?;
+    let code = invite_with_roles(&app, &login, &["alpha"]).await?;
+    let id = Account::by_email(EMAIL).await?.id;
+
+    db::query!("UPDATE invitations SET role_policy = role_policy #- ARRAY['powers', 'gamma']")
+        .statement()
+        .await?;
+
+    app.post(format!("/api/invitations/{id}/resend"))
+        .with_cookies_from(&login)
+        .await
+        .assert_status(409);
+
+    app.assert_database_empty("invitation_resend_limits").await;
+    assert_unusable_code(&app, &code).await
+}
+
 /// A new sensitive permission two edges away expands the approved role.
 #[laravel::test(app = invitation_app)]
 async fn two_hop_expansion_blocks_activation(app: Application) -> laravel::Result<()> {

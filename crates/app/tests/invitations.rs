@@ -77,6 +77,26 @@ async fn inviting_users_requires_an_array_for_roles(app: Application) -> laravel
     Ok(())
 }
 
+/// An empty selection does not require grant authority, even when another field is invalid.
+#[laravel::test(app = common::create)]
+async fn an_empty_role_selection_preserves_invitation_field_errors(app: Application) -> laravel::Result<()> {
+    let inviter = inviter().await?;
+    let login = inviter.sign_in(&app).await?;
+
+    app.post("/api/invitations")
+        .with_cookies_from(&login)
+        .json(json!({"email":"recipient@example.test", "name":" ", "roles":[]}))
+        .await
+        .assert_unprocessable()
+        .assert_invalid(&["name"])
+        .assert_valid(&["roles"]);
+
+    app.assert_database_count("users", 1).await;
+    app.assert_database_empty("invitations").await;
+
+    Ok(())
+}
+
 /// Omitted and empty roles create the same kind of pending account and queue its delivery.
 #[laravel::test(app = common::create)]
 async fn inviting_users_reserves_roleless_pending_accounts(app: Application) -> laravel::Result<()> {

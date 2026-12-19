@@ -35,6 +35,25 @@ fn registration_keeps_declarations_in_lexical_order() {
     assert_eq!(config.section::<PermissionCatalog>().keys().collect::<Vec<_>>(), keys);
 }
 
+/// Later provider registrations cannot expand a previously captured catalog.
+#[test]
+fn cloned_catalog_keeps_its_original_declarations() -> laravel::Result<()> {
+    let mut config = Config::default();
+
+    GrantRoles::PERMISSION.register(&mut config);
+
+    let snapshot = config.section::<PermissionCatalog>().clone();
+
+    let new = Permission::new("reports.view");
+    new.register(&mut config);
+
+    assert_eq!(snapshot.decode("roles.grant")?, GrantRoles::PERMISSION);
+    assert!(snapshot.decode(new.key()).is_err());
+    assert_eq!(config.section::<PermissionCatalog>().decode(new.key())?, new);
+
+    Ok(())
+}
+
 /// A second provider cannot silently redeclare an existing key.
 #[test]
 #[should_panic(expected = "Duplicate permission key: reports")]

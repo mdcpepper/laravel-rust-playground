@@ -132,6 +132,10 @@ pub(crate) fn configure() -> ApplicationBuilder {
                 .middleware(crate::api_credentials::<TestAccount>());
 
             route
+                .get("/other-credentials", async || {})
+                .middleware(crate::api_credentials::<OtherAccount>());
+
+            route
                 .middleware(crate::api_credentials::<TestAccount>())
                 .group(|route| {
                     route

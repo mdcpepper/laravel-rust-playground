@@ -107,11 +107,26 @@ mod tests {
     use laravel::testing::prelude::*;
 
     use crate::{
-        GrantRoles,
-        permit::ResolvePermissionsAction,
+        ActingUser, GrantRoles,
+        permit::{Credential, ResolvePermissionsAction},
         repository::MockRolesRepository,
         testing::{OtherAccount, TestAccount, management_account, mock_roles_app, roles_app},
     };
+
+    /// Logging a verified actor should identify the account without exposing its bearer scopes.
+    #[laravel::test]
+    async fn actor_debug_only_reports_the_verified_id() -> laravel::Result<()> {
+        let account = TestAccount::default();
+        let id = account.id;
+        let credential = Credential::Bearer(vec![GrantRoles::PERMISSION]);
+
+        ActingUser::with_credential(account, credential, async |actor| {
+            assert_eq!(format!("{actor:?}"), format!("Actor {{ id: {id:?}, .. }}"));
+
+            Ok(())
+        })
+        .await
+    }
 
     /// A host using only Laravel's test sign-in still rejects anonymous requests as guests.
     #[laravel::test(app = roles_app)]
@@ -136,6 +151,12 @@ mod tests {
             password: None,
             remember_token: None,
         };
+
+        app.get("/api/other-credentials")
+            .acting_as(&manager)
+            .acting_as(&other)
+            .await
+            .assert_forbidden();
 
         app.get("/api/other-model")
             .acting_as(&manager)
