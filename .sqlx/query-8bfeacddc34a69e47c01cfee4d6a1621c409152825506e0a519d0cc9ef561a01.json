@@ -1,0 +1,46 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH candidates AS MATERIALIZED (\n    SELECT DISTINCT ON (target) target, source\n    FROM role_grant_paths\n    WHERE user_id = $1::text AND target IN (SELECT jsonb_array_elements_text($2::jsonb))\n    ORDER BY target, source\n), chosen AS (\n    -- Avoid waiting on unrelated locks for an already unsupported batch.\n    SELECT * FROM candidates\n    WHERE NOT EXISTS (SELECT jsonb_array_elements_text($2::jsonb) EXCEPT SELECT target FROM candidates)\n), locked AS (\n    SELECT ur.role AS assigned, rp.role AS grantor, rule.source, rule.target\n    FROM chosen\n    JOIN user_roles ur ON ur.user_id = $1::text AND ur.role = chosen.source\n    JOIN role_permissions rp ON rp.role = chosen.source AND rp.permission = $3\n    JOIN role_grant_rules rule ON rule.source = chosen.source AND rule.target = chosen.target\n    ORDER BY chosen.target\n    FOR SHARE OF ur, rp, rule\n)\nSELECT to_jsonb(ARRAY(SELECT assigned FROM locked)) AS \"assigned!\",\n       to_jsonb(ARRAY(SELECT grantor FROM locked)) AS \"grantors!\",\n       to_jsonb(ARRAY(SELECT ARRAY[source, target] FROM locked)) AS \"rules!\",\n       (SELECT count(*) FROM locked) <> (SELECT count(*) FROM chosen) AS \"missed!\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "assigned!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "grantors!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "rules!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "missed!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Jsonb",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "8bfeacddc34a69e47c01cfee4d6a1621c409152825506e0a519d0cc9ef561a01"
+}

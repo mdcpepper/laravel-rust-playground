@@ -1,10 +1,14 @@
 //! Direct grant choices and role assignment under a locked grant path.
 
-use laravel::{db::Transaction, str::Ulid, validation};
+use laravel::{
+    db::{Json, Transaction},
+    str::Ulid,
+    validation,
+};
 
 use kernel::database::postgres_transaction;
 
-use crate::{GrantRoles, Permit, RequestedRole, RoleGrantData, RoleKey};
+use crate::{GrantRoles, Permit, RequestedRole, RoleGrantData, RoleKey, grant_paths};
 
 /// A specific role assignment approved under the recipient and grant-path locks.
 #[derive(Debug)]
@@ -55,7 +59,7 @@ impl<'tx, 'conn> LockedGrant<'tx, 'conn> {
             validation::invalid!(role => "The selected role is invalid.");
         };
 
-        if !lock_grant_paths(tx, target.actor_id, &[&role]).await? {
+        if !lock_grant_paths(tx, target.actor_id, &[role.as_str()]).await? {
             return Err(laravel::abort(403));
         }
 
@@ -86,12 +90,23 @@ impl<'tx, 'conn> LockedGrant<'tx, 'conn> {
     }
 }
 
-/// Locks one supporting assignment, grant permission and direct rule for each distinct target.
+/// Locks the evidence for [direct grants](crate::grant_paths) and invitations.
 ///
-/// Each path must supply both `roles.grant` and the direct rule from the
-/// same assigned role. If a path disappears while PostgreSQL waits for a
-/// lock, the next statement can select another complete path. Returns
-/// `false` if any requested role has no such path.
+/// The `role_grant_paths` view must expose every direct path for this actor.
+/// PostgreSQL selects one source per target, skipping the locks altogether
+/// when a target has no candidate. For each chosen source the statement
+/// locks three rows with `FOR SHARE` and returns their role keys.
+///
+/// - `user_roles(actor_id, role)` supplies an assignment for this actor.
+/// - `role_permissions(role, 'roles.grant')` supplies a grant permission.
+/// - `role_grant_rules(source, target)` supplies an explicit edge.
+///
+/// The three primary keys ensure at most one match per choice. A smaller
+/// locked count means a path disappeared while waiting. Discard that attempt
+/// and choose again on a fresh `READ COMMITTED` snapshot. Only the verified
+/// check of the returned facts can authorize the batch. The caller writes in
+/// the same transaction. Competing updates and deletes must wait until commit,
+/// rollback or rollback to a savepoint preceding the locks.
 ///
 /// # Errors
 ///
@@ -99,25 +114,32 @@ impl<'tx, 'conn> LockedGrant<'tx, 'conn> {
 pub(super) async fn lock_grant_paths(
     tx: &mut Transaction<'_>,
     actor_id: Ulid,
-    targets: &[&RoleKey],
+    requested: &[&str],
 ) -> laravel::Result<bool> {
-    if targets.is_empty() {
-        return Ok(true);
-    }
-
     loop {
-        let granted = kernel::query_file!(
+        let evidence = kernel::query_file!(
             tx,
             "database/queries/lock_grant_paths.sql",
             actor_id.to_string(),
-            laravel::db::Json(targets);
-            scalar<Option<bool>>
+            Json(requested),
+            GrantRoles::PERMISSION.key();
+            select_one_as {
+                assigned: Json<Vec<String>> = "assigned!",
+                grantors: Json<Vec<String>> = "grantors!",
+                rules: Json<Vec<(String, String)>> = "rules!",
+                missed: bool = "missed!",
+            }
         )
         .await?
         .ok_or_else(|| laravel::Error::msg("Expected a row from lock_grant_paths"))?;
 
-        if let Some(granted) = granted {
-            return Ok(granted);
+        if !evidence.missed {
+            return Ok(grant_paths::covers(
+                requested,
+                &evidence.assigned.0,
+                &evidence.grantors.0,
+                &evidence.rules.0,
+            ));
         }
     }
 }

@@ -38,13 +38,13 @@ pub struct InvitationRoles {
     powers: BTreeMap<RoleKey, Powers>,
 }
 
-/// Powers held by one role in the reachable delegation graph.
+/// Policy facts for one role, stored by stable key.
 #[derive(Debug, Serialize, Deserialize)]
 struct Powers {
     /// Permission keys held directly on the role.
     permissions: BTreeSet<String>,
 
-    /// Direct delegation targets enabled by this role's grant permission.
+    /// Configured targets on read. Only enabled targets enter the offer.
     targets: BTreeSet<RoleKey>,
 }
 
@@ -108,11 +108,12 @@ impl InvitationRoles {
         let mut policy = LockedRolePolicy::lock(tx).await?;
 
         let requested = permit.lock_in(policy.tx).await?;
-        let powers = policy.reachable_powers(requested).await?;
+        let powers = policy.candidates(requested).await?.offer()?;
 
         let known: Vec<_> = requested
             .iter()
             .filter(|key| key.is_valid() && powers.contains_key(*key))
+            .map(RoleKey::as_str)
             .collect();
 
         if !lock_grant_paths(policy.tx, actor, &known).await? {
@@ -157,20 +158,15 @@ impl InvitationRoles {
         mut policy: LockedRolePolicy<'_, '_>,
         inviter: Ulid,
     ) -> laravel::Result<InvitationApproval> {
-        let current = policy.reachable_powers(&self.requested).await?;
-
-        let current = snapshot_rows(&current);
-        let requested: Vec<_> = self.requested.iter().map(RoleKey::as_str).collect();
-
-        let comparison = invitation_powers::compare(&requested, &current, &snapshot_rows(&self.powers));
+        let candidates = policy.candidates(&self.requested).await?;
+        let current = candidates.snapshot()?;
+        let comparison = invitation_powers::compare(&candidates.requested, &current, &snapshot_rows(&self.powers));
 
         if comparison == Comparison::MissingRole {
             return Ok(InvitationApproval::ChangedPowers);
         }
 
-        let targets: Vec<_> = self.requested.iter().collect();
-
-        if !lock_grant_paths(policy.tx, inviter, &targets).await? {
+        if !lock_grant_paths(policy.tx, inviter, &candidates.requested).await? {
             return Ok(InvitationApproval::MissingGrant);
         }
 
@@ -182,7 +178,54 @@ impl InvitationRoles {
     }
 }
 
-/// Borrows every entry of the stored or current graph using the same stable key representation.
+/// A single policy read, including the requested keys even when some are absent.
+#[derive(Debug)]
+struct Candidates<'a> {
+    /// All requested assignments, independent of catalog membership.
+    requested: Vec<&'a str>,
+
+    /// Permissions and unfiltered source-target rules from PostgreSQL.
+    roles: BTreeMap<RoleKey, Powers>,
+}
+
+impl Candidates<'_> {
+    /// Owns the verified rows for storage in the invitation's JSON policy.
+    ///
+    /// # Errors
+    ///
+    /// Propagates an incomplete policy read.
+    fn offer(&self) -> laravel::Result<BTreeMap<RoleKey, Powers>> {
+        Ok(self
+            .snapshot()?
+            .into_iter()
+            .map(|row| {
+                let powers = Powers {
+                    permissions: row.permissions.into_iter().map(str::to_owned).collect(),
+                    targets: row.targets.into_iter().map(RoleKey::new).collect(),
+                };
+
+                (RoleKey::new(row.key), powers)
+            })
+            .collect())
+    }
+
+    /// Constructs the effective snapshot used at issue, resend and acceptance.
+    ///
+    /// # Errors
+    ///
+    /// Rejects an incomplete policy read if an enabled edge has no target row.
+    fn snapshot(&self) -> laravel::Result<Vec<RolePowers<'_>>> {
+        invitation_powers::snapshot(
+            &self.requested,
+            &snapshot_rows(&self.roles),
+            GrantRoles::PERMISSION.key(),
+        )
+        .ok_or_else(|| laravel::Error::msg("Missing target of an effective role grant rule"))
+    }
+}
+
+/// Both maps have one entry per stable key. Transparent `RoleKey` and JSON
+/// encoding preserve the string equality required by the comparison proof.
 fn snapshot_rows(graph: &BTreeMap<RoleKey, Powers>) -> Vec<RolePowers<'_>> {
     graph
         .iter()
@@ -306,7 +349,17 @@ pub struct LockedRolePolicy<'tx, 'conn> {
 }
 
 impl<'tx, 'conn> LockedRolePolicy<'tx, 'conn> {
-    /// Holds both policy tables stable, including keys and edges that do not exist yet.
+    /// A PostgreSQL `SHARE` lock on `role_permissions` and `role_grant_rules`
+    /// excludes concurrent edits, including insertions and cascading changes,
+    /// until commit, rollback or rollback to an earlier savepoint. Read policy
+    /// after acquiring both locks so a waiting `READ COMMITTED` transaction sees
+    /// the winning edit. The caller must keep the locks and leave policy untouched.
+    ///
+    /// The role catalog itself remains writable. A successful invitation check
+    /// has a direct rule referencing every requested key, and every descendant
+    /// is a rule target. Their foreign keys prevent those roles disappearing
+    /// without a corresponding edit to the locked rules. Assignments are
+    /// checked and locked separately by `lock_grant_paths`.
     ///
     /// # Errors
     ///
@@ -319,17 +372,20 @@ impl<'tx, 'conn> LockedRolePolicy<'tx, 'conn> {
         Ok(Self { tx })
     }
 
-    /// Reads the effective graph from the requested roots. PostgreSQL's recursive UNION visits each key once.
+    /// PostgreSQL supplies the existing valid roots and each candidate's full
+    /// permission and rule sets in one statement. The primary keys identify
+    /// roles, permission pairs and rule pairs uniquely. The recursive `UNION`
+    /// limits the read to candidates along active rules, including cycles.
+    /// The verified traversal independently filters the raw rules and checks
+    /// for missing successors. It can discard unrelated rows, but relies on
+    /// PostgreSQL to report every existing root and every fact for each source.
     ///
     /// # Errors
     ///
     /// Returns a storage error if the graph cannot be read.
-    async fn reachable_powers(&mut self, roots: &BTreeSet<RoleKey>) -> laravel::Result<BTreeMap<RoleKey, Powers>> {
-        let roots: Vec<_> = roots
-            .iter()
-            .filter(|key| key.is_valid())
-            .map(|key| key.as_str().to_owned())
-            .collect();
+    async fn candidates<'a>(&mut self, roots: &'a BTreeSet<RoleKey>) -> laravel::Result<Candidates<'a>> {
+        let requested = roots.iter().map(RoleKey::as_str).collect();
+        let roots: Vec<_> = roots.iter().filter(|key| key.is_valid()).map(RoleKey::as_str).collect();
 
         let rows = kernel::query_file!(
             self.tx,
@@ -343,16 +399,19 @@ impl<'tx, 'conn> LockedRolePolicy<'tx, 'conn> {
         )
         .await?;
 
-        rows.into_iter()
+        let roles = rows
+            .into_iter()
             .map(|row| {
-                Ok((
+                (
                     row.key,
                     Powers {
                         permissions: row.permissions.0,
                         targets: row.targets.0,
                     },
-                ))
+                )
             })
-            .collect()
+            .collect();
+
+        Ok(Candidates { requested, roles })
     }
 }

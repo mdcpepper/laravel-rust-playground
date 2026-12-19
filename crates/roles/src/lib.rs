@@ -99,6 +99,7 @@
 
 mod actions;
 mod data;
+mod grant_paths;
 mod http;
 mod invitation_powers;
 mod permission_rule;

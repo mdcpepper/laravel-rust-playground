@@ -1,0 +1,37 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH RECURSIVE candidates(key) AS (\n    SELECT key FROM roles WHERE key IN (SELECT jsonb_array_elements_text($1::jsonb))\n    UNION\n    SELECT rule.target FROM candidates\n    JOIN active_role_grant_rules rule ON rule.source = candidates.key\n)\nSELECT key AS \"key!\",\n       to_jsonb(ARRAY(SELECT permission::text FROM role_permissions WHERE role = candidates.key)) AS \"permissions!\",\n       to_jsonb(ARRAY(SELECT target::text FROM role_grant_rules WHERE source = candidates.key)) AS \"targets!\"\nFROM candidates\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "key!",
+        "type_info": "Varchar",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "permissions!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "targets!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Jsonb"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "499887997109e6bbbdf38ccf7c4537ccaad791095ab77cc63e739c4a911197d8"
+}

@@ -121,6 +121,58 @@ async fn assigned_roles(recipient: Ulid) -> laravel::Result<Vec<String>> {
         .await
 }
 
+/// The two roots share gamma. Alpha and beta cycle, alpha grants itself,
+/// and the disconnected island must stay out of both offers.
+#[laravel::test(app = invitation_app)]
+async fn invitations_store_exactly_the_reachable_role_powers(app: Application) -> laravel::Result<()> {
+    let login = sponsor().await?.sign_in(&app).await?;
+
+    db::query!(
+        "INSERT INTO roles VALUES ('delta','Delta'), ('island','Island');
+         INSERT INTO role_permissions VALUES ('delta','roles.grant'), ('island','roles.grant'), ('extra','roles.manage');
+         INSERT INTO role_grant_rules VALUES ('sponsors','delta'), ('delta','gamma'), ('island','island')"
+    )
+    .unprepared()
+    .await?;
+
+    let issue = async |email: &'static str| {
+        app.post("/api/invitations")
+            .with_cookies_from(&login)
+            .json(json!({"name":"Reader", "email":email, "roles":["delta","alpha","alpha"]}))
+            .await
+            .assert_status(201)
+            .assert_json_path("requested_roles", json!(["alpha", "delta"]));
+
+        db::table("invitations")
+            .filter(db::col("email").eq(email))
+            .value::<serde_json::Value>("role_policy")
+            .await
+    };
+
+    let mut expected = json!({
+        "requested": ["alpha", "delta"],
+        "powers": {
+            "alpha": {"permissions": ["roles.grant"], "targets": ["alpha", "beta"]},
+            "beta": {"permissions": ["roles.grant"], "targets": ["alpha", "gamma"]},
+            "delta": {"permissions": ["roles.grant"], "targets": ["gamma"]},
+            "gamma": {"permissions": ["users.list"], "targets": []}
+        }
+    });
+
+    assert_eq!(issue("before@example.test").await?.as_ref(), Some(&expected));
+
+    db::table("role_permissions")
+        .insert(db::values! {role:"gamma", permission:"roles.grant"})
+        .await?;
+
+    expected["powers"]["gamma"] = json!({"permissions": ["roles.grant", "users.list"], "targets": ["extra"]});
+    expected["powers"]["extra"] = json!({"permissions": ["roles.manage"], "targets": []});
+
+    assert_eq!(issue("after@example.test").await?, Some(expected));
+
+    Ok(())
+}
+
 /// A new sensitive permission two edges away expands the approved role.
 #[laravel::test(app = invitation_app)]
 async fn two_hop_expansion_blocks_activation(app: Application) -> laravel::Result<()> {
@@ -286,12 +338,11 @@ async fn accept_during_edit(app: &Application, code: &str, edit: &'static str) -
 }
 
 /// A concurrent edit that invalidates the invitation leaves the account pending.
-async fn race_edit(fixture: &Application, edit: &'static str) -> laravel::Result<()> {
-    let code = sponsored_invitation(fixture, &["alpha"]).await?;
+async fn assert_edit_blocks_acceptance(code: &str, edit: &'static str) -> laravel::Result<()> {
     let app = app_with_committed_invitation().await?;
 
     app.scope(async || {
-        accept_during_edit(&app, &code, edit)
+        accept_during_edit(&app, code, edit)
             .await?
             .assert_unprocessable()
             .assert_invalid(&["token"]);
@@ -304,13 +355,37 @@ async fn race_edit(fixture: &Application, edit: &'static str) -> laravel::Result
 /// An uncommitted new edge must be included if its writer wins the policy lock.
 #[laravel::test(app = invitation_app)]
 async fn a_concurrent_edge_insertion_blocks_activation(fixture: Application) -> laravel::Result<()> {
-    race_edit(&fixture, "INSERT INTO role_grant_rules VALUES ('alpha','gamma')").await
+    let code = sponsored_invitation(&fixture, &["alpha"]).await?;
+
+    assert_edit_blocks_acceptance(&code, "INSERT INTO role_grant_rules VALUES ('alpha','gamma')").await
 }
 
 /// Removing the inviter’s only complete path while acceptance waits denies the entire operation.
 #[laravel::test(app = invitation_app)]
 async fn a_concurrent_grant_revocation_blocks_activation(fixture: Application) -> laravel::Result<()> {
-    race_edit(&fixture, "DELETE FROM user_roles WHERE role='sponsors'").await
+    let code = sponsored_invitation(&fixture, &["alpha"]).await?;
+
+    assert_edit_blocks_acceptance(&code, "DELETE FROM user_roles WHERE role='sponsors'").await
+}
+
+/// Two sources cover alpha, but only sponsors can grant extra. Losing that
+/// assignment while locking the second target must leave both roles pending.
+#[laravel::test(app = invitation_app)]
+async fn multiple_grant_paths_for_one_role_cannot_cover_a_lost_path_for_another(
+    fixture: Application,
+) -> laravel::Result<()> {
+    let inviter = sponsor().await?;
+
+    common::assign_role(&inviter, "delegates", &[GrantRoles::PERMISSION]).await?;
+
+    db::table("role_grant_rules")
+        .insert(db::values! {source: "delegates", target: "alpha"})
+        .await?;
+
+    let login = inviter.sign_in(&fixture).await?;
+    let code = invite_with_roles(&fixture, &login, &["alpha", "extra"]).await?;
+
+    assert_edit_blocks_acceptance(&code, "DELETE FROM user_roles WHERE role='sponsors'").await
 }
 
 /// A two-role invitation can still be accepted when the second target's grant path moves during locking.

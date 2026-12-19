@@ -1,7 +1,5 @@
-//! Checks complete snapshots of the effective delegation graph. PostgreSQL supplies one
-//! row per reachable stable key. Its recursive UNION follows outgoing rules only from
-//! roles holding `roles.grant`, so cycles and self-grants need no special case here.
-//! The caller holds the policy tables stable until the resend or acceptance commits.
+//! Constructs and compares invitation snapshots by stable role key.
+//! [Traversal](reachable) selects each role's effective powers before comparison.
 
 #![expect(
     clippy::needless_range_loop,
@@ -11,9 +9,12 @@
 
 use vstd::{hash_map::StringHashMap, hash_set::StringHashSet, prelude::*};
 
+mod reachable;
+pub(crate) use reachable::snapshot;
+
 verus! {
 
-/// One reachable role, identified by its stable key in both snapshots.
+/// One role in a policy read or an effective invitation snapshot.
 #[derive(Debug)]
 pub(crate) struct RolePowers<'a> {
     /// Stable role key.
@@ -22,7 +23,7 @@ pub(crate) struct RolePowers<'a> {
     /// Permission keys on this role.
     pub(crate) permissions: Vec<&'a str>,
 
-    /// Effective direct grant targets of this role.
+    /// Explicit targets in policy input. Snapshots retain only effective targets.
     pub(crate) targets: Vec<&'a str>,
 }
 
@@ -46,7 +47,7 @@ pub(crate) fn compare(
     current: &[RolePowers<'_>],
     offered: &[RolePowers<'_>],
 ) -> (result: Comparison)
-    requires forall|i: int, j: int| #![auto] 0 <= i < j < offered.len() ==> offered@[i].key@ != offered@[j].key@,
+    requires unique(offered@),
     ensures
         !(result is MissingRole) == (forall|i: int| #![auto] 0 <= i < requested.len() ==> present(current@, requested@[i])),
         (result is WithinOffer) <==> (
@@ -102,6 +103,11 @@ fn subset(current: &[&str], offered: &[&str]) -> (ok: bool)
 /// Whether the snapshot includes a role with this stable key.
 pub(crate) closed spec fn present(rows: Seq<RolePowers<'_>>, key: &str) -> bool {
     exists|i: int| #![auto] 0 <= i < rows.len() && rows[i].key@ == key@
+}
+
+/// One definition per stable key, independent of row order.
+pub(crate) closed spec fn unique(rows: Seq<RolePowers<'_>>) -> bool {
+    forall|i: int, j: int| #![auto] 0 <= i < j < rows.len() ==> rows[i].key@ != rows[j].key@
 }
 
 /// Whether an offered row covers this role and both kinds of power.
@@ -164,7 +170,7 @@ fn requested_exist(requested: &[&str], current: &[RolePowers<'_>]) -> (ok: bool)
 /// Compares every reachable role against the offer by stable key.
 #[verifier::loop_isolation(false)]
 fn powers_within(current: &[RolePowers<'_>], offered: &[RolePowers<'_>]) -> (ok: bool)
-    requires forall|i: int, j: int| #![auto] 0 <= i < j < offered.len() ==> offered@[i].key@ != offered@[j].key@,
+    requires unique(offered@),
     ensures ok == (forall|i: int| #![auto] 0 <= i < current.len() ==> was_offered(offered@, current@[i])),
 {
     let roles = index(offered);
