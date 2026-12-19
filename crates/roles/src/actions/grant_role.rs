@@ -178,7 +178,7 @@ mod tests {
         ActingUser::in_request(two_source, async |actor| {
             let two_source_permit = actor.permit::<GrantRoles>(Ok(Params(target.id))).await?;
 
-            let mut grant = ActingUser::in_request(single_source, async |actor| {
+            let mut grant = Box::pin(ActingUser::in_request(single_source, async |actor| {
                 let single_source_permit = actor.permit::<GrantRoles>(Ok(Params(target.id))).await?;
                 let mut grant = db::begin().await?;
 
@@ -204,7 +204,7 @@ mod tests {
                     .await?;
 
                 Ok(grant)
-            })
+            }))
             .await?;
 
             let assignment = action

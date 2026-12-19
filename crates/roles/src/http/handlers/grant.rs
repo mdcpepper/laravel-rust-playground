@@ -44,13 +44,13 @@ impl RoleGrants {
     ///
     /// Call `GET /api/users` with `users.list` to find the recipient. If you use
     /// one bearer token for both requests, it needs both scopes. Each `data[].id`
-    /// is a canonical 26-character ULID string. This response excerpt shows one account.
+    /// is a lowercase 26-character ULID. The route accepts either case.
     ///
     /// ```json
     /// {
     ///   "data": [
     ///     {
-    ///       "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+    ///       "id": "01arz3ndektsv4rrffq69g5fav",
     ///       "name": "Alex Lee",
     ///       "email": "alex@example.com"
     ///     }
@@ -61,7 +61,7 @@ impl RoleGrants {
     /// Use that ID to grant the `auditor` role.
     ///
     /// ```http
-    /// POST /api/users/01ARZ3NDEKTSV4RRFFQ69G5FAV/roles HTTP/1.1
+    /// POST /api/users/01arz3ndektsv4rrffq69g5fav/roles HTTP/1.1
     /// Authorization: Bearer <token>
     /// Content-Type: application/json
     ///
@@ -73,7 +73,7 @@ impl RoleGrants {
     /// already holds the role. Both responses contain the same fields.
     ///
     /// ```json
-    /// {"user_id": "01ARZ3NDEKTSV4RRFFQ69G5FAV", "role": "auditor"}
+    /// {"user_id": "01arz3ndektsv4rrffq69g5fav", "role": "auditor"}
     /// ```
     ///
     /// # Errors

@@ -52,7 +52,7 @@ async fn the_api_host_exposes_its_health_check(app: Application) {
     app.post("/api/invitations").json(json!({})).await.assert_unauthorized();
 }
 
-/// A grantor with `users.list` can assign a role by listed ID and retry without duplicating it.
+/// A grantor can assign a role by listed ID and retry in uppercase without duplicating it.
 #[laravel::test(app = session_app)]
 async fn a_grantor_can_assign_a_role_using_the_listed_account_id(app: Application) -> laravel::Result<()> {
     let grantor = Account::verified().create().await?;
@@ -108,10 +108,12 @@ async fn a_grantor_can_assign_a_role_using_the_listed_account_id(app: Applicatio
         .assert_status(403)
         .assert_header("X-CSRF-Error", "token-mismatch");
 
-    let assignment = json!({ "user_id": recipient.id, "role": "readers" });
+    assert_eq!(id, recipient.id.to_string().to_ascii_lowercase());
+    let assignment = json!({ "user_id": id, "role": "readers" });
 
-    for status in [201, 200] {
-        app.post(&grants)
+    let retry = format!("/api/users/{}/roles", id.to_ascii_uppercase());
+    for (url, status) in [(grants, 201), (retry, 200)] {
+        app.post(url)
             .with_cookies_from(&login)
             .json(json!({ "role": "readers" }))
             .await

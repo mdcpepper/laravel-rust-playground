@@ -364,7 +364,6 @@ mod tests {
 
     /// The same claim must be retryable when `refresh_database` wraps it in a savepoint.
     #[laravel::test(app = users_app)]
-    #[ignore = "Laravel 0.3.0's PostgreSQL test harness releases the checkout savepoint before applying the dropped claim's queued rollback"]
     async fn rolling_back_a_claim_leaves_the_same_code_due_inside_a_harness_savepoint(
         app: Application,
     ) -> laravel::Result<()> {

@@ -7,7 +7,7 @@ publish.workspace = true
 
 [dependencies]
 kernel = { path = "../../kernel" }
-laravel-rust = { version = "0.3", default-features = false, features = ["database-postgres"] }
+laravel-rust = { version = "0.4", default-features = false, features = ["database-postgres"] }
 
 [lints]
 workspace = true

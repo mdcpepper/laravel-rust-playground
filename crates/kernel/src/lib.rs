@@ -11,32 +11,28 @@ pub use identifiers::{AccessTokenId, InvitationId, TenancyId, TenantId, UserId};
 
 /// Parses a case-insensitive, 26-character ULID.
 ///
-/// Checks the round trip because the decoder discards overflowing high bits.
+/// The resulting identifier displays and serializes in lowercase.
 ///
 /// # Errors
 ///
 /// Returns an error if the input is malformed or exceeds the 128-bit ULID range.
 pub fn parse_ulid(value: &str) -> Result<Ulid, &'static str> {
     value
-        .parse::<Ulid>()
-        .ok()
-        .filter(|id| id.to_string().eq_ignore_ascii_case(value))
-        .ok_or("Enter a valid 26-character ULID.")
+        .parse()
+        .map_err(|_invalid_ulid| "Enter a valid 26-character ULID.")
 }
 
 #[cfg(test)]
 mod tests {
     use super::parse_ulid;
 
-    /// Lowercase identifiers retain their value and overflowing encodings are rejected.
+    /// Both cases produce the same lowercase identifier and overflowing encodings are rejected.
     #[test]
     fn parses_only_representable_ulids() {
-        let id = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        let id = "01arz3ndektsv4rrffq69g5fav";
 
-        assert_eq!(
-            parse_ulid(&id.to_ascii_lowercase()).map(|parsed| parsed.to_string()),
-            Ok(id.to_owned())
-        );
+        assert_eq!(parse_ulid(id).map(|parsed| parsed.to_string()), Ok(id.to_owned()));
+        assert_eq!(parse_ulid(&id.to_ascii_uppercase()), parse_ulid(id));
 
         assert!(parse_ulid("80000000000000000000000000").is_err());
     }

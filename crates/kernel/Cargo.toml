@@ -10,7 +10,7 @@ verify = true
 
 [dependencies]
 vstd.workspace = true
-laravel-rust = { version = "0.3", default-features = false, features = ["database-postgres"] }
+laravel-rust = { version = "0.4", default-features = false, features = ["database-postgres"] }
 sqlx = { workspace = true, features = ["time", "json"] }
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"

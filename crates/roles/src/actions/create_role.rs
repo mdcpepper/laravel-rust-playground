@@ -56,7 +56,7 @@ mod tests {
 
         repository
             .expect_permissions()
-            .times(2)
+            .times(3)
             .returning(|_, _| Ok(vec![ManageRoles::PERMISSION]));
 
         app.swap(ResolvePermissionsAction { repository });
@@ -75,6 +75,12 @@ mod tests {
         app.post("/api/roles")
             .acting_as(&actor)
             .json(role.clone())
+            .await
+            .assert_forbidden();
+
+        app.post("/api/roles")
+            .acting_as(&actor)
+            .json(json!({}))
             .await
             .assert_forbidden();
 

@@ -36,8 +36,8 @@ impl<U: Authenticatable<Id = Ulid>, R: TenancyRepository> Tenancies<U, DiscoverT
     /// ```json
     /// {
     ///   "data": [{
-    ///     "id": "01ARZ3NDEKTSV4RRFFQ69G5FAW",
-    ///     "tenant": {"id": "01ARZ3NDEKTSV4RRFFQ69G5FAV", "name": "Acme"}
+    ///     "id": "01arz3ndektsv4rrffq69g5faw",
+    ///     "tenant": {"id": "01arz3ndektsv4rrffq69g5fav", "name": "Acme"}
     ///   }],
     ///   "current_page": 1, "per_page": 15, "total": 1
     /// }

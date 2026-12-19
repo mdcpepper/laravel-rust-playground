@@ -8,7 +8,9 @@ use laravel::{
     pagination::{self, Paginator},
     prelude::*,
     str::Ulid,
+    validation::ValidatesRequest,
 };
+use serde::de::DeserializeOwned;
 
 use kernel::pagination::PageSchema;
 
@@ -119,10 +121,11 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, R> {
     pub(crate) async fn store(
         actor: AuthorizedUser<U, ManageRoles, R>,
         action: Inject<CreateRoleAction<R>>,
-        input: laravel::Result<Valid<RoleDefinition>>,
+        request: laravel::Result<Request>,
     ) -> laravel::Result<(StatusCode, Json<RoleResource>)> {
-        let role =
-            db::transaction(async |tx| action.execute(actor.permit(), tx, input.map(|Valid(role)| role)).await).await?;
+        let input = validate_role::<RoleDefinition>(request).await;
+
+        let role = db::transaction(async |tx| action.execute(actor.permit(), tx, input).await).await?;
 
         Ok((StatusCode::CREATED, Json(role.into())))
     }
@@ -171,10 +174,7 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, R> {
     ) -> laravel::Result<Json<RoleResource>> {
         let permit = actor.permit::<EditRole>(role).await?;
 
-        let changes = match request {
-            Ok(request) => request.validate::<RoleChanges>().await.map_err(Into::into),
-            Err(error) => Err(error),
-        };
+        let changes = validate_role::<RoleChanges>(request).await;
 
         let role = db::transaction(async |tx| action.execute(&permit, tx, changes).await).await?;
 
@@ -208,4 +208,15 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, R> {
     ) -> laravel::Result<Json<RoleResource>> {
         Self::update(actor, Ok(Params(RoleKey::new("grantable"))), action, request).await
     }
+}
+
+/// Keeps field errors in the action input so the locked permission check takes precedence.
+///
+/// # Errors
+///
+/// Returns the original request or validation error.
+async fn validate_role<T: DeserializeOwned + ValidatesRequest + Send>(
+    request: laravel::Result<Request>,
+) -> laravel::Result<T> {
+    request?.validate().await.map_err(Into::into)
 }

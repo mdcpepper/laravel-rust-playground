@@ -37,7 +37,7 @@ impl<R: UsersRepository> Users<ListUsersAction<R>> {
     /// {
     ///   "data": [
     ///     {
-    ///       "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+    ///       "id": "01arz3ndektsv4rrffq69g5fav",
     ///       "name": "Alex Lee",
     ///       "email": "alex@example.com"
     ///     }
@@ -143,8 +143,8 @@ mod tests {
             .assert_json_path(
                 "data",
                 json!([
-                    { "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV", "name": "Ada", "email": "ada@example.com" },
-                    { "id": "01ARZ3NDEKTSV4RRFFQ69G5FAW", "name": "Lin", "email": "lin@example.com" }
+                    { "id": "01arz3ndektsv4rrffq69g5fav", "name": "Ada", "email": "ada@example.com" },
+                    { "id": "01arz3ndektsv4rrffq69g5faw", "name": "Lin", "email": "lin@example.com" }
                 ]),
             );
         Ok(())

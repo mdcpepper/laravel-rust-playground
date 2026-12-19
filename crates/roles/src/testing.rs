@@ -5,7 +5,6 @@ mod fixtures;
 
 use laravel::{
     Application, auth::Authenticated, container::Inject, db, foundation::ApplicationBuilder, http, str::Ulid,
-    validation::Valid,
 };
 use laravel_http::auth::{AuthCache, RequestUser};
 
@@ -14,7 +13,6 @@ pub(crate) use fixtures::{TestAccount, allow_role_grants};
 use crate::{
     ActingUser, Authorized, GrantRoles, ManageRoles, Permission, RolesServiceProvider,
     actions::CreateRoleAction,
-    data::RoleDefinition,
     http::handlers::Roles,
     permit::{AuthorizedUser, testing::other_accounts_snapshot},
     provider::Provider,
@@ -121,8 +119,8 @@ pub(crate) fn configure() -> ApplicationBuilder {
                     async |_: Authenticated<TestAccount>,
                            actor: Authorized<TestAccount, ManageRoles>,
                            action: Inject<CreateRoleAction>,
-                           input: laravel::Result<Valid<RoleDefinition>>| {
-                        Roles::<TestAccount, DatabaseRolesRepository>::store(actor, action, input).await
+                           request: laravel::Result<http::Request>| {
+                        Roles::<TestAccount, DatabaseRolesRepository>::store(actor, action, request).await
                     },
                 );
 

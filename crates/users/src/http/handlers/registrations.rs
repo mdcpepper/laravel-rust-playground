@@ -56,7 +56,7 @@ impl Registrations {
     ///
     /// ```json
     /// {
-    ///   "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+    ///   "id": "01arz3ndektsv4rrffq69g5fav",
     ///   "name": "Alex Lee",
     ///   "email": "alex@example.com",
     ///   "roles": []

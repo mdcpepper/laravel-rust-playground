@@ -2,8 +2,8 @@
 //!
 //! ```
 //! use kernel::UserId;
-//! let id: UserId = "01arz3ndektsv4rrffq69g5fav".parse()?;
-//! assert_eq!(id.to_string(), "01ARZ3NDEKTSV4RRFFQ69G5FAV");
+//! let id: UserId = "01ARZ3NDEKTSV4RRFFQ69G5FAV".parse()?;
+//! assert_eq!(id.to_string(), "01arz3ndektsv4rrffq69g5fav");
 //! assert!("80000000000000000000000000".parse::<UserId>().is_err());
 //! # Ok::<(), &'static str>(())
 //! ```
