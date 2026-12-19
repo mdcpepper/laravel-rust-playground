@@ -43,6 +43,13 @@ pub struct PageOptions {
 }
 
 impl PageOptions {
+    /// Returns the row limit and zero-based offset for queries that also return the total.
+    pub fn limit_offset(self) -> (u64, u64) {
+        let offset = (page_number(self.page) - 1).saturating_mul(self.per_page);
+
+        (self.per_page, offset)
+    }
+
     /// Overrides the page size for this listing, with a minimum of one row.
     #[must_use]
     pub fn per_page(mut self, size: u64) -> Self {
@@ -124,8 +131,7 @@ impl<'tx, T> Page<'tx, T> {
         S: Stream<Item = laravel::Result<T>> + Send + 'tx,
     {
         let current_page = page_number(options.page);
-        let per_page = options.per_page;
-        let offset = (current_page - 1).saturating_mul(per_page);
+        let (per_page, offset) = options.limit_offset();
 
         let rows = if offset < total {
             rows(per_page, offset).boxed()

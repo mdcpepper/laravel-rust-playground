@@ -27,4 +27,4 @@ pub mod actor;
 pub mod host;
 mod repository;
 
-pub use repository::{Account, AccountFixture, PASSWORD};
+pub use repository::{Account, AccountFixture, PASSWORD, Tenant, TwoTenants};

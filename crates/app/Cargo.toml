@@ -10,6 +10,7 @@ api-docs = { path = "../api-docs" }
 laravel-rust = { version = "0.3", default-features = false, features = ["database-postgres"] }
 mimalloc = "0.1"
 roles = { path = "../roles" }
+tenancy = { path = "../tenancy" }
 users = { path = "../users" }
 
 [dev-dependencies]

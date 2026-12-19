@@ -18,9 +18,9 @@ Laravel is accessible, powerful, and provides tools required for large, robust a
 
 ## Workspace
 
-The Laravel application in `crates/app` serves a JSON API, configures session authentication, and exposes the health check at `/up`. `crates/users` provides the endpoint for listing users and owns the user migrations. `crates/roles` owns role assignments, permission checks, and the role grant endpoint.
+The Laravel application in `crates/app` serves a JSON API, configures session authentication, and exposes the health check at `/up`. `crates/users` provides the endpoint for listing users and owns the user migrations. `crates/tenancy` owns organisations and discovery of the signed-in account’s current tenancies. `crates/roles` owns role assignments, permission checks, and the role grant endpoint.
 
-Open `/api/docs` for the Stoplight API reference. The `api-docs` crate serves the combined users and roles OpenAPI document at `/api/docs/openapi.json`.
+Open `/api/docs` for the Stoplight API reference. The `api-docs` crate serves the combined users, tenancy and roles OpenAPI document at `/api/docs/openapi.json`.
 
 To add a permission, declare it on the action that requires it, register it in that package’s service provider, and add its key in a package migration. The app starts with an empty role catalog.
 
@@ -66,7 +66,7 @@ Use the application `DATABASE_URL` from [crates/app/.env.example](crates/app/.en
 | `laravel_worker` | Invitation delivery via `just worker` |
 | `laravel_migrator` | Schema ownership, `just migrate` and `just sqlx-prepare --check` |
 
-Rerun `just setup-database` after pulling migrations or grant changes. Run `cargo test -p app --test global_accounts` to test the restricted logins on a separate PostgreSQL container. See the [application configuration guide](crates/app/src/config/mod.rs) for deployment credentials.
+Rerun `just setup-database` after pulling migrations or grant changes. Run `cargo test -p app --test global_accounts --test tenancies` to test the restricted logins on a separate PostgreSQL container. See the [application configuration guide](crates/app/src/config/mod.rs) for deployment credentials.
 
 Run `docker compose down` to stop the service. The named volume keeps your database for the next run.
 

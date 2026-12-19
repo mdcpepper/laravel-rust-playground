@@ -101,7 +101,7 @@ jobs:
                   psql "$MIGRATION_DATABASE_URL" -v ON_ERROR_STOP=1 -f crates/app/database/postgres/grants.sql
 
             - name: Test restricted application and worker logins
-              run: cargo test --locked -p app --test global_accounts
+              run: cargo test --locked -p app --test global_accounts --test tenancies
 
             - name: Check SQLx queries against PostgreSQL
               env:

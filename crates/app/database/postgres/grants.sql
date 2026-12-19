@@ -27,3 +27,5 @@ GRANT SELECT, INSERT, UPDATE ON invitation_resend_limits TO laravel_app;
 GRANT EXECUTE ON FUNCTION claim_invitation(timestamp, timestamp) TO laravel_worker;
 GRANT EXECUTE ON PROCEDURE acknowledge_invitation(bytea, timestamp) TO laravel_worker;
 GRANT SELECT, UPDATE (available_at), DELETE ON invitation_resend_limits TO laravel_worker;
+
+GRANT EXECUTE ON PROCEDURE discover_tenancies(text, bigint, bigint) TO laravel_app;

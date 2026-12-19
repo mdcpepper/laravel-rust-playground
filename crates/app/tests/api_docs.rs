@@ -151,3 +151,32 @@ async fn openapi_describes_the_user_page(app: Application) {
         );
     }
 }
+
+/// Discovery accepts only the global session and returns both IDs in the standard page.
+#[laravel::test(app = common::create)]
+async fn openapi_describes_browser_tenancy_discovery(app: Application) {
+    let response = app.get("/api/docs/openapi.json").await;
+    let document = response.assert_ok().json();
+    let operation = &document["paths"]["/api/tenancies"]["get"];
+    let schemas = &document["components"]["schemas"];
+    let fields = &schemas["PageSchema_TenancyResource"]["properties"];
+    let item = &fields["data"]["items"]["properties"];
+
+    assert_eq!(operation["security"], json!([{"session": []}]));
+    assert_eq!(operation["parameters"].as_array().unwrap().len(), 1);
+    assert_eq!(operation["parameters"][0]["name"], "page");
+    assert_eq!(operation["parameters"][0]["in"], "query");
+
+    assert_eq!(
+        operation["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
+        "#/components/schemas/PageSchema_TenancyResource"
+    );
+
+    assert!(operation["responses"]["401"].is_object());
+    assert!(operation["responses"]["403"].is_object());
+    assert_eq!(fields["total"]["type"], "integer");
+    assert_eq!(item["id"]["type"], "string");
+    assert_eq!(item["tenant"]["$ref"], "#/components/schemas/TenantResource");
+    assert_eq!(schemas["TenantResource"]["properties"]["id"]["type"], "string");
+    assert_eq!(schemas["TenantResource"]["properties"]["name"]["type"], "string");
+}

@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "CALL public.discover_tenancies($1, $2, $3, NULL, NULL)\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "total",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "entries",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "8dc709da9caacb0f24b434d41b433de122650598ea2bc32c6f32b9ab82695c3a"
+}

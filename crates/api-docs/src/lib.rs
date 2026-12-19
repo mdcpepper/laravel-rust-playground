@@ -10,7 +10,6 @@ use laravel::{
     foundation::ServiceProvider,
     http::{IntoResponse, Json, Response},
 };
-
 use utoipa::{
     OpenApi,
     openapi::{
@@ -23,7 +22,7 @@ use utoipa::{
 #[derive(OpenApi)]
 #[openapi(info(
     title = "Laravel for Rust API",
-    description = "Accounts, invitations, personal access tokens and role management."
+    description = "Accounts, tenancies, invitations, personal access tokens and role management."
 ))]
 struct Api;
 
@@ -40,15 +39,21 @@ impl Api {
     /// Combines the domain documents and describes the credentials accepted by the host.
     fn document(session_cookie: &str) -> openapi::OpenApi {
         let mut document = Self::openapi();
+
         document.merge(users::UsersApi::openapi());
+        document.merge(tenancy::TenancyApi::openapi());
         document.merge(roles::RolesApi::openapi());
+
         let components = document.components.get_or_insert_default();
         components.add_security_scheme("bearer", SecurityScheme::Http(Http::new(HttpAuthScheme::Bearer)));
+
         let cookie = ApiKeyValue::with_description(
             session_cookie,
             "Sign in at POST /api/sessions. Cookie-authenticated writes require a same-origin request or a CSRF token.",
         );
+
         components.add_security_scheme("session", SecurityScheme::ApiKey(ApiKey::Cookie(cookie)));
+
         document
     }
 }
@@ -60,6 +65,7 @@ pub struct ApiDocsServiceProvider;
 impl ServiceProvider for ApiDocsServiceProvider {
     fn register(&self, app: &mut Registrar) {
         app.instance(Api::document(&app.config().session.cookie));
+
         app.routing().api(|route| {
             route.get("/docs", Docs::show);
             route.get("/docs/openapi.json", Api::show);

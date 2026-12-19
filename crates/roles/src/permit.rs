@@ -657,6 +657,21 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Actor<U, R> {
         &self.user
     }
 
+    /// Identifies the signed-in account for a browser-only operation without requiring a role.
+    ///
+    /// # Errors
+    ///
+    /// Returns 403 for a bearer credential or outside the request that verified the session.
+    pub fn session_account_id(&self) -> laravel::Result<kernel::UserId> {
+        self.scope.require_current()?;
+
+        if self.scope.scopes().is_some() {
+            return Err(laravel::abort(403));
+        }
+
+        Ok(self.scope.0.id.into())
+    }
+
     /// Loads fresh grants, applies the original credential's scope limit and
     /// issues a permit for the action and target.
     ///

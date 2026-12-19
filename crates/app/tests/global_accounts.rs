@@ -3,57 +3,10 @@
 pub mod common;
 
 use laravel::{mail, testing::prelude::*};
-use sqlx::{ConnectOptions, PgPool, postgres::PgConnectOptions};
+use sqlx::PgPool;
 
+use common::postgres::{application, runtime, runtime_database};
 use test_accounts::{Account, PASSWORD};
-
-/// Commits owner fixtures and applies the same grants as local and CI databases.
-async fn runtime_database() -> laravel::Result<PgConnectOptions> {
-    let url = common::postgres::commit_fixtures().await?;
-    let owner = PgPool::connect(&url).await?;
-
-    // Roles are cluster-wide even though Laravel leases a separate database to each test.
-    static PROVISION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-    let guard = PROVISION.lock().await;
-
-    sqlx::raw_sql(include_str!("../database/postgres/development.sql"))
-        .execute(&owner)
-        .await?;
-
-    drop(guard);
-
-    sqlx::raw_sql(include_str!("../database/postgres/grants.sql"))
-        .execute(&owner)
-        .await?;
-
-    Ok(url.parse()?)
-}
-
-/// Boots the application without granting it migration or fixture privileges.
-async fn application(database: &PgConnectOptions) -> laravel::Result<Application> {
-    runtime(database.clone().username("laravel_app").password("web")).await
-}
-
-/// Uses the same encryption key across the HTTP process and delivery worker.
-async fn runtime(database: PgConnectOptions) -> laravel::Result<Application> {
-    let url = database.to_url_lossy();
-
-    let app = app::configure()
-        .for_testing(env!("CARGO_MANIFEST_DIR"))
-        .with_env("DATABASE_URL", url.as_str())
-        .with_env("APP_KEY", "0123456789abcdef0123456789abcdef")
-        .with_env("MAIL_MAILER", "resend")
-        .with_env("SESSION_ENCRYPT", "true")
-        .with_env("SESSION_DRIVER", "database")
-        .with_env("CACHE_STORE", "database")
-        .with_env("BCRYPT_ROUNDS", "4")
-        .create();
-
-    app.boot().await?;
-
-    Ok(app)
-}
 
 /// A guest registers globally and can restore a session before email verification.
 #[laravel::test(app = common::create)]
@@ -103,6 +56,14 @@ async fn registration_and_sign_in_use_only_runtime_privileges(fixtures: Applicat
             let login = app.post("/api/sessions").json(credentials).await;
             login.assert_no_content();
 
+            app.get("/api/tenancies")
+                .with_cookies_from(&login)
+                .await
+                .assert_ok()
+                .assert_header("cache-control", "no-store")
+                .assert_json_path("total", 0)
+                .assert_json_path("data", json!([]));
+
             let restored = app.get("/api/users").with_cookies_from(&login).await;
             restored.assert_forbidden();
 
@@ -115,6 +76,7 @@ async fn registration_and_sign_in_use_only_runtime_privileges(fixtures: Applicat
 
     fixtures.assert_database_count("users", 1).await;
     fixtures.assert_database_empty("user_roles").await;
+    fixtures.assert_database_empty("tenancies").await;
 
     assert!(account.email_verified_at.is_none());
 
@@ -224,6 +186,9 @@ async fn runtime_roles_cannot_bypass_isolation_or_read_credentials_in_bulk(
         }
 
         for query in [
+            "SELECT * FROM role_grant_tenancies",
+            "SELECT * FROM tenants",
+            "SELECT * FROM tenancies",
             "UPDATE role_grant_recipients SET id = id",
             "SELECT password FROM users",
             "SELECT remember_token FROM users",

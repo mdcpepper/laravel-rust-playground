@@ -144,6 +144,7 @@ version = "0.1.0"
 dependencies = [
  "laravel-rust",
  "roles",
+ "tenancy",
  "users",
  "utoipa",
 ]
@@ -167,6 +168,7 @@ dependencies = [
  "roles",
  "serde_json",
  "sqlx",
+ "tenancy",
  "test-accounts",
  "test-postgres",
  "tokio",
@@ -4326,6 +4328,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "tenancy"
+version = "0.1.0"
+dependencies = [
+ "api-docs-macros",
+ "kernel",
+ "laravel-rust",
+ "roles",
+ "serde",
+ "sqlx",
+ "test-accounts",
+ "users",
+ "utoipa",
+]
+
+[[package]]
 name = "terminal_size"
 version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4345,8 +4362,10 @@ checksum = "8f50febec83f5ee1df3015341d8bd429f2d1cc62bcba7ea2076759d315084683"
 name = "test-accounts"
 version = "0.1.0"
 dependencies = [
+ "kernel",
  "laravel-rust",
  "roles",
+ "tenancy",
  "test-postgres",
  "users",
 ]

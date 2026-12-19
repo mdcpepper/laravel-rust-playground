@@ -3,13 +3,14 @@
 use laravel::{Application, foundation::ApplicationBuilder};
 
 use roles::RolesServiceProvider;
+use tenancy::TenancyServiceProvider;
 use users::{User, UsersServiceProvider, configure_session_auth};
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
 /// Builds the shared configuration for the API, console commands and tests.
 ///
-/// The users and roles providers register package migrations and mount
+/// The users, tenancy and roles providers register package migrations and mount
 /// their routes under `/api`. They share one session guard and use
 /// [the same account identity](users::User) for session and bearer requests.
 /// The host adds infrastructure migrations and a health check at `GET /up`.
@@ -23,13 +24,15 @@ laravel::db::migrations!(fn migrations = "database/migrations");
 /// On [permit-protected routes](roles::api_credentials()), an `Authorization`
 /// header selects the bearer token even when a cookie is present. The
 /// token owner needs current grants for the requested permissions and the
-/// token must cover them. Browser token management requires a session
-/// without an `Authorization` header.
+/// token must cover them. Browser token management and
+/// [tenancy discovery](tenancy::http::handlers::Tenancies) require
+/// a session without an `Authorization` header.
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .with_providers(|providers| {
             providers.add(api_docs::ApiDocsServiceProvider);
             providers.add(UsersServiceProvider::default());
+            providers.add(TenancyServiceProvider::for_user::<User>());
             providers.add(RolesServiceProvider::for_user::<User>());
         })
         .with_migrations(migrations())

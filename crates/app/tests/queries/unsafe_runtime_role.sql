@@ -11,7 +11,7 @@ SELECT rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplicatio
     )
     OR EXISTS (
         SELECT FROM pg_proc
-        WHERE pronamespace = 'public'::regnamespace AND proname IN ('login_credentials', 'session_credentials')
+        WHERE pronamespace = 'public'::regnamespace AND proname IN ('login_credentials', 'session_credentials', 'discover_tenancies')
           AND has_function_privilege(oid, 'EXECUTE')
           AND (prokind = 'f' OR runtime.rolname = 'laravel_worker')
     )
