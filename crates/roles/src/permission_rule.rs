@@ -10,6 +10,8 @@
 
 use vstd::prelude::*;
 
+pub(crate) mod locking;
+
 verus! {
 
 /// A stable permission key declared by the package that authorizes the operation.
@@ -216,6 +218,7 @@ impl PermissionRule {
     ) -> (out: Option<Vec<Permission>>)
         ensures
             out.is_some() == satisfies(self, effective_names(grants@, scopes)),
+            out.is_some() ==> satisfies(self, names(out.unwrap()@)),
             out.is_some() ==> names(out.unwrap()@) == preferred_keys(self, Some(effective_names(grants@, scopes))),
             out.is_some() ==> names(out.unwrap()@).subset_of(effective_names(grants@, scopes)),
     {

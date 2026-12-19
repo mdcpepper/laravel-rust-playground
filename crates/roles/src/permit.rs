@@ -375,6 +375,16 @@ impl<P: Policy> Permit<P> {
 
     /// Locks current grants satisfying this action's requirement within the original credential's scopes.
     ///
+    /// On success PostgreSQL holds a shared row lock on an assignment of
+    /// the authenticated actor and its matching permission mapping for
+    /// each distinct key of one complete branch. Different roles may supply
+    /// different keys. A concurrent revocation must wait for commit or
+    /// rollback, including rollback to a savepoint preceding the locks.
+    ///
+    /// If a grant moves while the statement waits, a new snapshot can
+    /// suggest another branch. That branch must itself be locked in full
+    /// before the caller can use the approved target.
+    ///
     /// # Errors
     ///
     /// Returns 403 for another request or a missing grant. Storage errors propagate.

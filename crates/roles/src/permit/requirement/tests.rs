@@ -1,5 +1,7 @@
 //! Permission combinations at issuance and under PostgreSQL transaction locks.
 
+mod concurrent;
+
 use std::future;
 
 use sqlx::{Connection, PgConnection};
