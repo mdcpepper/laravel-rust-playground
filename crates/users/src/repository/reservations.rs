@@ -7,7 +7,7 @@ use laravel::{
 };
 
 use kernel::database::postgres_transaction;
-use roles::{InvitationApproval, InvitationRoles, LockedRolePolicy, Permit, WritePermit};
+use roles::{InvitationApproval, InvitationRoles, Permit, WritePermit};
 
 use crate::{
     CancelInvitation, ResendInvitation, UserEmail,
@@ -108,17 +108,7 @@ impl<'tx, 'conn> ResendAuthorizedInvitation<'tx, 'conn> {
 
         let invitation = PendingInvitation::lock(tx, target).await?;
 
-        let approval = match &invitation.policy {
-            Some(policy) => {
-                permit.require_scope(roles::GrantRoles::PERMISSION)?;
-                policy
-                    .recheck(LockedRolePolicy::lock(invitation.tx).await?, target.inviter_id)
-                    .await?
-            }
-            None => InvitationApproval::Approved,
-        };
-
-        permit.lock_in(invitation.tx).await?;
+        let approval = InvitationApproval::for_resend(invitation.tx, permit, invitation.policy.as_ref()).await?;
 
         invitation.require_live()?;
 

@@ -9,7 +9,10 @@
 
 use vstd::{hash_map::StringHashMap, hash_set::StringHashSet, prelude::*};
 
+mod authorization;
 mod reachable;
+pub use authorization::InvitationApproval;
+pub(crate) use authorization::{authorize, review};
 pub(crate) use reachable::snapshot;
 
 verus! {
@@ -110,16 +113,21 @@ pub(crate) closed spec fn unique(rows: Seq<RolePowers<'_>>) -> bool {
     forall|i: int, j: int| #![auto] 0 <= i < j < rows.len() ==> rows[i].key@ != rows[j].key@
 }
 
-/// Whether an offered row covers this role and both kinds of power.
-spec fn covers(offer: RolePowers<'_>, now: RolePowers<'_>) -> bool {
-    &&& offer.key@ == now.key@
-    &&& within(now.permissions@, offer.permissions@)
-    &&& within(now.targets@, offer.targets@)
+/// A single offered role must cover both kinds of power under this key.
+spec fn covered(
+    offered: Seq<RolePowers<'_>>, key: Seq<char>, permissions: Seq<&str>, targets: Seq<&str>,
+) -> bool {
+    exists|j: int| #![auto] {
+        &&& 0 <= j < offered.len()
+        &&& offered[j].key@ == key
+        &&& within(permissions, offered[j].permissions@)
+        &&& within(targets, offered[j].targets@)
+    }
 }
 
 /// The offer includes a matching role with at least these powers.
 pub(crate) closed spec fn was_offered(offered: Seq<RolePowers<'_>>, now: RolePowers<'_>) -> bool {
-    exists|j: int| #![auto] 0 <= j < offered.len() && covers(offered[j], now)
+    covered(offered, now.key@, now.permissions@, now.targets@)
 }
 
 /// Indexes the rows by their stable keys. The database and stored map supply unique keys.

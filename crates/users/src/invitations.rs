@@ -124,7 +124,7 @@ impl Policy for CancelInvitation {
 }
 
 impl Policy for ResendInvitation {
-    type Requires = InviteUsers;
+    type Requires = roles::InvitationPermission;
     type Input = laravel::Result<Params<String>>;
     type Target = OwnedInvitation;
 

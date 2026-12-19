@@ -8,7 +8,7 @@ use laravel::{
 
 use kernel::database::postgres_transaction;
 
-use crate::{GrantRoles, Permit, RequestedRole, RoleGrantData, RoleKey, grant_paths};
+use crate::{GrantRoles, Permit, RequestedRole, RoleGrantData, RoleKey, grant_paths::GrantPaths};
 
 /// A specific role assignment approved under the recipient and grant-path locks.
 #[derive(Debug)]
@@ -90,6 +90,19 @@ impl<'tx, 'conn> LockedGrant<'tx, 'conn> {
     }
 }
 
+/// Requires direct witnesses for every role in a new assignment or offer.
+///
+/// # Errors
+///
+/// Propagates errors from locking the supporting paths.
+pub(super) async fn lock_grant_paths(
+    tx: &mut Transaction<'_>,
+    actor_id: Ulid,
+    requested: &[&str],
+) -> laravel::Result<bool> {
+    Ok(lock_grant_evidence(tx, actor_id, requested).await?.covers(requested))
+}
+
 /// Locks the evidence for [direct grants](crate::grant_paths) and invitations.
 ///
 /// The `role_grant_paths` view must expose every direct path for this actor.
@@ -111,11 +124,11 @@ impl<'tx, 'conn> LockedGrant<'tx, 'conn> {
 /// # Errors
 ///
 /// Returns a database error if the paths cannot be checked.
-pub(super) async fn lock_grant_paths(
+pub(super) async fn lock_grant_evidence(
     tx: &mut Transaction<'_>,
     actor_id: Ulid,
     requested: &[&str],
-) -> laravel::Result<bool> {
+) -> laravel::Result<GrantPaths> {
     loop {
         let evidence = kernel::query_file!(
             tx,
@@ -134,12 +147,11 @@ pub(super) async fn lock_grant_paths(
         .ok_or_else(|| laravel::Error::msg("Expected a row from lock_grant_paths"))?;
 
         if !evidence.missed {
-            return Ok(grant_paths::covers(
-                requested,
-                &evidence.assigned.0,
-                &evidence.grantors.0,
-                &evidence.rules.0,
-            ));
+            return Ok(GrantPaths {
+                assigned: evidence.assigned.0,
+                grantors: evidence.grantors.0,
+                rules: evidence.rules.0,
+            });
         }
     }
 }

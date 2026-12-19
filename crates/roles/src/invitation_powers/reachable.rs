@@ -11,7 +11,7 @@ use super::{member, present, unique};
 verus! {
 
 /// The grant permission enables all of this source's explicit rules.
-spec fn targets<'a>(role: RolePowers<'a>, grant: &str) -> Seq<&'a str> {
+pub(crate) closed spec fn targets<'a>(role: RolePowers<'a>, grant: &str) -> Seq<&'a str> {
     if member(role.permissions@, grant) { role.targets@ } else { Seq::empty() }
 }
 
@@ -37,7 +37,7 @@ pub(crate) closed spec fn complete(policy: Seq<RolePowers<'_>>, grant: &str) -> 
 }
 
 /// Each row preserves its source's own permissions and exactly its enabled edges.
-pub(crate) closed spec fn exact(row: RolePowers<'_>, source: RolePowers<'_>, grant: &str) -> bool {
+pub(crate) open spec fn exact(row: RolePowers<'_>, source: RolePowers<'_>, grant: &str) -> bool {
     &&& row.key@ == source.key@
     &&& row.permissions@ == source.permissions@
     &&& row.targets@ == targets(source, grant)

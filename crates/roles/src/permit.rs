@@ -341,6 +341,17 @@ impl<P: Policy> Permit<P> {
         Ok(self.scope.0.id)
     }
 
+    /// Borrows the issuing credential's limit for a transaction-specific check.
+    ///
+    /// # Errors
+    ///
+    /// Returns 403 outside the issuing request.
+    pub(crate) fn scopes(&self) -> laravel::Result<Option<&[Permission]>> {
+        self.scope.require_current()?;
+
+        Ok(self.scope.scopes())
+    }
+
     /// Checks whether the credential allows an additional permission required by the stored target.
     ///
     /// For example, resending an invitation that includes roles also needs
@@ -351,9 +362,7 @@ impl<P: Policy> Permit<P> {
     ///
     /// Returns 403 outside the issuing request or when its token omits this permission.
     pub fn require_scope(&self, permission: Permission) -> laravel::Result<()> {
-        self.scope.require_current()?;
-
-        if self.scope.scopes().is_some_and(|scopes| !scopes.contains(&permission)) {
+        if !permission_rule::in_scope(self.scopes()?, permission) {
             return Err(laravel::abort(403));
         }
 

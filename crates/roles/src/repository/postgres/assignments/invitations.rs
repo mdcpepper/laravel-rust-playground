@@ -1,4 +1,22 @@
 //! Approving the role powers offered to an invitee and applying them during activation.
+//!
+//! The verified [decision](crate::invitation_powers) relies on the host and
+//! PostgreSQL to establish invitation identity and liveness. On resend the
+//! host locks the pending account and invitation for the permit's route ID,
+//! matches the original address and inviter to that account and actor, and
+//! passes the stored offer unchanged. Rotation changes only the digest,
+//! encrypted code and delivery time. The host checks the original deadline
+//! after lock waits and again after rotation.
+//!
+//! On acceptance the unique digest identifies a pending account at its
+//! original address. The host stamps the locked invitation with the current
+//! transaction ID. Only that transaction can read its inviter, recipient and
+//! offer through the activation view. Activation rechecks expiry before
+//! consuming the code. Expiry or any other error must roll back staged grants.
+//!
+//! Both paths keep the reservation, policy and grant locks on the same
+//! transaction through the write. The caller must neither change those facts
+//! nor roll back to an earlier savepoint between approval and use.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -12,12 +30,14 @@ use serde::{Deserialize, Serialize};
 use kernel::{database::postgres_transaction, parse_ulid};
 
 use crate::{
-    And, GrantRoles, Permission, PermissionKey, Permit, Policy, RoleKey,
-    invitation_powers::{self, Comparison, RolePowers},
-    repository::postgres::permissions,
+    And, GrantRoles, Permission, PermissionKey, PermissionRequirement, Permit, Policy, RoleKey,
+    invitation_powers::{self, InvitationApproval, RolePowers},
 };
 
-use super::{grants::lock_grant_paths, insert_assignments};
+use super::{
+    grants::{lock_grant_evidence, lock_grant_paths},
+    insert_assignments,
+};
 
 /// The `users.invite` key shared by invitation policies and the activation check.
 /// The users package registers and installs this key when the host enables invitations.
@@ -48,17 +68,56 @@ struct Powers {
     targets: BTreeSet<RoleKey>,
 }
 
-/// Outcome of comparing current grant authority with the original invitation.
-#[derive(Debug, PartialEq, Eq)]
-pub enum InvitationApproval {
-    /// Every requested role remains grantable within its original powers.
-    Approved,
+impl InvitationApproval {
+    /// Rechecks the request actor after the host locks the actor's invitation.
+    /// A bearer lacking the additional scope is denied before reading policy.
+    ///
+    /// # Errors
+    ///
+    /// Returns 403 for a stale permit, insufficient scope or a lost invitation
+    /// grant. Storage and decoding failures propagate.
+    pub async fn for_resend<P: Policy<Requires = InvitationPermission>>(
+        tx: &mut Transaction<'_>,
+        permit: &Permit<P>,
+        roles: Option<&InvitationRoles>,
+    ) -> laravel::Result<Self> {
+        if roles.is_some() {
+            permit.require_scope(GrantRoles::PERMISSION)?;
+        }
 
-    /// The inviter lost a direct grant path for at least one requested role.
-    MissingGrant,
+        Self::check(tx, permit.actor_id()?, permit.scopes()?, roles)
+            .await?
+            .ok_or_else(|| laravel::abort(403))
+    }
 
-    /// A requested role disappeared or a reachable role gained powers.
-    ChangedPowers,
+    /// Both the direct paths and the invitation grant must belong to this
+    /// inviter. A guest supplies no credential and cannot choose the inviter.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures, including incomplete policy evidence.
+    async fn check(
+        tx: &mut Transaction<'_>,
+        inviter: Ulid,
+        scopes: Option<&[Permission]>,
+        roles: Option<&InvitationRoles>,
+    ) -> laravel::Result<Option<Self>> {
+        let review = match roles {
+            Some(offer) => Some(offer.recheck(LockedRolePolicy::lock(tx).await?, inviter).await?),
+            None => None,
+        };
+
+        let locked = InvitationPermission::RULE
+            .lock_for_actor(postgres_transaction(tx)?, inviter, scopes)
+            .await?;
+
+        Ok(invitation_powers::authorize(
+            locked,
+            scopes,
+            GrantRoles::PERMISSION,
+            review,
+        ))
+    }
 }
 
 impl InvitationRoles {
@@ -159,22 +218,16 @@ impl InvitationRoles {
         inviter: Ulid,
     ) -> laravel::Result<InvitationApproval> {
         let candidates = policy.candidates(&self.requested).await?;
-        let current = candidates.snapshot()?;
-        let comparison = invitation_powers::compare(&candidates.requested, &current, &snapshot_rows(&self.powers));
+        let paths = lock_grant_evidence(policy.tx, inviter, &candidates.requested).await?;
 
-        if comparison == Comparison::MissingRole {
-            return Ok(InvitationApproval::ChangedPowers);
-        }
-
-        if !lock_grant_paths(policy.tx, inviter, &candidates.requested).await? {
-            return Ok(InvitationApproval::MissingGrant);
-        }
-
-        if comparison == Comparison::Expanded {
-            return Ok(InvitationApproval::ChangedPowers);
-        }
-
-        Ok(InvitationApproval::Approved)
+        invitation_powers::review(
+            &candidates.requested,
+            &snapshot_rows(&candidates.roles),
+            &snapshot_rows(&self.powers),
+            &paths,
+            GrantRoles::PERMISSION.key(),
+        )
+        .ok_or_else(incomplete_policy)
     }
 }
 
@@ -209,7 +262,7 @@ impl Candidates<'_> {
             .collect())
     }
 
-    /// Constructs the effective snapshot used at issue, resend and acceptance.
+    /// Constructs the effective snapshot to store at issue.
     ///
     /// # Errors
     ///
@@ -220,8 +273,13 @@ impl Candidates<'_> {
             &snapshot_rows(&self.roles),
             GrantRoles::PERMISSION.key(),
         )
-        .ok_or_else(|| laravel::Error::msg("Missing target of an effective role grant rule"))
+        .ok_or_else(incomplete_policy)
     }
+}
+
+/// A missing successor invalidates the entire policy read.
+fn incomplete_policy() -> laravel::Error {
+    laravel::Error::msg("Missing target of an effective role grant rule")
 }
 
 /// Both maps have one entry per stable key. Transparent `RoleKey` and JSON
@@ -308,13 +366,9 @@ impl<'tx, 'conn> InvitationGrantPermit<'tx, 'conn> {
 
         let roles = row.policy.map(|json| json.0);
 
-        if let Some(policy) = &roles
-            && policy.recheck(LockedRolePolicy::lock(tx).await?, inviter).await? != InvitationApproval::Approved
-        {
-            return Ok(None);
-        }
+        let approval = InvitationApproval::check(tx, inviter, None, roles.as_ref()).await?;
 
-        if !permissions::lock(tx, inviter, InvitationPermission::PERMISSION).await? {
+        if approval != Some(InvitationApproval::Approved) {
             return Ok(None);
         }
 
@@ -359,7 +413,7 @@ impl<'tx, 'conn> LockedRolePolicy<'tx, 'conn> {
     /// has a direct rule referencing every requested key, and every descendant
     /// is a rule target. Their foreign keys prevent those roles disappearing
     /// without a corresponding edit to the locked rules. Assignments are
-    /// checked and locked separately by `lock_grant_paths`.
+    /// checked and locked separately by `lock_grant_evidence`.
     ///
     /// # Errors
     ///

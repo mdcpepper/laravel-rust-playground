@@ -52,7 +52,7 @@ impl PermissionRule {
     /// # Errors
     ///
     /// Propagates storage and catalog errors from any attempt.
-    async fn lock_for_actor(
+    pub(super) async fn lock_for_actor(
         self,
         tx: &mut Transaction<'_>,
         actor: Ulid,
@@ -95,15 +95,6 @@ fn decode_permissions(keys: &[String]) -> laravel::Result<Vec<Permission>> {
     let catalog = config.section::<PermissionCatalog>();
 
     keys.iter().map(|key| catalog.decode(key)).collect()
-}
-
-/// Rechecks the stored inviter's grant without a request credential during guest activation.
-///
-/// # Errors
-///
-/// Propagates storage and catalog errors.
-pub(super) async fn lock(tx: &mut Transaction<'_>, actor_id: Ulid, permission: Permission) -> laravel::Result<bool> {
-    PermissionRule::Key(permission).lock_for_actor(tx, actor_id, None).await
 }
 
 /// Supplies the PostgreSQL evidence consumed by the verified lock decision.
@@ -188,8 +179,6 @@ mod tests {
         testing::{management_account, roles_app},
     };
 
-    use super::lock;
-
     /// Empty bearer scopes rule out even a held key before SQL. A session
     /// reaches the same failing statement and must receive its storage error.
     #[laravel::test(app = roles_app)]
@@ -219,9 +208,9 @@ mod tests {
         let manager = management_account().await?;
         let mut tx = db::begin().await?;
 
-        assert!(lock(&mut tx, manager.id, ManageRoles::PERMISSION).await?);
+        assert!(ManageRoles::RULE.lock_for_actor(&mut tx, manager.id, None).await?);
 
-        let missing = lock(&mut tx, manager.id, GrantRoles::PERMISSION);
+        let missing = GrantRoles::RULE.lock_for_actor(&mut tx, manager.id, None);
         assert!(!tokio::time::timeout(Duration::from_secs(5), missing).await??);
 
         tx.rollback().await

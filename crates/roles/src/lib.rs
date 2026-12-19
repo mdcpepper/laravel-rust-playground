@@ -117,6 +117,7 @@ pub use data::{
     RoleGrantData, RoleKey,
 };
 pub use http::handlers::RolesApi;
+pub use invitation_powers::InvitationApproval;
 pub use permission_rule::{Permission, PermissionRule};
 pub use permit::{
     ActingUser, And, Authorized, BearerLookup, BearerProvider, Or, PermissionKey, PermissionRequirement, Permit,
@@ -124,5 +125,5 @@ pub use permit::{
 };
 pub use provider::RolesServiceProvider;
 pub use repository::postgres::assignments::invitations::{
-    InvitationApproval, InvitationGrantPermit, InvitationPermission, InvitationRoles, LockedRolePolicy,
+    InvitationGrantPermit, InvitationPermission, InvitationRoles, LockedRolePolicy,
 };

@@ -12,6 +12,34 @@ use vstd::{hash_set::StringHashSet, prelude::*};
 
 verus! {
 
+/// Evidence for a single actor from the last completed lock attempt.
+#[derive(Debug)]
+pub(crate) struct GrantPaths {
+    /// Roles assigned to the actor.
+    pub(crate) assigned: Vec<String>,
+
+    /// Roles whose grant permission is locked.
+    pub(crate) grantors: Vec<String>,
+
+    /// Explicit rules locked for those sources.
+    pub(crate) rules: Vec<(String, String)>,
+}
+
+impl GrantPaths {
+    /// Every requested key has its own direct witness.
+    pub(crate) closed spec fn supports(&self, requested: Seq<&str>) -> bool {
+        forall|i: int| #![auto] 0 <= i < requested.len() ==>
+            direct(self.assigned@, self.grantors@, self.rules@, requested[i]@)
+    }
+
+    /// Checks all requested keys against this attempt alone.
+    pub(crate) fn covers(&self, requested: &[&str]) -> (ok: bool)
+        ensures ok == self.supports(requested@),
+    {
+        covers(requested, &self.assigned, &self.grantors, &self.rules)
+    }
+}
+
 /// Membership by stable role key.
 spec fn member(roles: Seq<String>, key: Seq<char>) -> bool {
     exists|i: int| #![auto] 0 <= i < roles.len() && roles[i]@ == key
@@ -36,7 +64,7 @@ pub(crate) closed spec fn direct(
 /// Checks the entire request against the facts locked in one attempt.
 /// Each target may use a different source.
 #[verifier::loop_isolation(false)]
-pub(crate) fn covers(
+fn covers(
     requested: &[&str],
     assigned: &[String],
     grantors: &[String],

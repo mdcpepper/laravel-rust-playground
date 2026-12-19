@@ -97,6 +97,16 @@ fn contains_key(keys: &[Permission], key: &Permission) -> (found: bool)
     false
 }
 
+/// A session has no scope limit. A bearer must explicitly name the permission.
+pub(crate) fn in_scope(scopes: Option<&[Permission]>, key: Permission) -> (allowed: bool)
+    ensures allowed == (scopes.is_none() || names(scopes.unwrap()@).contains(name(key))),
+{
+    match scopes {
+        None => true,
+        Some(keys) => contains_key(keys, &key),
+    }
+}
+
 /// Appending one permission adds exactly its name to the set.
 proof fn names_push(keys: Seq<Permission>, key: Permission)
     ensures names(keys.push(key)) == names(keys).insert(name(key)),
@@ -244,7 +254,7 @@ impl PermissionRule {
     {
         match self {
             PermissionRule::Key(key) => {
-                if matches!(held, Some(keys) if !contains_key(keys, key)) {
+                if !in_scope(held, *key) {
                     return None;
                 }
 

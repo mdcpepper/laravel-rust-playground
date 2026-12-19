@@ -429,7 +429,8 @@ async fn cli_attempts_share_the_sign_in_limit(app: Application) -> laravel::Resu
     Ok(())
 }
 
-/// Resending staged assignments needs the grant scope as well as invitation authority.
+/// The same invite-only token can rotate a plain invitation but cannot
+/// rotate a code carrying staged assignments.
 #[laravel::test(app = common::create)]
 async fn role_bearing_resends_require_the_grant_scope(app: Application) -> laravel::Result<()> {
     let owner = Account::verified().create().await?;
@@ -460,6 +461,22 @@ async fn role_bearing_resends_require_the_grant_scope(app: Application) -> larav
     let limited = headers.first().unwrap();
 
     let full = headers.last().unwrap();
+
+    let plain = app
+        .post("/api/invitations")
+        .header("authorization", limited)
+        .json(json!({"name":"Plain", "email":"plain@example.test"}))
+        .await;
+
+    plain.assert_created().assert_json_path("requested_roles", json!([]));
+
+    app.post(format!(
+        "/api/invitations/{}/resend",
+        plain.json()["id"].as_str().unwrap()
+    ))
+    .header("authorization", limited)
+    .await
+    .assert_status(202);
 
     let invited = app
         .post("/api/invitations")

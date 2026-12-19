@@ -194,6 +194,53 @@ async fn an_incomplete_offer_blocks_resend_and_activation(app: Application) -> l
     assert_unusable_code(&app, &code).await
 }
 
+/// Restore one fact at a time. The guest must see the same rejection even
+/// when the inviter can distinguish a missing role, a lost path and expansion.
+#[laravel::test(app = invitation_app)]
+async fn overlapping_failures_preserve_the_pending_invitation(app: Application) -> laravel::Result<()> {
+    let login = sponsor().await?.sign_in(&app).await?;
+
+    app.post("/api/invitations")
+        .with_cookies_from(&login)
+        .json(json!({"name":"Recipient", "email":EMAIL, "roles":["alpha","extra"]}))
+        .await
+        .assert_created();
+
+    let id = Account::by_email(EMAIL).await?.id;
+    let path = format!("/api/invitations/{id}/resend");
+
+    let reservation = async || {
+        db::query!("SELECT to_jsonb(i) FROM invitations i")
+            .scalar::<serde_json::Value>()
+            .await
+    };
+
+    let original = reservation().await?.unwrap();
+
+    let code = laravel::crypt::decrypt_string(original["encrypted_code"].as_str().unwrap())?;
+
+    for (edit, status) in [
+        (
+            "DELETE FROM roles WHERE key='extra'; INSERT INTO role_permissions VALUES ('gamma','roles.manage')",
+            409,
+        ),
+        ("INSERT INTO roles VALUES ('extra','Extra')", 403),
+        ("INSERT INTO role_grant_rules VALUES ('sponsors','extra')", 409),
+    ] {
+        db::default_connection()?.query(edit).unprepared().await?;
+
+        app.post(&path).with_cookies_from(&login).await.assert_status(status);
+
+        app.assert_database_empty("invitation_resend_limits").await;
+        assert_eq!(reservation().await?.as_ref(), Some(&original));
+
+        assert_unusable_code(&app, &code).await?;
+        assert_eq!(reservation().await?.as_ref(), Some(&original));
+    }
+
+    Ok(())
+}
+
 /// A new sensitive permission two edges away expands the approved role.
 #[laravel::test(app = invitation_app)]
 async fn two_hop_expansion_blocks_activation(app: Application) -> laravel::Result<()> {
@@ -265,7 +312,12 @@ async fn grant_paths_alone_cannot_authorize_acceptance(app: Application) -> lara
 async fn an_alternate_grant_path_allows_reduced_powers(app: Application) -> laravel::Result<()> {
     let inviter = sponsor().await?;
     let login = inviter.sign_in(&app).await?;
-    let code = invite_with_roles(&app, &login, &["alpha", "extra"]).await?;
+
+    invite_with_roles(&app, &login, &["alpha", "extra"]).await?;
+
+    let user = Account::by_email(EMAIL).await?;
+    let offer = async || db::table("invitations").value::<serde_json::Value>("role_policy").await;
+    let original = offer().await?.unwrap();
 
     common::assign_role(&inviter, "alternate", &[GrantRoles::PERMISSION]).await?;
 
@@ -279,10 +331,22 @@ async fn an_alternate_grant_path_allows_reduced_powers(app: Application) -> lara
     .unprepared()
     .await?;
 
-    accept(&app, &code, PASSWORD).await.assert_no_content().assert_guest();
+    app.post(format!("/api/invitations/{}/resend", user.id))
+        .with_cookies_from(&login)
+        .await
+        .assert_status(202);
 
-    let user = Account::by_email(EMAIL).await?;
+    assert_eq!(offer().await?, Some(original));
+    assert_pending(&app).await?;
 
+    let mailbox = laravel::mail::fake();
+
+    users::invitations::deliver_pending().await?;
+
+    let messages = mailbox.sent::<laravel::mail::Message>();
+    let code = messages.first().unwrap().text().unwrap().lines().last().unwrap();
+
+    accept(&app, code, PASSWORD).await.assert_no_content().assert_guest();
     assert_eq!(assigned_roles(user.id).await?, ["alpha", "extra"]);
 
     Ok(())
