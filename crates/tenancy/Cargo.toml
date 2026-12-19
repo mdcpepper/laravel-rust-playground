@@ -17,6 +17,8 @@ sqlx = { workspace = true, features = ["macros"] }
 [dev-dependencies]
 users = { path = "../users" }
 test-accounts.workspace = true
+test-postgres.workspace = true
+test-tenancy.workspace = true
 
 [lints]
 workspace = true

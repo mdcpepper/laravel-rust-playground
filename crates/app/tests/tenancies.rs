@@ -6,7 +6,8 @@ use laravel::testing::prelude::*;
 use sqlx::{Acquire, PgPool};
 
 use common::postgres::{application, runtime_database};
-use test_accounts::{Account, TwoTenants};
+use test_accounts::Account;
+use test_tenancy::Tenant;
 
 /// Overlapping access reveals only current tenancies of the verified session.
 #[laravel::test(app = common::create)]
@@ -16,12 +17,12 @@ async fn discovery_follows_the_session_even_after_rejoining(_fixtures: Applicati
     let alice = Account::verified().create().await?;
     let bob = Account::unverified().create().await?;
 
-    let old = acme.join(&alice).await?;
-    let other = globex.join(&alice).await?;
-    let bob_id = acme.join(&bob).await?;
+    let old = acme.join(alice.id).await?;
+    let other = globex.join(alice.id).await?;
+    let bob_id = acme.join(bob.id).await?;
 
     acme.end(old).await?;
-    let current = acme.join(&alice).await?;
+    let current = acme.join(alice.id).await?;
 
     assert_ne!(current, old);
     assert_ne!(current.to_string(), acme.id.to_string());
@@ -121,7 +122,7 @@ async fn discovery_rejects_guests_and_bearers(_fixtures: Application) -> laravel
 async fn tenancy_identity_is_immutable_and_references_are_enforced(_fixtures: Application) -> laravel::Result<()> {
     let TwoTenants { acme, globex } = TwoTenants::create().await?;
     let alice = Account::verified().create().await?;
-    let tenancy = acme.join(&alice).await?;
+    let tenancy = acme.join(alice.id).await?;
 
     let owner = PgPool::connect_with(runtime_database().await?).await?;
     let insert = "INSERT INTO tenancies(id, tenant_id, user_id) VALUES ($1, $2, $3)";
@@ -175,12 +176,12 @@ async fn restricted_tenancy_queries_require_local_context(_fixtures: Application
     let TwoTenants { acme, globex } = TwoTenants::create().await?;
 
     let alice = Account::verified().create().await?;
-    let old = acme.join(&alice).await?;
+    let old = acme.join(alice.id).await?;
 
     acme.end(old).await?;
 
-    let first = acme.join(&alice).await?;
-    let second = globex.join(&alice).await?;
+    let first = acme.join(alice.id).await?;
+    let second = globex.join(alice.id).await?;
 
     let database = runtime_database().await?;
     let owner = PgPool::connect_with(database.clone()).await?;
@@ -271,4 +272,32 @@ async fn restricted_tenancy_queries_require_local_context(_fixtures: Application
     }
 
     Ok(())
+}
+
+/// Two independent organisations for tests with overlapping accounts.
+#[derive(Debug)]
+struct TwoTenants {
+    /// The first organisation.
+    acme: Tenant,
+
+    /// The second organisation.
+    globex: Tenant,
+}
+
+impl TwoTenants {
+    /// Creates both organisations without establishing access.
+    ///
+    /// # Errors
+    ///
+    /// Returns a database error if either insertion fails.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the operating system cannot supply randomness for a ULID.
+    async fn create() -> laravel::Result<Self> {
+        Ok(Self {
+            acme: Tenant::create("Acme").await?,
+            globex: Tenant::create("Globex").await?,
+        })
+    }
 }

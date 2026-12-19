@@ -8,7 +8,8 @@
 //! package needs no lint configuration. Run `cargo check` to update `Cargo.lock`
 //! before running the locked checks.
 //!
-//! 1. This binary rejects unregistered Rust files in each workspace member's `src`
+//! 1. This binary rejects normal and build dependencies on test fixtures and
+//!    unregistered Rust files in each workspace member's `src`
 //!    tree. Register a new file with a `mod` declaration reachable from a library or
 //!    binary root. Even a test fixture needs a declaration, usually under `#[cfg(test)]`.
 //! 2. Dylint checks production libraries and binaries after macro expansion. It uses
@@ -46,9 +47,14 @@
 //! may not exist yet. Pass `include_str!("../queries/create_invitations.sql")`
 //! directly to `tx.query` for migration SQL.
 //!
-//! Rust excludes `#[cfg(test)]` items from this check. Workspace test-support packages
-//! under `tests/` may use inline SQL in their storage modules. The usual restrictions
-//! on where they access data still apply.
+//! Rust excludes `#[cfg(test)]` items from this check. Keep fixtures used by a single
+//! package in its own tests. When multiple packages need the same domain fixtures,
+//! share them through a dev dependency at `crates/<domain>/test-support`. These
+//! libraries and `tests/postgres` can use inline queries in their repositories.
+//! Every workspace member must use `[dev-dependencies]` for these packages. The
+//! check reads Cargo's declared dependency paths, including renamed, inherited,
+//! optional and target-specific dependencies, even when they are inactive.
+//! The checks on module location and exposed executable queries still apply.
 //!
 //! ## Indirect access
 //!
@@ -72,7 +78,7 @@
 //! Run `just setup-data-access` once to install `cargo-dylint`, `dylint-link` and the
 //! nightly compiler pinned in `tools/data-access-lint`. The application stays on stable Rust.
 //!
-//! Run `cargo test --locked -p check-data-access` to exercise module registration.
+//! Run `cargo test --locked -p check-data-access` to exercise dependency and module checks.
 //! Run `cargo test --locked` in `tools/data-access-lint` to test the compiler diagnostics.
 //! Review the authorization checks for every new repository. For exceptions outside
 //! the convention, document the proof in the lint and add a fixture showing that
@@ -90,6 +96,8 @@
 //! targets, custom wrappers that hide queries and other database clients. Reviewers also
 //! need to verify the authorization decision and database privileges.
 
+mod test_support;
+
 use std::{
     collections::{BTreeMap, HashSet},
     error::Error,
@@ -101,7 +109,7 @@ use std::{
 
 use syn::{Expr, Item, ext::IdentExt};
 
-/// Report files that no library or binary can reach, including disconnected subtrees.
+/// Report misplaced fixture dependencies and files that no library or binary can reach.
 ///
 /// # Errors
 ///
@@ -110,11 +118,19 @@ use syn::{Expr, Item, ext::IdentExt};
 fn main() -> Result<ExitCode, Box<dyn Error>> {
     let mut sources = BTreeMap::new();
     let mut pending = Vec::new();
+    let mut invalid_dependencies = false;
 
     let workspace = workspace()?;
 
     for package in workspace.packages {
         let manifest = package.manifest_path.strip_prefix(&workspace.workspace_root)?;
+
+        for dependency in package.dependencies {
+            if let Some(message) = dependency.fixture_violation(&workspace.workspace_root) {
+                writeln!(io::stderr(), "{}: {message}", manifest.display())?;
+                invalid_dependencies = true;
+            }
+        }
 
         let root = manifest.with_file_name("src");
 
@@ -170,7 +186,7 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
         )?;
     }
 
-    Ok(if sources.is_empty() {
+    Ok(if sources.is_empty() && !invalid_dependencies {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
@@ -193,8 +209,49 @@ struct Package {
     /// Manifest next to the member's source tree.
     manifest_path: PathBuf,
 
+    /// Declared dependencies across all targets and features.
+    dependencies: Vec<Dependency>,
+
     /// Includes both inferred and explicitly declared targets.
     targets: Vec<Target>,
+}
+
+/// Cargo resolves workspace inheritance before reporting these fields.
+#[derive(serde::Deserialize)]
+struct Dependency {
+    /// Package name before renaming.
+    name: String,
+
+    /// Local dependency key if the manifest supplies an alias.
+    rename: Option<String>,
+
+    /// Cargo reports null for normal dependencies, `build` or `dev` otherwise.
+    kind: Option<String>,
+
+    /// Absolute directory for a path dependency.
+    path: Option<PathBuf>,
+}
+
+impl Dependency {
+    /// Check the package directory even when a consumer renames the dependency.
+    fn fixture_violation(&self, root: &Path) -> Option<String> {
+        let section = match self.kind.as_deref() {
+            Some("dev") => return None,
+            Some("build") => "build-dependencies",
+            _ => "dependencies",
+        };
+
+        let path = self.path.as_deref()?.strip_prefix(root).ok()?;
+        if !test_support::is_fixture_package(path) {
+            return None;
+        }
+
+        let name = self.rename.as_ref().unwrap_or(&self.name);
+        Some(format!(
+            "`{name}` in [{section}] uses test fixtures from {}. Move it to [dev-dependencies].",
+            path.display()
+        ))
+    }
 }
 
 /// Cargo's description of a compilation root.

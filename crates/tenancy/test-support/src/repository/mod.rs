@@ -1,10 +1,11 @@
 //! Roleless tenant fixtures written by the test database owner.
 
-use laravel::{db, str::ulid};
+use laravel::{
+    db,
+    str::{Ulid, ulid},
+};
 
 use kernel::{TenancyId, TenantId};
-
-use super::Account;
 
 /// A persisted organisation with no implicit grants or tenancies.
 #[derive(Debug)]
@@ -43,13 +44,13 @@ impl Tenant {
     /// # Panics
     ///
     /// Panics if the operating system cannot supply randomness for a ULID.
-    pub async fn join(&self, account: &Account) -> laravel::Result<TenancyId> {
+    pub async fn join(&self, user_id: Ulid) -> laravel::Result<TenancyId> {
         let id = ulid();
         let now = laravel::now().timestamp();
 
         db::table("tenancies")
             .insert(db::values! {
-                id: id, tenant_id: self.id.to_string(), user_id: account.id, created_at: now, updated_at: now,
+                id: id, tenant_id: self.id.to_string(), user_id: user_id, created_at: now, updated_at: now,
             })
             .await?;
 
@@ -71,33 +72,5 @@ impl Tenant {
             .await?;
 
         Ok(())
-    }
-}
-
-/// Two independent organisations for tests with overlapping accounts.
-#[derive(Debug)]
-pub struct TwoTenants {
-    /// The first organisation.
-    pub acme: Tenant,
-
-    /// The second organisation.
-    pub globex: Tenant,
-}
-
-impl TwoTenants {
-    /// Creates both organisations without establishing access.
-    ///
-    /// # Errors
-    ///
-    /// Returns a database error if either insertion fails.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the operating system cannot supply randomness for a ULID.
-    pub async fn create() -> laravel::Result<Self> {
-        Ok(Self {
-            acme: Tenant::create("Acme").await?,
-            globex: Tenant::create("Globex").await?,
-        })
     }
 }

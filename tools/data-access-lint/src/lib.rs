@@ -1,7 +1,7 @@
 //! Keep direct and indirect database access in reviewed persistence code.
 //!
 //! Run `just setup-data-access` once, then `just check-data-access` from the repository
-//! root. After checking for unregistered files, the recipe loads this library on the
+//! root. After checking dependencies and source registration, the recipe loads this library on the
 //! pinned nightly to check all workspace libraries and binaries. Rust excludes test items
 //! before this pass. Run `cargo test --locked` in this directory to compile approved
 //! and prohibited calls against the project's Laravel and SQLx APIs.
@@ -21,8 +21,8 @@
 //! package's `database/migrations/` and `database/seeders/` may run setup queries.
 //!
 //! Production queries must originate in `kernel::query_file!`, including in seeders.
-//! Migrations may use file-backed SQL and schema builders. Test-support packages
-//! under `tests/` retain the location checks but can build fixture queries directly.
+//! Migrations may use file-backed SQL and schema builders. Only repositories in
+//! `crates/<domain>/test-support` and `tests/postgres` may build fixture queries directly.
 //!
 //! Repository functions and methods with declared visibility beyond the repository
 //! must execute queries internally and return domain data. The pass checks for
@@ -48,6 +48,9 @@ extern crate rustc_hir;
 extern crate rustc_middle;
 extern crate rustc_span;
 extern crate rustc_structures;
+
+#[path = "../../check-data-access/src/test_support.rs"]
+mod test_support;
 
 use rustc_errors::DiagDecorator;
 use rustc_hir::{
@@ -149,7 +152,7 @@ impl<'tcx> LateLintPass<'tcx> for ProtectedDataAccess {
                 "pass the permit and transaction to ListUsersAction for the approved page \
                  or GrantRoleAction for assignments",
             ),
-            _ if test_package() => return,
+            QueryPolicy::Fixture => return,
             QueryPolicy::Checked if !matches!(access, Access::KernelQuery(_)) => (
                 format!("{label} bypasses kernel::query_file!"),
                 "use kernel::query_file! on the PostgreSQL transaction so SQLx checks the query",
@@ -215,15 +218,17 @@ impl Access {
     }
 }
 
-/// Workspace test-support libraries compile without cfg(test). Their location checks still apply.
+/// Cargo runs rustc from the workspace root. Match only the two fixture layouts,
+/// since these dev dependencies compile as ordinary libraries without cfg(test).
 fn test_package() -> bool {
-    let lint = Path::new(env!("CARGO_MANIFEST_DIR"));
-
-    let Some(root) = lint.ancestors().nth(2) else {
+    let (Ok(root), Some(manifest)) = (std::env::current_dir(), std::env::var_os("CARGO_MANIFEST_DIR")) else {
+        return false;
+    };
+    let Ok(package) = Path::new(&manifest).strip_prefix(root) else {
         return false;
     };
 
-    std::env::var_os("CARGO_MANIFEST_DIR").is_some_and(|dir| Path::new(&dir).starts_with(root.join("tests")))
+    test_support::is_fixture_package(package)
 }
 
 /// Check the SQL source at construction. Never infer safety from the contents of a string.
@@ -365,6 +370,9 @@ enum QueryPolicy {
 
     /// Migrations run before the target schema exists.
     Migration,
+
+    /// Test repositories set up state directly on the isolated test database.
+    Fixture,
 }
 
 /// The invitation writer locks and activates the pending account in the transaction
@@ -380,10 +388,15 @@ fn query_policy(tcx: TyCtxt<'_>, expr: &Expr<'_>, span: Span, access: &Access) -
 
     let name = path(tcx, tcx.parent_module(expr.hir_id).to_def_id());
 
-    if repository(&name, &file)
-        || file.parent() == Some(Path::new("database/seeders"))
-        || matches!(access, Access::Initialize)
-    {
+    if repository(&name, &file) {
+        return if test_package() {
+            QueryPolicy::Fixture
+        } else {
+            QueryPolicy::Checked
+        };
+    }
+
+    if file.parent() == Some(Path::new("database/seeders")) || matches!(access, Access::Initialize) {
         return QueryPolicy::Checked;
     }
 

@@ -1,4 +1,4 @@
-//! Roleless account fixtures for the users and application test hosts.
+//! Roleless account fixtures for users, tenancy and application tests.
 //!
 //! Assign roles separately to exercise the permissions granted by each test host.
 //!
@@ -23,8 +23,6 @@
 //! Application tests assign roles explicitly and use the same host for each
 //! session and the authenticated requests that follow it.
 
-pub mod actor;
-pub mod host;
 mod repository;
 
-pub use repository::{Account, AccountFixture, PASSWORD, Tenant, TwoTenants};
+pub use repository::{Account, AccountFixture, PASSWORD};

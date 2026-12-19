@@ -1,6 +1,65 @@
-//! Exercise the module registration step of `just check-data-access` on isolated source trees.
+//! Exercise the workspace checks in `just check-data-access` on isolated source trees.
 
 use std::{fs, io, path::Path, process::Command};
+
+/// Cargo resolves workspace inheritance and aliases even for inactive dependencies.
+#[test]
+fn fixture_libraries_are_dev_dependencies_only() -> io::Result<()> {
+    let workspace = tempfile::tempdir()?;
+    let root = workspace.path();
+    fs::write(
+        root.join("Cargo.toml"),
+        r#"
+            [workspace]
+            members = ["crates/app", "crates/users/test-support", "tests/postgres"]
+            resolver = "3"
+
+            [workspace.dependencies]
+            accounts = { package = "test-accounts", path = "crates/users/test-support" }
+            test-postgres = { path = "tests/postgres" }
+        "#,
+    )?;
+
+    for (path, name) in [
+        ("crates/users/test-support", "test-accounts"),
+        ("tests/postgres", "test-postgres"),
+        ("crates/app", "app"),
+    ] {
+        let package = root.join(path);
+        fs::create_dir_all(package.join("src"))?;
+        fs::write(package.join("src/lib.rs"), "")?;
+        fs::write(
+            package.join("Cargo.toml"),
+            format!("[package]\nname='{name}'\nversion='0.1.0'\n"),
+        )?;
+    }
+
+    let manifest = root.join("crates/app/Cargo.toml");
+    let app = fs::read_to_string(&manifest)?;
+    fs::write(
+        &manifest,
+        format!("{app}[dev-dependencies]\naccounts.workspace = true\ntest-postgres.workspace = true"),
+    )?;
+    run(root, true)?;
+
+    for (section, name, dependency) in [
+        ("dependencies", "accounts", "accounts.workspace = true"),
+        ("build-dependencies", "test-postgres", "test-postgres.workspace = true"),
+        (
+            "target.'cfg(any())'.dependencies",
+            "fixtures",
+            "fixtures = { package = 'test-accounts', path = '../users/test-support', optional = true }",
+        ),
+    ] {
+        fs::write(&manifest, format!("{app}[{section}]\n{dependency}"))?;
+        let diagnostics = run(root, false)?;
+        assert!(diagnostics.contains("crates/app/Cargo.toml"), "{diagnostics}");
+        assert!(diagnostics.contains(&format!("`{name}`")), "{diagnostics}");
+        assert!(diagnostics.contains("[dev-dependencies]"), "{diagnostics}");
+    }
+
+    Ok(())
+}
 
 /// Run the checker from a temporary workspace, returning its diagnostics.
 ///

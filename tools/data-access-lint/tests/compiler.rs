@@ -65,6 +65,16 @@ fn protected_data_access() -> io::Result<()> {
     );
 
     assert_violations(
+        compile(&["-p", "test-reports", "--lib", "--features", "violations"])?,
+        &["laravel::db::table", "reports returning Builder"],
+        &[
+            "test-support/src/lib.rs:",
+            "test-support/src/repository/mod.rs:",
+            "return domain data",
+        ],
+    );
+
+    assert_violations(
         compile(&["-p", "users", "--lib", "--features", "violations"])?,
         &[
             "inline Transaction::query",

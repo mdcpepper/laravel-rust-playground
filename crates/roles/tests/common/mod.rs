@@ -1,22 +1,21 @@
 //! HTTP test hosts and role management fixtures.
 
+mod fixtures;
+
 use laravel::{Application, db, foundation::ApplicationBuilder};
 
 use roles::RolesServiceProvider;
 
-pub(super) use test_roles::{TestAccount, allow_role_grants};
+pub(super) use fixtures::{TestAccount, allow_role_grants};
 
 /// Uses the roles package's test environment with the fixture account schema.
 fn configure() -> ApplicationBuilder {
-    test_roles::package_app(
-        env!("CARGO_MANIFEST_DIR"),
-        RolesServiceProvider::for_user::<TestAccount>(),
-    )
+    fixtures::package_app(RolesServiceProvider::for_user::<TestAccount>())
 }
 
 /// Runs endpoint tests with roles chosen by the test host.
 pub(super) fn create() -> Application {
-    configure().seed_once(test_roles::seed_roles).create()
+    configure().seed_once(fixtures::seed_roles).create()
 }
 
 /// Installs the package without any host-defined roles.

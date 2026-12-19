@@ -1,5 +1,5 @@
 [workspace]
-members = ["roles", "reports"]
+members = ["roles", "crates/reports", "crates/reports/test-support"]
 
 [workspace.dependencies]
 laravel-rust = { version = "0.3", default-features = false, features = ["database-postgres"] }
@@ -15,7 +15,7 @@ violations = []
 bin-bypass = []
 
 [dependencies]
-reports = { path = "reports" }
+reports = { path = "crates/reports" }
 kernel = { path = "../../crates/kernel" }
 laravel-rust.workspace = true
 sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio", "macros", "time", "json"] }

@@ -18,6 +18,7 @@ serde_json = "1"
 sqlx.workspace = true
 test-accounts.workspace = true
 test-postgres.workspace = true
+test-tenancy.workspace = true
 tokio = { version = "1", features = ["macros", "time"] }
 
 [lints.rust]

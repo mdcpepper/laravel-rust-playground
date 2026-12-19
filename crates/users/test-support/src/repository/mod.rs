@@ -1,9 +1,5 @@
 //! Account fixture creation, lookup and session assertions.
 
-mod tenants;
-
-pub use tenants::{Tenant, TwoTenants};
-
 use laravel::{
     auth::Authenticatable,
     db::{self, col, values},

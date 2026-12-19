@@ -1,12 +1,15 @@
 //! Account identities and application setup for the roles crate's own tests.
 
+#[path = "../tests/common/fixtures.rs"]
+mod fixtures;
+
 use laravel::{
     Application, auth::Authenticated, container::Inject, db, foundation::ApplicationBuilder, http, str::Ulid,
     validation::Valid,
 };
 use laravel_http::auth::{AuthCache, RequestUser};
 
-pub(crate) use test_roles::{TestAccount, allow_role_grants};
+pub(crate) use fixtures::{TestAccount, allow_role_grants};
 
 use crate::{
     ActingUser, Authorized, GrantRoles, ManageRoles, Permission, RolesServiceProvider,
@@ -23,7 +26,7 @@ pub(crate) const VIEW_REPORTS: Permission = Permission::new("reports.view");
 
 /// Runs the roles tests with the account fixture and production roles migrations.
 pub(crate) fn roles_app() -> Application {
-    configure().seed_once(test_roles::seed_roles).create()
+    configure().seed_once(fixtures::seed_roles).create()
 }
 
 /// Gives the account `roles.manage` through the reviewers role.
@@ -51,7 +54,7 @@ pub(crate) fn mock_roles_app() -> Application {
 
     let provider = Provider::<MockRolesRepository, MockRoleCatalogRepository>::for_user::<TestAccount>();
 
-    test_roles::package_app(env!("CARGO_MANIFEST_DIR"), provider)
+    fixtures::package_app(provider)
         .with_config(|config, _| VIEW_REPORTS.register(config))
         .with_routing(|routes, _| {
             routes.api(|route| {
@@ -65,7 +68,7 @@ pub(crate) fn mock_roles_app() -> Application {
                     });
             });
         })
-        .seed_once(test_roles::seed_roles)
+        .seed_once(fixtures::seed_roles)
         .create()
 }
 
@@ -77,7 +80,7 @@ pub(crate) fn roles_app_with_grantor() -> Application {
 /// Commits a grantor whose coordinators role can assign reviewers.
 #[db::seeder]
 async fn seed_grantor() -> laravel::Result<()> {
-    test_roles::seed_roles().await?;
+    fixtures::seed_roles().await?;
 
     let grantor = TestAccount::persist().await?;
 
@@ -104,52 +107,49 @@ async fn seed_grantor() -> laravel::Result<()> {
 
 /// Configures an isolated test database and the role assignment routes.
 pub(crate) fn configure() -> ApplicationBuilder {
-    test_roles::package_app(
-        env!("CARGO_MANIFEST_DIR"),
-        RolesServiceProvider::for_user::<TestAccount>(),
-    )
-    .with_config(|config, _| VIEW_REPORTS.register(config))
-    .with_routing(|routes, _| {
-        routes.api(|route| {
-            route.get(
-                "/unverified-actor",
-                async |_: Authenticated<TestAccount>, actor: ActingUser<TestAccount>| http::Json(actor.user().id),
-            );
+    fixtures::package_app(RolesServiceProvider::for_user::<TestAccount>())
+        .with_config(|config, _| VIEW_REPORTS.register(config))
+        .with_routing(|routes, _| {
+            routes.api(|route| {
+                route.get(
+                    "/unverified-actor",
+                    async |_: Authenticated<TestAccount>, actor: ActingUser<TestAccount>| http::Json(actor.user().id),
+                );
 
-            route.post(
-                "/unverified-roles",
-                async |_: Authenticated<TestAccount>,
-                       actor: Authorized<TestAccount, ManageRoles>,
-                       action: Inject<CreateRoleAction>,
-                       input: laravel::Result<Valid<RoleDefinition>>| {
-                    Roles::<TestAccount, DatabaseRolesRepository>::store(actor, action, input).await
-                },
-            );
+                route.post(
+                    "/unverified-roles",
+                    async |_: Authenticated<TestAccount>,
+                           actor: Authorized<TestAccount, ManageRoles>,
+                           action: Inject<CreateRoleAction>,
+                           input: laravel::Result<Valid<RoleDefinition>>| {
+                        Roles::<TestAccount, DatabaseRolesRepository>::store(actor, action, input).await
+                    },
+                );
 
-            route
-                .get("/preset-actor", async |_: ActingUser<TestAccount>| {})
-                .middleware(replace_framework_user)
-                .middleware(crate::api_credentials::<TestAccount>());
+                route
+                    .get("/preset-actor", async |_: ActingUser<TestAccount>| {})
+                    .middleware(replace_framework_user)
+                    .middleware(crate::api_credentials::<TestAccount>());
 
-            route
-                .get("/other-credentials", async || {})
-                .middleware(crate::api_credentials::<OtherAccount>());
+                route
+                    .get("/other-credentials", async || {})
+                    .middleware(crate::api_credentials::<OtherAccount>());
 
-            route
-                .middleware(crate::api_credentials::<TestAccount>())
-                .group(|route| {
-                    route
-                        .get("/selected-actor", selected_actor)
-                        .middleware(replace_framework_user);
-                    route.get(
-                        "/other-model",
-                        async |_: Authorized<TestAccount, ManageRoles>,
-                               _: Authenticated<OtherAccount>,
-                               _: Authorized<OtherAccount, ManageRoles>| {},
-                    );
-                });
-        });
-    })
+                route
+                    .middleware(crate::api_credentials::<TestAccount>())
+                    .group(|route| {
+                        route
+                            .get("/selected-actor", selected_actor)
+                            .middleware(replace_framework_user);
+                        route.get(
+                            "/other-model",
+                            async |_: Authorized<TestAccount, ManageRoles>,
+                                   _: Authenticated<OtherAccount>,
+                                   _: Authorized<OtherAccount, ManageRoles>| {},
+                        );
+                    });
+            });
+        })
 }
 
 /// A different guard identity type that can share a test account's identifier.

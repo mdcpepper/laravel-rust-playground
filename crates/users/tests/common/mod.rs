@@ -1,20 +1,23 @@
 //! Test hosts for account storage and the user directory.
 
+mod host;
+
 use laravel::{
     Application,
     db::{self, values},
     foundation::ApplicationBuilder,
     str::Ulid,
+    testing::{MakesHttpRequests, TestResponse},
 };
 
+use roles::ActingUser;
 use users::{ListUsers, User, UsersServiceProvider, configure_session_auth};
 
-pub use test_accounts::actor::with_session as with_actor;
-use test_accounts::{Account, actor, host};
+use test_accounts::Account;
 
 /// Boots the account schema without the directory test routes.
 pub fn accounts_app() -> Application {
-    host::configure::<User>(env!("CARGO_MANIFEST_DIR"), UsersServiceProvider::default())
+    host::configure(UsersServiceProvider::default())
         .refresh_database()
         .create()
 }
@@ -58,14 +61,10 @@ async fn revocation_reader() -> laravel::Result<()> {
 
 /// Configures the domain providers, session guard and actor fixture.
 fn configure() -> ApplicationBuilder {
-    host::configure::<User>(env!("CARGO_MANIFEST_DIR"), UsersServiceProvider::default())
-        .with_auth(configure_session_auth)
+    host::authenticated(UsersServiceProvider::default())
         .refresh_database()
         .with_env("SESSION_DRIVER", "database")
         .with_env("CACHE_STORE", "memory")
-        .with_routing(|routing, _| {
-            routing.api(actor::routes::<User>);
-        })
 }
 
 /// Creates a host-defined role without permissions and assigns it to the test account.
@@ -81,4 +80,21 @@ pub async fn assign_new_role(user_id: Ulid, role: &str) -> laravel::Result<()> {
         .await?;
 
     Ok(())
+}
+
+/// Restores the user through the session guard using the login response cookies.
+///
+/// # Errors
+///
+/// Returns the exercise error or a channel error if the handler sent no result.
+///
+/// # Panics
+///
+/// Panics if the actor request fails or an assertion in the exercise fails.
+pub async fn with_actor<T: Send + 'static, F: Future<Output = laravel::Result<T>> + Send + 'static>(
+    app: &Application,
+    login: &TestResponse,
+    run: impl FnOnce(Application, ActingUser<User>) -> F + Send + 'static,
+) -> laravel::Result<T> {
+    host::exercise(app, app.get("/api/test/actor").with_cookies_from(login), run).await
 }

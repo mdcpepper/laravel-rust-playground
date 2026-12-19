@@ -171,6 +171,7 @@ dependencies = [
  "tenancy",
  "test-accounts",
  "test-postgres",
+ "test-tenancy",
  "tokio",
  "users",
 ]
@@ -3574,7 +3575,6 @@ dependencies = [
  "serde",
  "sqlx",
  "test-postgres",
- "test-roles",
  "tokio",
  "utoipa",
  "vstd",
@@ -4338,6 +4338,8 @@ dependencies = [
  "serde",
  "sqlx",
  "test-accounts",
+ "test-postgres",
+ "test-tenancy",
  "users",
  "utoipa",
 ]
@@ -4362,11 +4364,7 @@ checksum = "8f50febec83f5ee1df3015341d8bd429f2d1cc62bcba7ea2076759d315084683"
 name = "test-accounts"
 version = "0.1.0"
 dependencies = [
- "kernel",
  "laravel-rust",
- "roles",
- "tenancy",
- "test-postgres",
  "users",
 ]
 
@@ -4381,12 +4379,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "test-roles"
+name = "test-tenancy"
 version = "0.1.0"
 dependencies = [
+ "kernel",
  "laravel-rust",
- "roles",
- "test-postgres",
 ]
 
 [[package]]

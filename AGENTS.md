@@ -8,6 +8,7 @@ The root is a virtual Cargo workspace.
 | --- | --- |
 | `crates/app/` | Hosts the API. `src/app.rs` composes providers, auth, routing, and middleware. Application configuration lives in `src/config/`, commands and schedules in `src/console/`, and infrastructure migrations in `database/migrations/`. |
 | `crates/users/` | Owns accounts, registration, user listing, and invitations, together with their endpoints and migrations. |
+| `crates/tenancy/` | Owns tenants, periods of account access, and tenancy discovery. |
 | `crates/roles/` | Owns role assignments, the permission catalog, authorization permits, and the role-grant endpoint. |
 | `crates/kernel/` | Holds infrastructure shared by domain crates, such as the PostgreSQL transaction adapter in `src/database.rs`. |
 
@@ -39,10 +40,25 @@ The root is a virtual Cargo workspace.
 - Enforce uniqueness and referential integrity in PostgreSQL. Translate expected constraint violations into field errors or HTTP statuses and propagate unexpected storage errors. Keep reusable SQL in the owning crate's `database/queries/`. Check the transaction driver with `kernel::database::postgres_transaction`. Use `kernel::query_file!` to check repository SQL with SQLx at compile time and execute it on the same Laravel transaction.
 - Keep `ACCESS EXCLUSIVE` locks on existing tables and views as short as possible. PostgreSQL holds these locks until the transaction ends, blocking reads and writes. Prefer schema changes that avoid table rewrites. Run backfills and other slow work in separate forward migrations, keeping each intermediate schema safe. When changes must commit together, take the exclusive lock as late as possible.
 
+### Test fixtures and hosts
+
+Keep fixtures with the domain that owns the data. Reserve the workspace root `tests/` for shared infrastructure such as [PostgreSQL](tests/postgres/) and workspace checks such as [permit privacy](tests/check_privacy.py). Do not mirror the domain crates there.
+
+| Who uses the helper? | Where it belongs |
+| --- | --- |
+| One test module | In that module. |
+| Unit tests in one package | In a private `#[cfg(test)]` module such as `src/testing.rs`. |
+| Integration tests in one package | In that package's `tests/common/`. If unit tests also need it, include the same module with `#[path]` from `src/testing.rs`, as [roles](crates/roles/src/testing.rs) does with its [fixtures](crates/roles/tests/common/fixtures.rs). |
+| Tests in multiple packages | Create `crates/<domain>/test-support/` only when a second package needs the same fixtures. See [accounts](crates/users/test-support/) and [tenants](crates/tenancy/test-support/). |
+
+- Cargo includes `crates/*/test-support` automatically. Declare the path in `[workspace.dependencies]` and consume it only through `[dev-dependencies]`. `just check-data-access` rejects normal and build dependencies on these crates and `tests/postgres`, including optional and target-specific dependencies. Keep test helpers out of production APIs.
+- Dylint allows inline fixture queries in the `crate::repository` modules under `src/repository/` of these support crates and `tests/postgres`. Return fixture data and keep executable queries inside the repository.
+- Let each test host install only the providers it needs. For example, [tenancy discovery](crates/tenancy/tests/discovery.rs) installs the tenancy provider itself so the [users host](crates/users/tests/common/host/mod.rs) stays independent of tenancy. Keep application grants, sessions, and cross-package scenarios in `crates/app/tests/`.
+
 ### Tests and documentation
 
 - Exercise endpoints with HTTP feature tests and assert both the response and the resulting state. Cover failure cases implied by the operation, such as a denied write leaving the target untouched or a second write failing and rolling back the first.
-- Test package behavior with a minimal host that installs the required providers. Put application grants, sessions, and cross-package flows in `crates/app/tests/`. Use real PostgreSQL transactions for constraints, locking, and rollback. Use subsystem fakes or test-only repository mocks for controlled failures. Test jobs, listeners, and scheduled work directly.
+- Use real PostgreSQL transactions for constraints, locking, and rollback. Use subsystem fakes or test-only repository mocks for controlled failures. Test jobs, listeners, and scheduled work directly.
 - Select mock repository types in the test host's provider. Each action owns its mock instance. `app.swap` must supply the same concrete type that the handler injects. Use that specialization in `route!` too. See `mock_invitations_app` in `crates/users/src/testing.rs` for a test host that keeps account writes in PostgreSQL.
 - Document Rust modules and private items as well as public APIs. Include `# Errors` and `# Panics` where applicable. Use a `compile_fail` doctest for restrictions enforced by the type system, such as requiring the correct permit for an operation.
 - Keep the README focused on the workspace overview and setup. Put feature contracts, examples and operator instructions in Rustdoc on the owning module or item. Guides and examples can live alongside the private implementations they explain. Link to guides from the crate overview and verify them with `just docs`.

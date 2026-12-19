@@ -21,7 +21,6 @@ vstd.workspace = true
 
 [dev-dependencies]
 test-postgres.workspace = true
-test-roles.workspace = true
 mockall = "0.15"
 
 [lints]

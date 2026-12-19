@@ -1,11 +1,11 @@
 //! Application configuration shared by the resource tests.
 
-use laravel::{
-    Application,
-    auth::Authenticatable,
-    db,
-    foundation::{ApplicationBuilder, ServiceProvider},
-};
+#[path = "../tests/common/host/mod.rs"]
+mod host;
+
+use laravel::{Application, auth::Authenticatable, db, foundation::ServiceProvider, testing::MakesHttpRequests};
+
+use roles::ActingUser;
 
 use crate::{
     ListUsers, User, UsersServiceProvider, configure_session_auth,
@@ -16,8 +16,6 @@ use crate::{
 };
 
 pub(crate) use crate::repository::authentication::verified_user;
-pub(crate) use actor::with_actor;
-use test_accounts::{actor, host};
 
 /// Builds the users application with session authentication for request tests.
 pub(crate) fn users_app() -> Application {
@@ -26,7 +24,7 @@ pub(crate) fn users_app() -> Application {
 
 /// Migrates the account timestamps with millisecond precision.
 pub(crate) fn millisecond_users_app() -> Application {
-    users_builder(UsersServiceProvider::default())
+    host::authenticated(UsersServiceProvider::default())
         .with_env("DB_TIME_PRECISION", "3")
         .refresh_database()
         .create()
@@ -44,7 +42,7 @@ pub(crate) fn mock_invitations_app() -> Application {
 
 /// Installs the users provider with real authentication and grants.
 fn users_app_with(provider: impl ServiceProvider) -> Application {
-    users_builder(provider)
+    host::authenticated(provider)
         .refresh_database()
         .seed_once(reader_role)
         .create()
@@ -57,18 +55,26 @@ pub(crate) async fn independent_users_app() -> laravel::Result<Application> {
     // Commit the lease marker deletion so Laravel rebuilds this database before reusing it.
     db::query!("COMMIT").statement().await?;
 
-    Ok(users_builder(UsersServiceProvider::default())
+    Ok(host::authenticated(UsersServiceProvider::default())
         .with_env("DATABASE_URL", url)
         .create())
 }
 
-/// Configures the package host shared by transaction and request tests.
-fn users_builder(provider: impl ServiceProvider) -> ApplicationBuilder {
-    host::configure::<User>(env!("CARGO_MANIFEST_DIR"), provider)
-        .with_auth(configure_session_auth)
-        .with_routing(|routing, _| {
-            routing.api(actor::routes::<User>);
-        })
+/// Supplies the guard identity directly so the request can use an uncommitted account.
+///
+/// # Errors
+///
+/// Returns the exercise error or a channel error if the handler sent no result.
+///
+/// # Panics
+///
+/// Panics if the actor request fails or an assertion in the exercise fails.
+pub(crate) async fn with_actor<T: Send + 'static, F: Future<Output = laravel::Result<T>> + Send + 'static>(
+    app: &Application,
+    user: &User,
+    run: impl FnOnce(Application, ActingUser<User>) -> F + Send + 'static,
+) -> laravel::Result<T> {
+    host::exercise(app, app.get("/api/test/actor").acting_as(user), run).await
 }
 
 /// Supplies the listing role used by this test host.
