@@ -20,7 +20,9 @@ Laravel is accessible, powerful, and provides tools required for large, robust a
 
 The Laravel application in `crates/app` serves a JSON API, configures session authentication, and exposes the health check at `/up`. `crates/users` provides the endpoint for listing users and owns the user migrations. `crates/tenancy` owns organisations and discovery of the signed-in account’s current tenancies. `crates/roles` owns role assignments, permission checks, and the role grant endpoint.
 
-Open `/api/docs` for the Stoplight API reference. The `api-docs` crate serves the combined users, tenancy and roles OpenAPI document at `/api/docs/openapi.json`.
+Browse the [Rust documentation](https://mdcpepper.github.io/laravel-rust-playground/app/) and [Stoplight API reference](https://mdcpepper.github.io/laravel-rust-playground/api/docs/) on GitHub Pages.
+
+Locally, open `/api/docs` for the Stoplight API reference. The `api-docs` crate serves the combined users, tenancy and roles OpenAPI document at `/api/docs/openapi.json`.
 
 To add a permission, declare it on the action that requires it, register it in that package’s service provider, and add its key in a package migration. The app starts with an empty role catalog.
 

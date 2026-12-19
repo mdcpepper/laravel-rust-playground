@@ -1,4 +1,4 @@
-name: Rustdoc
+name: Documentation
 
 on:
     push:
@@ -21,6 +21,9 @@ jobs:
 
             - name: Build Rustdoc including private items
               run: cargo doc --locked --workspace --no-deps --document-private-items
+
+            - name: Build Stoplight API reference
+              run: cargo run --locked -p api-docs --example export -- target/doc/api/docs
 
             - name: Add the Pages entry point
               run: |

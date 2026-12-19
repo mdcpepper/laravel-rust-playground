@@ -35,27 +35,27 @@ impl Api {
     fn show(document: Inject<openapi::OpenApi>) -> Ready<Response> {
         ready(Json(&*document).into_response())
     }
+}
 
-    /// Combines the domain documents and describes the credentials accepted by the host.
-    fn document(session_cookie: &str) -> openapi::OpenApi {
-        let mut document = Self::openapi();
+/// Combines the domain documents and describes the credentials accepted by the host.
+pub fn document(session_cookie: &str) -> openapi::OpenApi {
+    let mut document = Api::openapi();
 
-        document.merge(users::UsersApi::openapi());
-        document.merge(tenancy::TenancyApi::openapi());
-        document.merge(roles::RolesApi::openapi());
+    document.merge(users::UsersApi::openapi());
+    document.merge(tenancy::TenancyApi::openapi());
+    document.merge(roles::RolesApi::openapi());
 
-        let components = document.components.get_or_insert_default();
-        components.add_security_scheme("bearer", SecurityScheme::Http(Http::new(HttpAuthScheme::Bearer)));
+    let components = document.components.get_or_insert_default();
+    components.add_security_scheme("bearer", SecurityScheme::Http(Http::new(HttpAuthScheme::Bearer)));
 
-        let cookie = ApiKeyValue::with_description(
-            session_cookie,
-            "Sign in at POST /api/sessions. Cookie-authenticated writes require a same-origin request or a CSRF token.",
-        );
+    let cookie = ApiKeyValue::with_description(
+        session_cookie,
+        "Sign in at POST /api/sessions. Cookie-authenticated writes require a same-origin request or a CSRF token.",
+    );
 
-        components.add_security_scheme("session", SecurityScheme::ApiKey(ApiKey::Cookie(cookie)));
+    components.add_security_scheme("session", SecurityScheme::ApiKey(ApiKey::Cookie(cookie)));
 
-        document
-    }
+    document
 }
 
 /// Registers the public API reference and its machine-readable description.
@@ -64,7 +64,7 @@ pub struct ApiDocsServiceProvider;
 
 impl ServiceProvider for ApiDocsServiceProvider {
     fn register(&self, app: &mut Registrar) {
-        app.instance(Api::document(&app.config().session.cookie));
+        app.instance(document(&app.config().session.cookie));
 
         app.routing().api(|route| {
             route.get("/docs", Docs::show);
