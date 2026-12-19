@@ -102,7 +102,8 @@ impl<R: UsersRepository> ListUsersAction<R> {
 /// so a row error fails the whole response.
 ///
 /// ```no_run
-/// use laravel::{container::Inject, db, http::Json, pagination::Paginator, routing::Router, str::Ulid};
+/// use laravel::{container::Inject, db, http::Json, pagination::Paginator, routing::Router};
+/// use kernel::UserId;
 /// use roles::{Authorized, api_credentials};
 /// use users::{ListUsers, ListUsersAction, User};
 ///
@@ -113,7 +114,7 @@ impl<R: UsersRepository> ListUsersAction<R> {
 /// async fn page_ids(
 ///     reader: Authorized<User, ListUsers>,
 ///     list_users: Inject<ListUsersAction>,
-/// ) -> laravel::Result<Json<Paginator<Ulid>>> {
+/// ) -> laravel::Result<Json<Paginator<UserId>>> {
 ///     db::transaction(async |tx| {
 ///         let page = list_users.execute(reader.permit(), tx).await?;
 ///         page.into_json(|user| user.id).await
@@ -318,7 +319,7 @@ mod tests {
             let expected: Vec<_> = users
                 .into_iter()
                 .skip(15)
-                .map(|user| (user.id, user.name, user.email))
+                .map(|user| (kernel::UserId::from(user.id), user.name, user.email))
                 .collect();
 
             assert_eq!(accounts, expected);
@@ -402,7 +403,7 @@ mod tests {
 
             let ids: Vec<_> = page.map_ok(|user| user.id).try_collect().await?;
 
-            assert_eq!(ids, [actor.user().auth_id()]);
+            assert_eq!(ids, [kernel::UserId::from(actor.user().auth_id())]);
 
             tx.scope(async |_| {
                 app.assert_database_has("invitations", json!({ "user_id": pending.id }))
@@ -454,7 +455,7 @@ mod tests {
 
                 let replacement = Account::verified().create().await?;
 
-                let mut expected = [reader_id, replacement.id];
+                let mut expected = [reader_id, replacement.id].map(kernel::UserId::from);
 
                 expected.sort_unstable();
 
@@ -486,7 +487,10 @@ mod tests {
             let mut first = list_users.execute(&first_page, &mut tx).await?;
 
             assert_eq!(first.current_page(), 1);
-            assert_eq!(first.try_next().await?.map(|row| row.id), Some(actor.user().auth_id()));
+            assert_eq!(
+                first.try_next().await?.map(|row| row.id),
+                Some(actor.user().auth_id().into())
+            );
 
             drop(first);
 

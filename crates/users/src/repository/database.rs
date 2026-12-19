@@ -7,12 +7,12 @@ use laravel::{
     validation::InvalidInput,
 };
 
-use kernel::{database::postgres_transaction, parse_ulid};
+use kernel::{UserId, database::postgres_transaction};
 use roles::ReadPermit;
 
 use crate::{ListUsers, NewAccount, UserData, UsersPage};
 
-use super::{UsersRepository, reservations::ReleasableReservation};
+use super::{AccountOrigin, UsersRepository, reservations::ReleasableReservation};
 
 /// PostgreSQL timestamps count microseconds from 2000-01-01 00:00:00 UTC.
 const POSTGRES_EPOCH: Timestamp = Timestamp::constant(946_684_800, 0);
@@ -22,9 +22,14 @@ const POSTGRES_EPOCH: Timestamp = Timestamp::constant(946_684_800, 0);
 pub struct DatabaseUsersRepository;
 
 impl UsersRepository for DatabaseUsersRepository {
-    async fn create(&self, tx: &mut Transaction<'_>, account: NewAccount) -> laravel::Result<UserData> {
+    async fn create(
+        &self,
+        tx: &mut Transaction<'_>,
+        origin: AccountOrigin,
+        account: NewAccount,
+    ) -> laravel::Result<UserData> {
         let tx = postgres_transaction(tx)?;
-        let id = laravel::str::ulid();
+        let id = UserId::from(laravel::str::ulid());
 
         if let Some(expired) = ReleasableReservation::expired(tx, &account.email).await? {
             expired.release().await?;
@@ -45,7 +50,8 @@ impl UsersRepository for DatabaseUsersRepository {
             account.name.as_str(),
             account.email.as_str().trim(),
             account.password.as_str(),
-            created_at;
+            created_at,
+            matches!(origin, AccountOrigin::Invitation);
             insert_returning_as {
                 id: String = "id!",
                 name: String,
@@ -81,6 +87,7 @@ impl UsersRepository for DatabaseUsersRepository {
             .ok_or_else(|| laravel::Error::msg("Expected a row from count_users"))?;
 
         let total = u64::try_from(count)?;
+
         Ok(UsersPage::paginate(target.page, total, |limit, offset| {
             try_stream! {
                 let limit = i64::try_from(limit)?;
@@ -113,7 +120,7 @@ impl UsersRepository for DatabaseUsersRepository {
 /// Returns an error for a missing or invalid account field.
 fn user_data(id: &str, name: String, email: String) -> laravel::Result<UserData> {
     Ok(UserData {
-        id: parse_ulid(id).map_err(laravel::Error::msg)?,
+        id: id.parse().map_err(laravel::Error::msg)?,
         name: name.into(),
         email: email.into(),
     })
@@ -163,7 +170,7 @@ mod tests {
             };
 
             let user = db::transaction(async |tx| create.execute(tx, account).await).await?;
-            let stored = db::table("users").filter(db::col("id").eq(user.id));
+            let stored = db::table("users").filter(db::col("id").eq(user.id.to_string()));
             let expected = expected.parse::<Timestamp>()?;
 
             assert_eq!(stored.clone().value::<Timestamp>("created_at").await?, Some(expected));

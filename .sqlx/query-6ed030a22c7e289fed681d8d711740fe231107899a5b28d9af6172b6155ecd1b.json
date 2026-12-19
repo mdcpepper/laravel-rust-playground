@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH activated AS (\n    UPDATE users\n    SET password = $3, email_verified_at = $2, invitation_accepted_at = $2, updated_at = $2\n    FROM invitations JOIN activating_role_invitations AS locked USING (user_id)\n    WHERE locked.token_hash = $1\n        AND invitations.expires_at > $2\n        AND invitations.acceptance_transaction = pg_current_xact_id()\n        AND users.id = $4::text\n        AND users.id = invitations.user_id\n        AND users.email = invitations.email\n        AND users.is_pending\n    RETURNING users.id\n)\nDELETE FROM invitations\nUSING activated\nWHERE invitations.user_id = activated.id\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Timestamp",
+        "Varchar",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6ed030a22c7e289fed681d8d711740fe231107899a5b28d9af6172b6155ecd1b"
+}

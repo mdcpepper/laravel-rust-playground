@@ -11,6 +11,7 @@
 //! See the [account and invitation handlers](users::http::handlers) for the
 //! routes that use those checks.
 //!
+//! Configure [PostgreSQL credentials](config#postgresql-credentials) for each process.
 //! See the [console guide](console) to bootstrap or recover role management
 //! and schedule invitation delivery.
 

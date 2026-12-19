@@ -1,6 +1,6 @@
 //! Activating an invitee under the original inviter's current grant.
 
-use kernel::database::postgres_transaction;
+use kernel::{UserId, database::postgres_transaction};
 use laravel::{db::Transaction, hash::PasswordHash};
 use roles::InvitationGrantPermit;
 
@@ -14,7 +14,7 @@ pub struct InvitationAcceptance<'tx, 'conn> {
     tx: &'tx mut Transaction<'conn>,
 
     /// ID read from the locked invitation.
-    user_id: String,
+    user_id: UserId,
 
     /// Digest validated against the pending account and original address.
     token_hash: Vec<u8>,
@@ -37,7 +37,9 @@ impl<'tx, 'conn> InvitationAcceptance<'tx, 'conn> {
             scalar<String>
         )
         .await?
-        .ok_or_else(invalid_token)?;
+        .ok_or_else(invalid_token)?
+        .parse()
+        .map_err(laravel::Error::msg)?;
 
         let grants = InvitationGrantPermit::lock(tx, &token_hash)
             .await?
@@ -70,7 +72,7 @@ impl<'tx, 'conn> InvitationAcceptance<'tx, 'conn> {
             &token_hash,
             timestamp(laravel::now().timestamp())?,
             password.as_str(),
-            user_id
+            user_id.to_string()
         )
         .await?;
 

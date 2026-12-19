@@ -75,7 +75,8 @@ jobs:
             CARGO_INCREMENTAL: 0
             # Override .cargo/config.toml's shared local build-dir for rust-cache...
             CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
-            DATABASE_URL: postgres://postgres:password@127.0.0.1:5432/laravel
+            DATABASE_URL: postgres://laravel_app:web@127.0.0.1:5432/laravel
+            SQLX_OFFLINE: 'true'
         steps:
             - uses: actions/checkout@v7
 
@@ -91,12 +92,21 @@ jobs:
                   cache-on-failure: true
 
             - uses: extractions/setup-just@v3
-            - name: Migrate PostgreSQL
+            - name: Provision PostgreSQL and migrate as the schema owner
               env:
-                  SQLX_OFFLINE: 'true'
-              run: cargo run --locked -p app -- migrate --force
+                  MIGRATION_DATABASE_URL: postgres://laravel_migrator:migrate@127.0.0.1:5432/laravel
+              run: |
+                  psql postgres://postgres:password@127.0.0.1:5432/laravel -v ON_ERROR_STOP=1 -f crates/app/database/postgres/development.sql
+                  just migrate
+                  psql "$MIGRATION_DATABASE_URL" -v ON_ERROR_STOP=1 -f crates/app/database/postgres/grants.sql
+
+            - name: Test restricted application and worker logins
+              run: cargo test --locked -p app --test global_accounts
 
             - name: Check SQLx queries against PostgreSQL
+              env:
+                  MIGRATION_DATABASE_URL: postgres://laravel_migrator:migrate@127.0.0.1:5432/laravel
+                  SQLX_OFFLINE: 'false'
               run: |
                   cargo install sqlx-cli --version 0.9.1 --locked --no-default-features --features postgres
                   just sqlx-prepare --check

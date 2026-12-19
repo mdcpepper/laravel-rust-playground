@@ -10,7 +10,8 @@ pub use crate::repository::PendingDelivery;
 pub(crate) use acceptance::InvitationAcceptance;
 pub(crate) use delivery::Delivery;
 
-use laravel::{db, routing::Params, str::Ulid, validation::InvalidInput};
+use kernel::{InvitationId, UserId};
+use laravel::{db, routing::Params, validation::InvalidInput};
 use sha2::{Digest, Sha256};
 
 use roles::{Policy, UserPermissions};
@@ -104,10 +105,10 @@ pub struct ResendInvitation;
 #[derive(Debug)]
 pub struct OwnedInvitation {
     /// Account whose current invitation authority must be locked.
-    pub(crate) inviter_id: Ulid,
+    pub(crate) inviter_id: UserId,
 
     /// Pending account named by the route.
-    pub(crate) invitation_id: Ulid,
+    pub(crate) invitation_id: InvitationId,
 }
 
 impl Policy for CancelInvitation {
@@ -146,8 +147,8 @@ impl OwnedInvitation {
         let Params(id) = input?;
 
         Ok(Self {
-            inviter_id: actor.id(),
-            invitation_id: kernel::parse_ulid(&id).map_err(|_invalid_ulid| laravel::abort(404))?,
+            inviter_id: actor.id().into(),
+            invitation_id: id.parse().map_err(|_invalid_ulid| laravel::abort(404))?,
         })
     }
 }

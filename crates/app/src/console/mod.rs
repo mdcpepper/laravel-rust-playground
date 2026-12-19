@@ -64,7 +64,7 @@
 //!
 //! # Schedule invitation email delivery
 //!
-//! Run `schedule:run` every minute, or use `just laravel schedule:work`
+//! Run `schedule:run` every minute with the [worker login](crate::config), or use `just worker`
 //! from the workspace root during development. The scheduler sends due
 //! emails in its own process. A queue worker alone will leave them pending.
 

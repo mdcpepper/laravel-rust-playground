@@ -1,8 +1,8 @@
 //! PostgreSQL storage for independently revocable account credentials.
 
-use laravel::{db::Transaction, str::Ulid};
+use laravel::db::Transaction;
 
-use kernel::{database::postgres_transaction, parse_ulid};
+use kernel::{AccessTokenId, database::postgres_transaction};
 
 use crate::{
     User,
@@ -22,7 +22,7 @@ pub trait AccessTokenRepository: Send + Sync + 'static {
     fn create(
         &self,
         tx: &mut Transaction<'_>,
-        id: Ulid,
+        id: AccessTokenId,
         owner: TokenOwner,
         digest: &[u8],
         scopes: &[String],
@@ -49,7 +49,7 @@ pub trait AccessTokenRepository: Send + Sync + 'static {
         &self,
         tx: &mut Transaction<'_>,
         owner: SessionTokenOwner,
-        id: Ulid,
+        id: AccessTokenId,
     ) -> impl Future<Output = laravel::Result<bool>> + Send;
 }
 
@@ -61,7 +61,7 @@ impl AccessTokenRepository for DatabaseAccessTokenRepository {
     async fn create(
         &self,
         tx: &mut Transaction<'_>,
-        id: Ulid,
+        id: AccessTokenId,
         owner: TokenOwner,
         digest: &[u8],
         scopes: &[String],
@@ -95,14 +95,19 @@ impl AccessTokenRepository for DatabaseAccessTokenRepository {
             return Ok(None);
         };
 
-        let owner = parse_ulid(&row.owner).map_err(laravel::Error::msg)?;
+        let owner = row.owner.parse().map_err(laravel::Error::msg)?;
 
         let scopes = row.scopes.0;
 
         Ok(find_active_user_in(tx, owner).await?.map(|user| (user, scopes)))
     }
 
-    async fn revoke(&self, tx: &mut Transaction<'_>, owner: SessionTokenOwner, id: Ulid) -> laravel::Result<bool> {
+    async fn revoke(
+        &self,
+        tx: &mut Transaction<'_>,
+        owner: SessionTokenOwner,
+        id: AccessTokenId,
+    ) -> laravel::Result<bool> {
         let deleted = kernel::query_file!(
             postgres_transaction(tx)?,
             "database/queries/revoke_access_token.sql",

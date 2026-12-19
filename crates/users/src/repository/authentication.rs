@@ -1,16 +1,11 @@
 //! Active account lookups and credential persistence for the session guard.
 
-use laravel::{
-    auth::{Authenticatable, RememberToken},
-    db,
-    hash::PasswordHash,
-    str::Ulid,
-};
+use laravel::{auth::RememberToken, db, hash::PasswordHash};
 
 pub(super) mod session;
 mod user;
 
-use kernel::database::postgres_transaction;
+use kernel::{UserId, database::postgres_transaction};
 
 use super::database::timestamp;
 
@@ -25,7 +20,7 @@ pub use user::{TokenOwner, User};
 /// # Errors
 ///
 /// Returns a storage or account decoding error.
-pub(super) async fn find_active_user_in(tx: &mut db::Transaction<'_>, id: Ulid) -> laravel::Result<Option<User>> {
+pub(super) async fn find_active_user_in(tx: &mut db::Transaction<'_>, id: UserId) -> laravel::Result<Option<User>> {
     kernel::query_file!(
         postgres_transaction(tx)?,
         "database/queries/find_session_user.sql",
@@ -35,8 +30,7 @@ pub(super) async fn find_active_user_in(tx: &mut db::Transaction<'_>, id: Ulid) 
         }
     )
     .await?
-    .map(User::from_row)
-    .transpose()
+    .map_or(Ok(None), User::from_row)
 }
 
 /// Loads the active account with the supplied login email.
@@ -60,8 +54,7 @@ async fn find_login_user(email: &str) -> laravel::Result<Option<User>> {
             }
         )
         .await?
-        .map(User::from_row)
-        .transpose()
+        .map_or(Ok(None), User::from_row)
     })
     .await
 }
@@ -78,7 +71,7 @@ async fn update_password(user: &User, password: &PasswordHash) -> laravel::Resul
         kernel::query_file!(
             postgres_transaction(tx)?,
             "database/queries/update_user_password.sql",
-            user.auth_id().to_string(),
+            user.id().to_string(),
             password.as_str(),
             updated_at
         )
@@ -99,7 +92,7 @@ async fn update_remember_token(user: &User, token: &str) -> laravel::Result<()> 
         kernel::query_file!(
             postgres_transaction(tx)?,
             "database/queries/update_user_remember_token.sql",
-            user.auth_id().to_string(),
+            user.id().to_string(),
             token
         )
         .await?;
@@ -113,11 +106,10 @@ async fn update_remember_token(user: &User, token: &str) -> laravel::Result<()> 
 #[derive(db::FromRow)]
 struct AuthUserRow {
     /// The stored account ID.
-    #[db(rename = "id!")]
-    id: String,
+    id: Option<String>,
 
     /// The stored credential hash.
-    password: PasswordHash,
+    password: Option<PasswordHash>,
 
     /// The token for persistent sign-in.
     remember_token: Option<RememberToken>,

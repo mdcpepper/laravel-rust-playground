@@ -1,6 +1,7 @@
 //! Account details used when creating and listing users.
 
-use laravel::{hash::PasswordHash, str::Ulid};
+use kernel::UserId;
+use laravel::hash::PasswordHash;
 
 use super::{UserEmail, UserName};
 
@@ -18,10 +19,22 @@ pub struct NewAccount {
 }
 
 /// Account details returned on creation and when listing active users.
+///
+/// ```
+/// use kernel::UserId;
+/// use users::UserData;
+/// fn account(user: UserData) -> UserId { user.id }
+/// ```
+///
+/// ```compile_fail,E0308
+/// use kernel::InvitationId;
+/// use users::UserData;
+/// fn invitation(user: UserData) -> InvitationId { user.id }
+/// ```
 #[derive(Debug)]
 pub struct UserData {
     /// The account's ULID.
-    pub id: Ulid,
+    pub id: UserId,
 
     /// The user's display name.
     pub name: UserName,

@@ -9,7 +9,7 @@ use laravel::{
     validation::InvalidInput,
 };
 
-use kernel::parse_ulid;
+use kernel::UserId;
 
 use crate::{AccountPassword, access_tokens::SessionTokenOwner};
 
@@ -17,24 +17,30 @@ use super::{AuthUserRow, find_login_user};
 
 /// An active account loaded for a session or a bearer credential.
 ///
-/// Use [`Authenticatable::auth_id`] to identify the account. The request
+/// Use [`User::id`] for the account and [`Authenticatable::auth_id`] for Laravel. The request
 /// middleware supplies the [actor](roles::ActingUser) that can request a
 /// permit. See [`crate::ListUsers`] for a complete directory handler.
 ///
 /// ```
-/// use laravel::{auth::Authenticatable, str::Ulid};
+/// use kernel::UserId;
 /// use roles::ActingUser;
 /// use users::User;
 ///
-/// fn account_id(actor: &ActingUser<User>) -> Ulid {
-///     actor.user().auth_id()
+/// fn account_id(actor: &ActingUser<User>) -> UserId {
+///     actor.user().id()
 /// }
 /// ```
 ///
 /// Public registrations can sign in before email verification. An invited
 /// account stays pending until acceptance, even after its code expires.
-/// The `active_users` view excludes pending accounts from authentication and
-/// listing. The `role_grant_recipients` view applies the same rule to direct grants.
+/// The `active_users` view checks the account's `requires_invitation` flag and
+/// acceptance timestamp. Authentication, listing and direct grants share that
+/// decision even when PostgreSQL hides invitation rows from a caller.
+///
+/// The application can call `login_credentials` by normalized email and
+/// `session_credentials` by ID. Each procedure returns one guard record or
+/// null fields for a miss. The application cannot scan the credential columns.
+/// Keep these lookups private and throttle password attempts at the HTTP boundary.
 ///
 /// # Credential access
 ///
@@ -95,7 +101,7 @@ use super::{AuthUserRow, find_login_user};
 #[derive(Clone)]
 pub struct User {
     /// Identifier of the active account.
-    id: Ulid,
+    id: UserId,
 
     /// Hash used for password verification and the session fingerprint.
     password: PasswordHash,
@@ -114,7 +120,7 @@ impl Authenticatable for User {
     type Id = Ulid;
 
     fn auth_id(&self) -> Ulid {
-        self.id
+        self.id.into()
     }
 
     fn auth_password(&self) -> Option<&PasswordHash> {
@@ -127,17 +133,28 @@ impl Authenticatable for User {
 }
 
 impl User {
+    /// Global account identifier, independent of the authentication driver.
+    pub fn id(&self) -> UserId {
+        self.id
+    }
+
     /// Builds a guard identity from a checked, active account row.
     ///
     /// # Errors
     ///
-    /// Returns an error if the stored account ID is invalid.
-    pub(super) fn from_row(row: AuthUserRow) -> laravel::Result<Self> {
-        Ok(Self {
-            id: parse_ulid(&row.id).map_err(laravel::Error::msg)?,
-            password: row.password,
+    /// Returns an error for an invalid account ID or a missing password hash.
+    pub(super) fn from_row(row: AuthUserRow) -> laravel::Result<Option<Self>> {
+        let Some(id) = row.id else {
+            return Ok(None);
+        };
+
+        Ok(Some(Self {
+            id: id.parse().map_err(laravel::Error::msg)?,
+            password: row
+                .password
+                .ok_or_else(|| laravel::Error::msg("Missing account password"))?,
             remember_token: row.remember_token,
-        })
+        }))
     }
 
     /// Verifies an active account's password and signs it in through the session guard.
@@ -200,7 +217,7 @@ impl User {
 /// fn issue_owner(id: Ulid) -> TokenOwner { id.into() }
 /// ```
 #[derive(Debug)]
-pub struct TokenOwner(Ulid);
+pub struct TokenOwner(UserId);
 
 impl TokenOwner {
     /// Verifies the CLI credentials before binding the issuing account.
@@ -215,7 +232,7 @@ impl TokenOwner {
     }
 
     /// Account ID to bind when inserting the token.
-    pub(crate) fn id(&self) -> Ulid {
+    pub(crate) fn id(&self) -> UserId {
         self.0
     }
 }

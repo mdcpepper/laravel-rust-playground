@@ -158,7 +158,7 @@ impl PersonalTokens {
         revoke: Inject<RevokeAccessTokenAction<R>>,
         Params(id): Params<String>,
     ) -> laravel::Result<StatusCode> {
-        let id = kernel::parse_ulid(&id).map_err(|_invalid_id| laravel::abort(404))?;
+        let id = id.parse().map_err(|_invalid_id| laravel::abort(404))?;
 
         db::transaction(async |tx| revoke.execute(tx, owner, id).await).await?;
 

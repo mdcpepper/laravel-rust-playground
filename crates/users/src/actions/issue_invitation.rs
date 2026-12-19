@@ -2,7 +2,8 @@
 
 use std::{collections::BTreeSet, future};
 
-use laravel::{db::Transaction, str::Ulid};
+use kernel::UserId;
+use laravel::db::Transaction;
 
 use roles::{
     And, GrantRoles, InvitationPermission, InvitationRoles, Permission, PermissionKey, Permit, Policy, RoleKey,
@@ -98,7 +99,7 @@ pub trait InvitationPolicy: Policy {
     fn approve(
         permit: &Permit<Self>,
         tx: &mut Transaction<'_>,
-    ) -> impl Future<Output = laravel::Result<(Ulid, Option<InvitationRoles>)>> + Send;
+    ) -> impl Future<Output = laravel::Result<(UserId, Option<InvitationRoles>)>> + Send;
 }
 
 /// Authorizes an authenticated account to invite a new user.
@@ -148,10 +149,10 @@ impl Policy for InviteUsers {
     type Requires = Self;
 
     type Input = ();
-    type Target = Ulid;
+    type Target = UserId;
 
-    fn authorize_target(actor: &UserPermissions, (): ()) -> impl Future<Output = laravel::Result<Ulid>> + Send {
-        future::ready(Ok(actor.id()))
+    fn authorize_target(actor: &UserPermissions, (): ()) -> impl Future<Output = laravel::Result<UserId>> + Send {
+        future::ready(Ok(actor.id().into()))
     }
 }
 
@@ -159,7 +160,7 @@ impl InvitationPolicy for InviteUsers {
     async fn approve(
         permit: &Permit<Self>,
         tx: &mut Transaction<'_>,
-    ) -> laravel::Result<(Ulid, Option<InvitationRoles>)> {
+    ) -> laravel::Result<(UserId, Option<InvitationRoles>)> {
         Ok((*permit.lock_in(tx).await?, None))
     }
 }
@@ -209,10 +210,10 @@ impl InvitationPolicy for InviteWithRoles {
     async fn approve(
         permit: &Permit<Self>,
         tx: &mut Transaction<'_>,
-    ) -> laravel::Result<(Ulid, Option<InvitationRoles>)> {
+    ) -> laravel::Result<(UserId, Option<InvitationRoles>)> {
         let (inviter, roles) = InvitationRoles::approve(tx, permit).await?;
 
-        Ok((inviter, Some(roles)))
+        Ok((inviter.into(), Some(roles)))
     }
 }
 

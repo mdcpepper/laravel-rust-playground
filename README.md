@@ -32,7 +32,7 @@ Start Docker and run `cargo test` from the repository root. Testcontainers start
 
 If Docker uses a nonstandard socket, such as OrbStack's, run `export DOCKER_HOST="$(docker context inspect --format '{{.Endpoints.docker.Host}}')"` before testing.
 
-Account invitations created through `POST /api/invitations` are stored with the new account. Recipients accept the emailed code at `POST /api/invitations/accept`. Run `cargo run -p app -- schedule:work` or invoke `schedule:run` every minute to deliver invitations. Configure `MAIL_MAILER` with a delivery transport such as `resend`. Invitation delivery stays queued when a log mailer is configured. Keep the same `APP_KEY` available to the API and scheduler so the scheduler can decrypt queued codes.
+Account invitations created through `POST /api/invitations` are stored with the new account. Recipients accept the emailed code at `POST /api/invitations/accept`. Run `just worker` or invoke `just worker schedule:run` every minute to deliver invitations. Configure `MAIL_MAILER` with a delivery transport such as `resend`. Invitation delivery stays queued when a log mailer is configured. Keep the same `APP_KEY` available to the API and scheduler so the scheduler can decrypt queued codes.
 
 ## Check protected data access
 
@@ -51,7 +51,22 @@ Cargo Verus checks every workspace crate that declares `verify = true` under `[p
 
 ## Local PostgreSQL
 
-Run `docker compose up -d --wait` from the repository root to start PostgreSQL on `127.0.0.1:5433`. Use the `DATABASE_URL` from `crates/app/.env.example` in `crates/app/.env`. To open a SQL shell, run `docker compose exec postgres psql -U postgres -d laravel`.
+Start with a fresh PostgreSQL 18 database. Run these commands from the workspace root.
+
+```sh
+docker compose up -d --wait
+just setup-database
+```
+
+Use the application `DATABASE_URL` from [crates/app/.env.example](crates/app/.env.example) in `crates/app/.env`. Update existing local files that still connect as `postgres`. The development passwords are for local Compose and disposable CI databases only.
+
+| Login | Use |
+| --- | --- |
+| `laravel_app` | HTTP requests, database sessions and rate limits on `127.0.0.1:5433` |
+| `laravel_worker` | Invitation delivery via `just worker` |
+| `laravel_migrator` | Schema ownership, `just migrate` and `just sqlx-prepare --check` |
+
+Rerun `just setup-database` after pulling migrations or grant changes. Run `cargo test -p app --test global_accounts` to test the restricted logins on a separate PostgreSQL container. See the [application configuration guide](crates/app/src/config/mod.rs) for deployment credentials.
 
 Run `docker compose down` to stop the service. The named volume keeps your database for the next run.
 

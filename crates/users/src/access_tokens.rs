@@ -37,7 +37,8 @@
 //! The repository reads the account ID from the proof when binding the SQL
 //! parameters. The token ID is a separate argument to each write.
 
-use laravel::{db, str::Ulid};
+use kernel::AccessTokenId;
+use laravel::db;
 use sha2::{Digest, Sha256};
 
 use roles::BearerLookup;
@@ -49,7 +50,7 @@ use crate::{User, actions::AuthenticateAccessTokenAction, repository::AccessToke
 /// A creation result carrying the plaintext secret back to the issuing client.
 pub(crate) struct IssuedToken {
     /// Identifier for revocation.
-    pub(crate) id: Ulid,
+    pub(crate) id: AccessTokenId,
 
     /// Random secret whose digest is stored.
     pub(crate) token: String,
@@ -72,7 +73,8 @@ pub(crate) fn lookup<R: AccessTokenRepository>(secret: String) -> BearerLookup<U
 /// Checks that actions and storage accept only the intended owner proofs.
 #[cfg(test)]
 mod tests {
-    use laravel::{db::Transaction, str::Ulid};
+    use kernel::{AccessTokenId, UserId};
+    use laravel::db::Transaction;
 
     use crate::{
         actions::{IssueAccessTokenAction, RevokeAccessTokenAction},
@@ -106,11 +108,11 @@ mod tests {
         type Revoke = RevokeAccessTokenAction;
 
         let _: fn(&'static Issue, Tx, TokenOwner, Vec<String>) -> _ = Issue::execute;
-        assert_rejects_call!(Issue::execute, &'static Issue, Tx, Ulid, Vec<String>);
+        assert_rejects_call!(Issue::execute, &'static Issue, Tx, UserId, Vec<String>);
 
-        let _: fn(&'static Revoke, Tx, SessionTokenOwner, Ulid) -> _ = Revoke::execute;
-        assert_rejects_call!(Revoke::execute, &'static Revoke, Tx, Ulid, Ulid);
-        assert_rejects_call!(Revoke::execute, &'static Revoke, Tx, TokenOwner, Ulid);
+        let _: fn(&'static Revoke, Tx, SessionTokenOwner, AccessTokenId) -> _ = Revoke::execute;
+        assert_rejects_call!(Revoke::execute, &'static Revoke, Tx, UserId, AccessTokenId);
+        assert_rejects_call!(Revoke::execute, &'static Revoke, Tx, TokenOwner, AccessTokenId);
     }
 
     /// The token insert takes an authenticated owner alongside the generated token ID.
@@ -119,17 +121,25 @@ mod tests {
         type Digest = &'static [u8];
         type Scopes = &'static [String];
 
-        let _: fn(&'static Repository, Tx, Ulid, TokenOwner, Digest, Scopes) -> _ = Repository::create;
+        let _: fn(&'static Repository, Tx, AccessTokenId, TokenOwner, Digest, Scopes) -> _ = Repository::create;
 
-        assert_rejects_call!(Repository::create, &'static Repository, Tx, Ulid, Ulid, Digest, Scopes);
+        assert_rejects_call!(
+            Repository::create,
+            &'static Repository,
+            Tx,
+            AccessTokenId,
+            UserId,
+            Digest,
+            Scopes
+        );
     }
 
     /// Only a session owner can delete a token, even when calling storage directly.
     #[test]
     fn token_revocation_requires_a_session_owner() {
-        let _: fn(&'static Repository, Tx, SessionTokenOwner, Ulid) -> _ = Repository::revoke;
+        let _: fn(&'static Repository, Tx, SessionTokenOwner, AccessTokenId) -> _ = Repository::revoke;
 
-        assert_rejects_call!(Repository::revoke, &'static Repository, Tx, Ulid, Ulid);
-        assert_rejects_call!(Repository::revoke, &'static Repository, Tx, TokenOwner, Ulid);
+        assert_rejects_call!(Repository::revoke, &'static Repository, Tx, UserId, AccessTokenId);
+        assert_rejects_call!(Repository::revoke, &'static Repository, Tx, TokenOwner, AccessTokenId);
     }
 }

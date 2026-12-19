@@ -10,12 +10,11 @@ mod mail;
 use laravel::{
     db::{Json, Transaction},
     hash::PasswordHash,
-    str::Ulid,
     time::{Timestamp, ToSpan},
     validation::Validate,
 };
 
-use kernel::database::postgres_transaction;
+use kernel::{UserId, database::postgres_transaction};
 use roles::{InvitationRoles, Permit, RoleKey, WritePermit};
 
 use crate::{
@@ -25,7 +24,7 @@ use crate::{
 };
 
 use super::{
-    UsersRepository,
+    AccountOrigin, UsersRepository,
     database::timestamp,
     reservations::{ReleasableReservation, ResendAuthorizedInvitation},
 };
@@ -52,7 +51,7 @@ pub struct InvitationIssue<'tx, 'conn> {
     user: UserData,
 
     /// Authenticated inviter from the locked permission.
-    inviter_id: Ulid,
+    inviter_id: UserId,
 
     /// Requested roles approved under the grant-path locks in this transaction.
     roles: Option<InvitationRoles>,
@@ -93,7 +92,7 @@ impl<'tx, 'conn> InvitationIssue<'tx, 'conn> {
             password: "!".into(),
         };
 
-        let user = users.create(tx, account).await?;
+        let user = users.create(tx, AccountOrigin::Invitation, account).await?;
         let deliver_at = laravel::now().timestamp();
         let delivery = Delivery::new(&user.email, deliver_at.checked_add(48.hours())?)?;
 
@@ -315,11 +314,11 @@ impl InvitationRepository for DatabaseInvitationRepository {
             "database/queries/claim_invitation.sql",
             timestamp(now.checked_add(5.minutes())?)?,
             timestamp(now)?;
-            update_returning_as {
-                expires_at: Timestamp,
+            select_one_as {
+                expires_at: Timestamp = "expires_at!",
                 lease_until: Timestamp = "lease_until!",
-                token_hash: Vec<u8>,
-                email: String,
+                token_hash: Vec<u8> = "token_hash!",
+                email: String = "email!",
                 encrypted_code: String = "encrypted_code!",
             }
         )

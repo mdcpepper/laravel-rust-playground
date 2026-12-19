@@ -4,7 +4,7 @@ use laravel::db::Transaction;
 
 use crate::{
     HashedAccountPassword, NewAccount, UserData, UserEmail, UserName,
-    repository::{DatabaseUsersRepository, UsersRepository},
+    repository::{AccountOrigin, DatabaseUsersRepository, UsersRepository},
 };
 
 /// Creates a roleless account through the selected users repository.
@@ -33,7 +33,7 @@ impl<R: UsersRepository> RegisterUserAction<R> {
             password: password.0,
         };
 
-        self.users.create(tx, account).await
+        self.users.create(tx, AccountOrigin::Registration, account).await
     }
 }
 

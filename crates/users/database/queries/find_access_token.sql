@@ -4,4 +4,4 @@ SELECT token.user_id::text AS "owner!",
              WHERE scope.token_id = token.id
              ORDER BY scope.permission)) AS "scopes!"
 FROM personal_access_tokens AS token
-WHERE token.digest = $1
+WHERE token.id = token_for_digest($1)

@@ -36,6 +36,16 @@ use roles::ReadPermit;
 use crate::{ListUsers, NewAccount, UserData, UsersPage};
 pub(super) use reservations::ResendAuthorizedInvitation;
 
+/// Whether signing in requires a successful invitation acceptance.
+#[derive(Clone, Copy, Debug)]
+pub enum AccountOrigin {
+    /// A global account that can sign in before email verification.
+    Registration,
+
+    /// A reserved identity that cannot sign in until the invitation is accepted.
+    Invitation,
+}
+
 /// Creates and lists user accounts.
 pub trait UsersRepository: Send + Sync + 'static {
     /// Inserts the account with a fresh ULID.
@@ -46,6 +56,7 @@ pub trait UsersRepository: Send + Sync + 'static {
     fn create(
         &self,
         tx: &mut Transaction<'_>,
+        origin: AccountOrigin,
         account: NewAccount,
     ) -> impl Future<Output = laravel::Result<UserData>> + Send;
 
@@ -78,6 +89,7 @@ impl UsersRepository for MockUsersRepository {
     fn create(
         &self,
         _: &mut Transaction<'_>,
+        _: AccountOrigin,
         account: NewAccount,
     ) -> impl Future<Output = laravel::Result<UserData>> + Send {
         future::ready(self.insert(account))

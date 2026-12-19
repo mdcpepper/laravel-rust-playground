@@ -40,7 +40,7 @@ impl<R: AccessTokenRepository> IssueAccessTokenAction<R> {
             .select("scopes", scopes)?;
 
         let token = str::random(48);
-        let id = str::ulid();
+        let id = kernel::AccessTokenId::from(str::ulid());
 
         self.repository
             .create(tx, id, owner, &token_digest(&token), &scopes)

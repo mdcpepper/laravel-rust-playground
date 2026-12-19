@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM users\nUSING invitations\nWHERE users.id = $1::text\n    AND users.is_pending\n    AND invitations.user_id = users.id\n    AND invitations.email = users.email\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2879c8cbfdc8399898bf557154bcc48b57feff4a4860c0d0c10ae8598ec3ea08"
+}

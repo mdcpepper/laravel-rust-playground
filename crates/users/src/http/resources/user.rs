@@ -23,7 +23,7 @@ pub(crate) struct UserResource {
 impl From<UserData> for UserResource {
     fn from(user: UserData) -> Self {
         Self {
-            id: user.id,
+            id: user.id.into(),
             name: user.name.into(),
             email: user.email.into(),
         }

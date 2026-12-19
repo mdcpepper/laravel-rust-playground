@@ -52,7 +52,7 @@ impl Registrations {
     ///
     /// Returns `201` with the account's ULID and an empty `roles` array.
     /// At the 48-hour deadline, an expired invitation releases its address for a new account.
-    /// The caller stays signed out. Registration sends no email.
+    /// The caller stays signed out. Registration creates no tenancy and sends no email.
     ///
     /// ```json
     /// {

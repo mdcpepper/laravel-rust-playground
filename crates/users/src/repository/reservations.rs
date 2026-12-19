@@ -2,11 +2,10 @@
 
 use laravel::{
     db::{Json, Transaction},
-    str::Ulid,
     time::Timestamp,
 };
 
-use kernel::database::postgres_transaction;
+use kernel::{UserId, database::postgres_transaction};
 use roles::{InvitationApproval, InvitationRoles, Permit, WritePermit};
 
 use crate::{
@@ -23,7 +22,7 @@ struct PendingInvitation<'tx, 'conn> {
     tx: &'tx mut Transaction<'conn>,
 
     /// Pending account whose code may be replaced.
-    id: Ulid,
+    user_id: UserId,
 
     /// Address shared by the pending account and invitation.
     email: UserEmail,
@@ -49,6 +48,7 @@ impl<'tx, 'conn> PendingInvitation<'tx, 'conn> {
             "database/queries/lock_owned_invitation.sql",
             target.invitation_id.to_string();
             select_one_as {
+                user_id: String = "user_id!",
                 inviter_id: Option<String>,
                 expires_at: Timestamp,
                 email: String,
@@ -60,7 +60,7 @@ impl<'tx, 'conn> PendingInvitation<'tx, 'conn> {
 
         let invitation = Self {
             tx,
-            id: target.invitation_id,
+            user_id: row.user_id.parse().map_err(laravel::Error::msg)?,
             email: row.email.into(),
             expires_at: row.expires_at,
             policy: row.policy.map(|json| json.0),
@@ -148,7 +148,7 @@ impl<'tx, 'conn> ResendAuthorizedInvitation<'tx, 'conn> {
         let rotated = kernel::query_file!(
             invitation.tx,
             "database/queries/resend_invitation.sql",
-            invitation.id.to_string(),
+            invitation.user_id.to_string(),
             &delivery.token_hash,
             &delivery.encrypted_code,
             timestamp(laravel::now().timestamp())?
@@ -169,7 +169,7 @@ pub(super) struct ReleasableReservation<'tx, 'conn> {
     tx: &'tx mut Transaction<'conn>,
 
     /// Database key of the checked pending account.
-    id: String,
+    user_id: UserId,
 }
 
 impl<'tx, 'conn> ReleasableReservation<'tx, 'conn> {
@@ -186,7 +186,7 @@ impl<'tx, 'conn> ReleasableReservation<'tx, 'conn> {
 
         Ok(Self {
             tx: invitation.tx,
-            id: invitation.id.to_string(),
+            user_id: invitation.user_id,
         })
     }
 
@@ -212,7 +212,10 @@ impl<'tx, 'conn> ReleasableReservation<'tx, 'conn> {
         if let Some(reservation) = reservation
             && reservation.expires_at <= timestamp(laravel::now().timestamp())?
         {
-            return Ok(Some(Self { tx, id: reservation.id }));
+            return Ok(Some(Self {
+                tx,
+                user_id: reservation.id.parse().map_err(laravel::Error::msg)?,
+            }));
         }
 
         Ok(None)
@@ -224,8 +227,12 @@ impl<'tx, 'conn> ReleasableReservation<'tx, 'conn> {
     ///
     /// Returns a storage error or 404 if the matching account could not be removed.
     pub(super) async fn release(self) -> laravel::Result<()> {
-        let released =
-            kernel::query_file!(self.tx, "database/queries/release_pending_reservation.sql", self.id).await?;
+        let released = kernel::query_file!(
+            self.tx,
+            "database/queries/release_pending_reservation.sql",
+            self.user_id.to_string()
+        )
+        .await?;
 
         if released.rows_affected() == 0 {
             return Err(laravel::abort(404));

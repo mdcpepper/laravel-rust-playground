@@ -3,14 +3,13 @@
 use std::marker::PhantomData;
 
 use laravel::{
-    auth::Authenticatable,
     http::{Middleware, Next, header},
     prelude::*,
     rate_limit::{self, Limit},
-    str,
 };
 
 use crate::{User, access_tokens, repository::AccessTokenRepository};
+use kernel::UserId;
 
 /// Rejects signed-in callers and limits attempts before validating the request body.
 ///
@@ -101,11 +100,11 @@ impl Middleware for GuestAttemptLimit {
 /// fn revoke_owner(password: TokenOwner) -> SessionTokenOwner { password.into() }
 /// ```
 #[derive(Clone, Debug)]
-pub struct SessionTokenOwner(str::Ulid);
+pub struct SessionTokenOwner(UserId);
 
 impl SessionTokenOwner {
     /// Account whose session authorized token management.
-    pub(crate) fn id(&self) -> str::Ulid {
+    pub(crate) fn id(&self) -> UserId {
         self.0
     }
 }
@@ -143,7 +142,7 @@ impl<R: AccessTokenRepository> Middleware for SessionOnly<R> {
 
         let user = request.user::<User>().await?.ok_or_else(|| laravel::abort(401))?;
 
-        request.extensions_mut().insert(SessionTokenOwner(user.auth_id()));
+        request.extensions_mut().insert(SessionTokenOwner(user.id()));
 
         Ok(next.run(request).await)
     }

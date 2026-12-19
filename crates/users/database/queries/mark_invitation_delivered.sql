@@ -1,3 +1,1 @@
-UPDATE invitations
-SET encrypted_code = NULL, deliver_at = NULL
-WHERE token_hash = $1 AND deliver_at = $2
+CALL acknowledge_invitation($1, $2::timestamp)

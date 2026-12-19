@@ -95,7 +95,6 @@ impl<S: Send + Sync> FromRequestParts<S> for ListUsers {
 mod tests {
     use laravel::{auth::Authenticatable, prelude::route, stream::iter, testing::prelude::*};
 
-    use kernel::parse_ulid;
     use test_accounts::Account;
 
     use crate::{
@@ -116,12 +115,12 @@ mod tests {
 
         let users = vec![
             Ok(UserData {
-                id: parse_ulid("01ARZ3NDEKTSV4RRFFQ69G5FAV").map_err(laravel::Error::msg)?,
+                id: "01ARZ3NDEKTSV4RRFFQ69G5FAV".parse().map_err(laravel::Error::msg)?,
                 name: "Ada".into(),
                 email: "ada@example.com".into(),
             }),
             Ok(UserData {
-                id: parse_ulid("01ARZ3NDEKTSV4RRFFQ69G5FAW").map_err(laravel::Error::msg)?,
+                id: "01ARZ3NDEKTSV4RRFFQ69G5FAW".parse().map_err(laravel::Error::msg)?,
                 name: "Lin".into(),
                 email: "lin@example.com".into(),
             }),
@@ -162,7 +161,7 @@ mod tests {
 
         let rows = vec![
             Ok(UserData {
-                id: account.id,
+                id: account.id.into(),
                 name: account.name.into(),
                 email: account.email.into(),
             }),

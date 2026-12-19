@@ -32,7 +32,7 @@ impl UserProvider for SessionUserProvider {
     type User = User;
 
     async fn find(&self, id: &Ulid) -> laravel::Result<Option<User>> {
-        db::transaction(async |tx| super::find_active_user_in(tx, *id).await).await
+        db::transaction(async |tx| super::find_active_user_in(tx, (*id).into()).await).await
     }
 
     async fn find_for_login(&self, email: &str) -> laravel::Result<Option<User>> {

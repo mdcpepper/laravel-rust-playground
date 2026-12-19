@@ -21,7 +21,7 @@ pub(crate) struct CreatedToken {
 impl From<IssuedToken> for CreatedToken {
     fn from(issued: IssuedToken) -> Self {
         Self {
-            id: issued.id,
+            id: issued.id.into(),
             token: issued.token,
         }
     }

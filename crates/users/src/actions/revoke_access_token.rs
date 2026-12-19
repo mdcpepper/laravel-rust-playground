@@ -1,6 +1,7 @@
 //! Revocation of an owned personal access token.
 
-use laravel::{db::Transaction, str::Ulid};
+use kernel::AccessTokenId;
+use laravel::db::Transaction;
 
 use crate::access_tokens::SessionTokenOwner;
 use crate::repository::{AccessTokenRepository, DatabaseAccessTokenRepository};
@@ -23,7 +24,7 @@ impl<R: AccessTokenRepository> RevokeAccessTokenAction<R> {
         &self,
         tx: &mut Transaction<'_>,
         owner: SessionTokenOwner,
-        id: Ulid,
+        id: AccessTokenId,
     ) -> laravel::Result<()> {
         if !self.repository.revoke(tx, owner, id).await? {
             return Err(laravel::abort(404));

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT users.id::text AS \"id!\", invitations.expires_at\nFROM users\nJOIN invitations ON invitations.user_id = users.id AND invitations.email = users.email\nWHERE users.invitation_accepted_at IS NULL\n    AND normalized_user_email(users.email) COLLATE pg_unicode_fast = normalized_user_email($1)\nFOR UPDATE OF users, invitations\n",
+  "query": "SELECT users.id::text AS \"id!\", invitations.expires_at\nFROM users\nJOIN invitations ON invitations.user_id = users.id AND invitations.email = users.email\nWHERE users.is_pending\n    AND normalized_user_email(users.email) COLLATE pg_unicode_fast = normalized_user_email($1)\nFOR UPDATE OF users, invitations\n",
   "describe": {
     "columns": [
       {
@@ -31,5 +31,5 @@
       false
     ]
   },
-  "hash": "99d779363bf84e8d672fc968c8fc289641a5721227a6733fa8926f15171dba4e"
+  "hash": "a3fb5bb945d40d7204f1a77d27f3d33845843d258cb5c5cb689ef2670e4bbee9"
 }

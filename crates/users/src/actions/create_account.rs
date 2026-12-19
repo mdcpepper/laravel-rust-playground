@@ -4,7 +4,7 @@ use laravel::db::Transaction;
 
 use crate::{
     NewAccount, UserData,
-    repository::{DatabaseUsersRepository, UsersRepository},
+    repository::{AccountOrigin, DatabaseUsersRepository, UsersRepository},
 };
 
 /// Inserts accounts through the selected users repository. Session authentication
@@ -33,6 +33,6 @@ impl<R: UsersRepository> CreateAccountAction<R> {
     ///
     /// Returns an `email` validation error for an equivalent address, or a storage error.
     pub async fn execute(&self, tx: &mut Transaction<'_>, account: NewAccount) -> laravel::Result<UserData> {
-        self.users.create(tx, account).await
+        self.users.create(tx, AccountOrigin::Registration, account).await
     }
 }

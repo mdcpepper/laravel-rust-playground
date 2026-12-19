@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "CALL acknowledge_invitation($1, $2::timestamp)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Timestamp"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "973b09fd273727bb58bb3ba4c613f1ff0c309f534865b327b5b4f96cea50300a"
+}

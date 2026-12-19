@@ -28,7 +28,7 @@ macro_rules! parameters {
 }
 
 parameters!(str => String, String => String, [u8] => Vec<u8>, Vec<u8> => Vec<u8>,
-    i64 => i64, Timestamp => PrimitiveDateTime);
+    i64 => i64, bool => bool, Timestamp => PrimitiveDateTime);
 
 /// Supplies a typed placeholder only inside the compile-time `SQLx` check.
 pub fn parameter<T: Parameter + ?Sized>(_: &T) -> Option<T::Sqlx> {

@@ -1,16 +1,22 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT invitations.inviter_id::text, invitations.expires_at, invitations.email,\n       invitations.role_policy AS policy\nFROM users\nJOIN invitations ON invitations.user_id = users.id AND invitations.email = users.email\nWHERE users.id = $1::text AND users.invitation_accepted_at IS NULL\nFOR UPDATE OF users, invitations\n",
+  "query": "SELECT users.id::text AS \"user_id!\", invitations.inviter_id::text, invitations.expires_at, invitations.email,\n       invitations.role_policy AS policy\nFROM users\nJOIN invitations ON invitations.user_id = users.id AND invitations.email = users.email\nWHERE users.id = $1::text AND users.is_pending\nFOR UPDATE OF users, invitations\n",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "inviter_id",
+        "name": "user_id!",
         "type_info": "Text",
         "origin": "Expression"
       },
       {
         "ordinal": 1,
+        "name": "inviter_id",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
         "name": "expires_at",
         "type_info": "Timestamp",
         "origin": {
@@ -21,7 +27,7 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 3,
         "name": "email",
         "type_info": "Varchar",
         "origin": {
@@ -32,7 +38,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "policy",
         "type_info": "Jsonb",
         "origin": {
@@ -50,10 +56,11 @@
     },
     "nullable": [
       null,
+      null,
       false,
       false,
       true
     ]
   },
-  "hash": "afbb297dd606bc95eb5120963e0e8850ec0c844279f9acbdf9d2718a620b1116"
+  "hash": "69086b6a001bf7456506bbfbd15ba7f152ca3ac35d3d2d33b1a10b2641ab60ca"
 }

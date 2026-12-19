@@ -374,7 +374,7 @@ async fn revoking_users_list_allows_an_open_page_to_finish(app: Application) -> 
 
             let ids: Vec<_> = page.map_ok(|user| user.id).try_collect().await?;
 
-            assert_eq!(ids, [reader.id]);
+            assert_eq!(ids, [kernel::UserId::from(reader.id)]);
             read.rollback().await?;
 
             let mut later_read = db::begin().await?;
