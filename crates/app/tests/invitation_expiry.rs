@@ -6,6 +6,7 @@ use laravel::{
     db,
     testing::{TestResponse, prelude::*},
 };
+
 use test_accounts::{Account, PASSWORD};
 
 /// Stored spelling of the reserved address.
@@ -51,6 +52,7 @@ async fn registration_reclaims_the_reservation_at_expiry(app: Application) -> la
     register(&app).await.assert_unprocessable().assert_invalid(&["email"]);
 
     let login = inviter.sign_in(&app).await?;
+
     invite(&app, &login, "strasse@EXAMPLE.TEST")
         .await
         .assert_unprocessable()

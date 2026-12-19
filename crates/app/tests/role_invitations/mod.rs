@@ -6,9 +6,10 @@ use laravel::{
     testing::{TestResponse, prelude::*},
 };
 
-use crate::common;
 use roles::GrantRoles;
 use test_accounts::{Account, PASSWORD};
+
+use crate::common;
 
 use super::{
     EMAIL, accept, app_with_committed_invitation, invitation_app, invite_with_roles, wait_for_blocked_sessions,
@@ -26,6 +27,7 @@ use super::{
 /// or the recipient gets no code.
 pub(super) async fn sponsored_invitation(app: &Application, roles: &[&str]) -> laravel::Result<String> {
     let login = sponsor().await?.sign_in(app).await?;
+
     invite_with_roles(app, &login, roles).await
 }
 
@@ -174,8 +176,10 @@ async fn grant_paths_alone_cannot_authorize_acceptance(app: Application) -> lara
     accept(&app, &code, PASSWORD).await.assert_no_content().assert_guest();
 
     let activated = Account::by_id(recipient.id).await?;
+
     assert_eq!(activated.email, recipient.email);
     assert!(activated.email_verified_at.is_some());
+
     app.assert_database_empty("invitations").await;
 
     assert_eq!(assigned_roles(recipient.id).await?, ["alpha", "extra"]);
@@ -453,6 +457,7 @@ async fn issuing_with_roles_rechecks_a_concurrent_assignment_change(_fixture: Ap
         let pool = sqlx::PgPool::connect(&test_postgres::database_url().await?).await?;
 
         let login = inviter.sign_in(&app).await?;
+
         for (from, to, email, status) in [
             ("recruiters", "extra", "allowed@example.test", 201),
             ("extra", "beta", "denied@example.test", 403),
@@ -473,6 +478,7 @@ async fn issuing_with_roles_rechecks_a_concurrent_assignment_change(_fixture: Ap
 
             let (response, committed) = tokio::join!(async { issue.await }, async {
                 wait_for_blocked_sessions(&pool, 1).await?;
+
                 Ok::<_, laravel::Error>(edit.commit().await?)
             });
 

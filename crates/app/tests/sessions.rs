@@ -3,6 +3,7 @@
 pub mod common;
 
 use laravel::{prelude::route, testing::prelude::*};
+
 use test_accounts::{Account, PASSWORD};
 use users::{
     ListUsers,
@@ -84,6 +85,7 @@ async fn guest_sign_in_is_limited_to_ten_attempts_per_ip_per_minute(app: Applica
     user.assert_authenticated(&other_ip);
 
     app.travel(1.minutes());
+
     let retry = app.post(url).json(credentials).await;
     retry.assert_no_content();
     user.assert_authenticated(&retry);

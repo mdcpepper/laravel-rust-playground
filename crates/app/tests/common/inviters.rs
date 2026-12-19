@@ -1,8 +1,9 @@
 //! Accounts authorized to issue invitations.
 
-use super::assign_role;
 use test_accounts::Account;
 use users::InviteUsers;
+
+use super::assign_role;
 
 /// Creates an account whose only permission is to invite users.
 ///

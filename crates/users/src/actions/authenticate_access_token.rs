@@ -1,6 +1,7 @@
 //! Authentication of a personal access token against its current owner.
 
 use laravel::db::Transaction;
+
 use roles::{Permission, PermissionCatalog};
 
 use crate::{

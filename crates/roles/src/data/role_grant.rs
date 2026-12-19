@@ -12,8 +12,9 @@ use laravel::{
 
 use kernel::parse_ulid;
 
-use super::RolePolicy;
 use crate::{Permission, PermissionKey, Policy, RoleKey, UserPermissions};
+
+use super::RolePolicy;
 
 /// A role key that can be authorized even if other submitted fields are invalid.
 #[derive(Debug)]
@@ -129,6 +130,7 @@ pub struct GrantRecipient(laravel::Result<Recipient>);
 enum Recipient {
     /// Route parameter awaiting ULID validation.
     Route(String),
+
     /// Recipient already identified by the caller.
     Id(Ulid),
 }

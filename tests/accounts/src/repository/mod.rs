@@ -9,6 +9,7 @@ use laravel::{
     testing::{TestResponse, prelude::*},
     time::Timestamp,
 };
+
 use users::{AccountPassword, http::handlers::sessions};
 
 /// The known password for accounts created here. Tests of login itself can submit it directly.
@@ -19,12 +20,16 @@ pub const PASSWORD: &str = "factory password";
 pub struct Account {
     /// Stored account identifier.
     pub id: Ulid,
+
     /// Display name as stored.
     pub name: String,
+
     /// Email as stored, including any whitespace.
     pub email: String,
+
     /// Time of email verification, if verified.
     pub email_verified_at: Option<Timestamp>,
+
     /// Time of invitation acceptance, if accepted.
     pub invitation_accepted_at: Option<Timestamp>,
 }
@@ -57,9 +62,11 @@ impl Account {
     /// Panics if the operating system cannot supply randomness for a ULID.
     pub async fn create_verified(count: usize) -> laravel::Result<Vec<Self>> {
         let mut accounts = Vec::with_capacity(count);
+
         for _ in 0..count {
             accounts.push(Self::verified().create().await?);
         }
+
         Ok(accounts)
     }
 
@@ -103,6 +110,7 @@ impl Account {
 
         response.assert_no_content();
         self.assert_authenticated(&response);
+
         Ok(response)
     }
 
@@ -122,6 +130,7 @@ impl Account {
 pub struct AccountFixture {
     /// Whether to set the email verification timestamp.
     verified: bool,
+
     /// An exact address override for tests of stored spelling and uniqueness.
     email: Option<String>,
 }
@@ -131,6 +140,7 @@ impl AccountFixture {
     #[must_use]
     pub fn email(mut self, email: impl Into<String>) -> Self {
         self.email = Some(email.into());
+
         self
     }
 
@@ -146,6 +156,7 @@ impl AccountFixture {
     pub async fn create(self) -> laravel::Result<Account> {
         let id = ulid();
         let password = FillValue::<PasswordHash>::fill(AccountPassword::from(PASSWORD)).await?;
+
         let now = laravel::now().timestamp();
 
         db::table("users")

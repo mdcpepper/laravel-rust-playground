@@ -30,7 +30,6 @@ pub use requirement::{And, Or, PermissionKey, PermissionRequirement};
 pub(crate) use resolve_permissions::ResolvePermissionsAction;
 pub use transaction::{ReadPermit, TransactionPermit, WritePermit};
 
-use kernel::database::postgres_transaction;
 use std::{fmt, marker::PhantomData, sync::Arc};
 
 use laravel::{
@@ -41,9 +40,12 @@ use laravel::{
 };
 use tokio::sync::OnceCell;
 
+use kernel::database::postgres_transaction;
+
 use crate::{
     Permission, PermissionRule,
     data::RolePolicy,
+    permission_rule,
     repository::{DatabaseRolesRepository, RolesRepository},
 };
 
@@ -392,6 +394,7 @@ impl<P: Policy> Permit<P> {
 enum Credential {
     /// A browser session can exercise any current account grant.
     Session,
+
     /// The token limits the account's grants throughout this request.
     Bearer(Vec<Permission>),
 }
@@ -401,8 +404,10 @@ enum Credential {
 struct Principal {
     /// Account ID captured when the guard verified the credential.
     id: Ulid,
+
     /// Limits applied at issuance and in every transaction.
     credential: Credential,
+
     /// Only handler extractors share this lookup. Explicit checks reload grants.
     snapshot: OnceCell<UserPermissions>,
 }
@@ -412,6 +417,7 @@ struct Principal {
 struct VerifiedAccount<U> {
     /// Identity returned by the selected guard.
     user: Arc<U>,
+
     /// Binds this identity to the principal active in the handler.
     scope: RequestScope,
 }
@@ -433,10 +439,12 @@ impl RequestScope {
             credential,
             snapshot: OnceCell::new(),
         }));
+
         extensions.insert(VerifiedAccount {
             user: Arc::new(user),
             scope: scope.clone(),
         });
+
         scope
     }
 
@@ -565,6 +573,7 @@ impl Authorizable for UserPermissions {}
 ///     let permit = actor.permit::<ManageRoles>(()).await?;
 ///     let read = ReadPermit::check(&permit, tx).await?;
 ///     let (_, manager) = read.into_parts()?;
+///
 ///     Ok(manager.actor_id)
 /// }
 /// ```
@@ -647,6 +656,7 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Actor<U, R> {
     /// Propagates request denials and permission lookup failures.
     async fn snapshot(&self) -> laravel::Result<&UserPermissions> {
         self.scope.require_current()?;
+
         self.scope.0.snapshot.get_or_try_init(|| self.permissions()).await
     }
 
@@ -665,7 +675,7 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Actor<U, R> {
 
         let mut permissions = db::transaction(async |tx| action.execute(tx, id).await).await?;
 
-        crate::permission_rule::restrict_to_scopes(&mut permissions, self.scope.scopes());
+        permission_rule::restrict_to_scopes(&mut permissions, self.scope.scopes());
 
         self.scope.require_current()?;
 

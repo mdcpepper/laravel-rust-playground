@@ -1,8 +1,13 @@
 //! Direct and indirect database access alongside approved application code.
 
 use crate::facade::*;
+
 #[cfg(feature = "violations")]
 use crate::repository::User as Account;
+
+#[cfg(feature = "violations")]
+use crate::repository::DirectoryRecord;
+
 #[cfg(feature = "violations")]
 use sqlx::{
     Postgres,
@@ -57,20 +62,23 @@ pub fn grant(backend: &sqlx::PgPool, statement: &'static str, prepared: sqlx::po
 #[cfg(feature = "violations")]
 pub async fn indirect(pool: &sqlx::PgPool) -> sqlx::Result<()> {
     let build: fn(&'static str) -> sqlx::RawSql = sqlx::raw_sql;
+
     build("SELECT 1").execute(pool).await?;
+
     let query = Some("SELECT 1").map(sqlx::raw_sql);
+
     if let Some(query) = query {
         query.execute(pool).await?;
     }
+
     let _ = &Account::query;
+
     Ok(())
 }
 
 /// A model builder can start reads and writes without a visible constructor.
 #[cfg(feature = "violations")]
 pub fn use_builder(builder: laravel::db::Builder<crate::repository::DirectoryRecord>) {
-    use crate::repository::DirectoryRecord;
-
     let _ = builder.increment(DirectoryRecord::id, 1);
     let _ = builder.decrement(DirectoryRecord::id, 1);
     let _ = builder.limit(10).paginate(5);
@@ -90,11 +98,16 @@ pub async fn consume(
     scalar: QueryScalar<'_, Postgres, i64, PgArguments>,
 ) -> sqlx::Result<()> {
     crate::repository::report().fetch_all(pool).await?;
+
     let _ = crate::repository::DirectoryRecord::count_query().await?;
+
     query.bind(1_i64).execute(pool).await?;
     mapped.map(|_| ()).fetch_one(pool).await?;
+
     let _ = QueryAs::fetch(rows, pool);
+
     scalar.fetch_optional(pool).await?;
+
     Ok(())
 }
 
@@ -156,15 +169,25 @@ pub async fn list(user: Action, uri: laravel::axum::http::Uri) -> laravel::Resul
     user.delete();
 
     User::query();
+
     let _ = &User::query;
     let _ = Some(&user).map(Action::delete);
 
     let _ = uri.query();
 
     tx.commit().await?;
+
     transaction(async |tx| {
         user.execute(tx);
+
         Ok(())
     })
     .await
+}
+
+/// Connection configuration also supplies SQL to the database.
+#[cfg(feature = "violations")]
+pub fn configure(config: laravel::config::database::ConnectionConfig) {
+    let config = config.initialize("SET TIME ZONE 'UTC'");
+    let _ = config.initialize(include_str!("../database/initialize.sql"));
 }

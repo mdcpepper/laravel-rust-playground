@@ -45,13 +45,14 @@ impl<I: InvitationRepository> AcceptInvitationAction<I> {
 mod tests {
     use laravel::{db, prelude::route, testing::prelude::*};
 
+    use test_accounts::PASSWORD;
+
     use crate::{
         InviteUsers, IssueInvitationAction,
         http::handlers::invitation_acceptances::InvitationAcceptances,
         repository::MockInvitationRepository,
         testing::{assign_reader, mock_invitations_app, verified_user, with_actor},
     };
-    use test_accounts::PASSWORD;
 
     use super::AcceptInvitationAction;
 
@@ -68,6 +69,7 @@ mod tests {
 
         with_actor(&app, &inviter, async |_, actor| {
             let permit = actor.permit::<InviteUsers>(()).await?;
+
             db::transaction(async |tx| {
                 <IssueInvitationAction>::default()
                     .execute(&permit, tx, Ok(("Recipient".into(), "recipient@example.test".into())))

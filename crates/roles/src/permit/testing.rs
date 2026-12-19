@@ -39,7 +39,9 @@ impl<R: RolesRepository> Actor<TestAccount, R> {
         exercise: impl AsyncFnOnce(Self) -> laravel::Result<T>,
     ) -> laravel::Result<T> {
         let (mut parts, ()) = Request::new(()).into_parts();
+
         let scope = RequestScope::verified(&mut parts.extensions, account, credential);
+
         scope
             .run(async { exercise(Self::from_request_parts(&mut parts, &()).await?).await })
             .await

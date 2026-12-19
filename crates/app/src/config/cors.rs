@@ -1,8 +1,12 @@
 //! Cross-origin request settings for API routes.
 
-use laravel::config;
-use laravel::config::cors::{Allowed, Cors};
-use laravel::time::ToSpan;
+use laravel::{
+    config::{
+        self,
+        cors::{Allowed, Cors},
+    },
+    time::ToSpan,
+};
 
 /// Allows cross-origin API requests from any origin without credentials.
 #[config::section]

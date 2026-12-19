@@ -23,6 +23,7 @@ async fn handler<U: Authenticatable<Id = Ulid>>(
     _replacement: RequestScope,
 ) -> laravel::Result<()> {
     let id = user.auth_id();
+
     let _: Permit<GrantRoles> = actor.permit::<GrantRoles>(Ok(Params(id))).await?;
     let _: &Permit<GrantRoles> = authorized.permit();
     let _: &GrantRoles = permit.target()?;

@@ -1,8 +1,10 @@
-//! Shared ULID parsing and PostgreSQL transaction checks.
+//! Shared pagination, ULID parsing, PostgreSQL transaction checks and verified string sets.
 
 use laravel::str::Ulid;
 
 pub mod database;
+pub mod pagination;
+pub mod sorted_set;
 
 /// Parses a case-insensitive, 26-character ULID.
 ///

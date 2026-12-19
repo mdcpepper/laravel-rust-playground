@@ -1,11 +1,12 @@
 //! Creates an unassigned role and its policy.
 
+use laravel::db::Transaction;
+
 use crate::{
     ManageRoles, Permit, WritePermit,
     data::RoleDefinition,
     repository::{DatabaseRolesRepository, RolesRepository},
 };
-use laravel::db::Transaction;
 
 /// Creates an unassigned role and its policy.
 #[derive(Debug, Default)]

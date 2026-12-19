@@ -24,9 +24,13 @@ fn protected_data_access() -> io::Result<()> {
     let lint = Path::new(env!("CARGO_MANIFEST_DIR"));
     let root = lint.join("../..").canonicalize()?;
     let target = root.join("target");
+
     fs::create_dir_all(&target)?;
+
     let fixture = tempfile::tempdir_in(&target)?;
+
     fs::copy(root.join("Cargo.lock"), fixture.path().join("Cargo.lock"))?;
+
     copy_fixtures(&lint.join("tests/fixtures"), fixture.path())?;
 
     let compile = |args: &[&str]| {
@@ -41,20 +45,52 @@ fn protected_data_access() -> io::Result<()> {
             .args(args)
             .output()
     };
+
     let clean = compile(&["--workspace", "--lib", "--bins"])?;
+
     assert!(clean.status.success(), "{}", String::from_utf8_lossy(&clean.stderr));
+
     assert_violations(
         compile(&["-p", "reports", "--lib", "--features", "violations"])?,
-        &["laravel::db::table", "report_query returning Builder"],
+        &[
+            "laravel::db::table",
+            "unchecked Builder::count",
+            "report_query returning Builder",
+        ],
         &[
             "reports/src/repository/export.rs:",
             "reports/src/repository/mod.rs:",
             "return domain data",
         ],
     );
+
     assert_violations(
         compile(&["-p", "users", "--lib", "--features", "violations"])?,
         &[
+            "inline Transaction::query",
+            "unchecked Transaction::query",
+            "unchecked Transaction::schema",
+            "unchecked sqlx::raw_sql",
+            "unchecked sqlx::query_file!",
+            "unchecked RawSql::fetch_all",
+            "unchecked ConnectionConfig::initialize",
+            "unchecked Transaction::query",
+            "unchecked Transaction::query",
+            "unchecked Transaction::query",
+            "unchecked Transaction::query",
+            "unchecked laravel::db::table",
+            "unchecked User::query",
+            "unchecked sqlx::query_as",
+            "unchecked QueryBuilder::new",
+            "unchecked QueryBuilder::push",
+            "unchecked ConnectionConfig::initialize",
+            "unchecked sqlx::query!",
+            "inline kernel::query_file!",
+            "unchecked sqlx::query_file!",
+            "unchecked Executor::execute",
+            "unchecked sqlx::raw_sql",
+            "unchecked sqlx::raw_sql",
+            "unchecked sqlx::query_scalar",
             "User::query",
             "User::delete",
             "User::update_values",
@@ -98,6 +134,10 @@ fn protected_data_access() -> io::Result<()> {
         ],
         &[
             "handler.rs:",
+            "database/migrations/register_permission.rs:",
+            "database/seeders/mod.rs:",
+            "pass include_str!",
+            "so SQLx checks the query",
             "src/repository/mod.rs:",
             "acceptance.rs:",
             "export.rs:",
@@ -106,10 +146,14 @@ fn protected_data_access() -> io::Result<()> {
             "return domain data",
         ],
     );
+
     assert_violations(
         compile(&["-p", "roles", "--lib", "--features", "violations"])?,
         &[
             "laravel::db::table",
+            "unchecked laravel::db::table",
+            "unchecked laravel::db::query!",
+            "unchecked Transaction::query",
             "assignments returning Builder",
             "role_count returning Query",
             "Builder::delete",
@@ -124,11 +168,13 @@ fn protected_data_access() -> io::Result<()> {
             "return domain data",
         ],
     );
+
     assert_violations(
         compile(&["-p", "users", "--bin", "users", "--features", "bin-bypass"])?,
         &["laravel::db::table"],
         &["main.rs:"],
     );
+
     Ok(())
 }
 
@@ -141,6 +187,7 @@ fn copy_fixtures(source: &Path, destination: &Path) -> io::Result<()> {
     for entry in fs::read_dir(source)? {
         let entry = entry?;
         let mut path = destination.join(entry.file_name());
+
         if entry.file_type()?.is_dir() {
             fs::create_dir(&path)?;
             copy_fixtures(&entry.path(), &path)?;
@@ -148,9 +195,11 @@ fn copy_fixtures(source: &Path, destination: &Path) -> io::Result<()> {
             if path.ends_with("Cargo.toml.in") {
                 path.set_file_name("Cargo.toml");
             }
+
             fs::copy(entry.path(), path)?;
         }
     }
+
     Ok(())
 }
 
@@ -161,18 +210,38 @@ fn copy_fixtures(source: &Path, destination: &Path) -> io::Result<()> {
 /// Panics on an unexpected exit status, operation, source location or missing remedy.
 fn assert_violations(output: Output, expected: &[&str], details: &[&str]) {
     let stderr = String::from_utf8_lossy(&output.stderr);
+
     assert!(!output.status.success(), "direct access allowed\n{stderr}");
+
     let mut actual: Vec<_> = stderr
         .lines()
-        .filter_map(|line| line.strip_prefix("error: direct data access via "))
+        .filter_map(|line| {
+            line.strip_prefix("error: direct data access via ")
+                .map(str::to_owned)
+                .or_else(|| {
+                    line.strip_prefix("error: ")?
+                        .strip_suffix(" requires a .sql file")
+                        .map(|name| format!("inline {name}"))
+                })
+                .or_else(|| {
+                    line.strip_prefix("error: ")?
+                        .strip_suffix(" bypasses kernel::query_file!")
+                        .map(|name| format!("unchecked {name}"))
+                })
+        })
         .collect();
+
     let mut expected = expected.to_vec();
+
     actual.sort_unstable();
     expected.sort_unstable();
+
     assert_eq!(actual, expected, "{stderr}");
+
     for detail in details {
         assert!(stderr.contains(detail), "missing {detail} in {stderr}");
     }
+
     assert!(
         stderr.contains("ListUsersAction") && stderr.contains("GrantRoleAction"),
         "{stderr}"

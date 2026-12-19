@@ -6,6 +6,7 @@ use laravel::{
     prelude::*,
     validation::InvalidInput,
 };
+
 use roles::Authorized;
 
 use crate::{ResendInvitation, ResendInvitationAction, User, repository::InvitationRepository};

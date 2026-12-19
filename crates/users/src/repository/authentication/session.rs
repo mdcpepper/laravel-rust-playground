@@ -58,8 +58,9 @@ mod tests {
         testing::prelude::*,
     };
 
-    use crate::{AccountPassword, testing::users_app};
     use test_accounts::{Account, PASSWORD};
+
+    use crate::{AccountPassword, testing::users_app};
 
     use super::SessionUserProvider;
 
@@ -69,11 +70,14 @@ mod tests {
         app.freeze_second();
 
         let account = Account::verified().create().await?;
+
         let provider = app.resolve::<SessionUserProvider>().await;
+
         let user = provider
             .find(&account.id)
             .await?
             .ok_or_else(|| laravel::Error::msg("expected the active session account"))?;
+
         let password = "replacement password";
 
         app.travel(1.minutes());
@@ -94,17 +98,21 @@ mod tests {
             .ok_or_else(|| laravel::Error::msg("expected the active login account"))?;
 
         assert_eq!(saved.auth_id(), account.id);
+
         let updated_at = db::table("users")
             .filter(db::col("id").eq(account.id))
             .value::<laravel::time::Timestamp>("updated_at")
             .await?;
+
         assert_eq!(updated_at, Some(password_changed_at));
         assert!(matches!(saved.remember_token(), Some("replacement-token")));
+
         assert!(
             AccountPassword::from(password)
                 .matches(saved.auth_password().cloned())
                 .await?
         );
+
         assert!(
             !AccountPassword::from(PASSWORD)
                 .matches(saved.auth_password().cloned())
@@ -112,6 +120,7 @@ mod tests {
         );
 
         let debug = format!("{saved:?}");
+
         assert!(!debug.contains(hash.as_str()));
         assert!(!debug.contains("replacement-token"));
 

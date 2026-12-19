@@ -1,6 +1,7 @@
 //! Rotating a pending invitation's code and queuing its replacement.
 
 use laravel::db::Transaction;
+
 use roles::Permit;
 
 use crate::{

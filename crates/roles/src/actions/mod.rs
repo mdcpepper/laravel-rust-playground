@@ -13,5 +13,5 @@ pub(crate) use create_role::CreateRoleAction;
 pub(crate) use edit_role::EditRoleAction;
 pub use grant_role::GrantRoleAction;
 pub(crate) use list_grantable_roles::{ListGrantableRoles, ListGrantableRolesAction};
-pub(crate) use list_roles::ListRolesAction;
+pub(crate) use list_roles::{ListRoles, ListRolesAction};
 pub use revoke_role::RevokeRoleAction;

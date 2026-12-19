@@ -1,12 +1,20 @@
 //! Discovery of the roles the authenticated account can assign.
 
-use laravel::{db, prelude::*};
+use laravel::{
+    auth::Authenticatable,
+    db,
+    pagination::{self, Paginator},
+    prelude::*,
+    str::Ulid,
+};
+
+use kernel::pagination::PageSchema;
 
 use crate::{
     actions::{ListGrantableRoles, ListGrantableRolesAction},
     http::resources::RoleResource,
-    permit::AuthorizedUser,
-    repository::RolesRepository,
+    permit::Actor,
+    repository::{RoleCatalogRepository, RolesRepository},
 };
 
 /// Role choices for an invitation or a direct grant to another account.
@@ -16,7 +24,9 @@ pub(crate) struct GrantableRoles;
 impl GrantableRoles {
     /// List roles the caller may grant.
     ///
-    /// `GET /api/roles/grantable` returns a key-sorted array of current choices.
+    /// `GET /api/roles/grantable` returns up to 15 choices in `data`, ordered by key.
+    /// Follow `next_page_url` or request `?page=2` to continue. Each direct target
+    /// counts once toward `total`, even when multiple assignments allow the grant.
     /// The account must hold `roles.grant`. A bearer token must also include that scope.
     ///
     /// Each choice includes its key, name, permissions and the direct target keys
@@ -26,23 +36,29 @@ impl GrantableRoles {
     /// # Errors
     ///
     /// Returns `401` for missing or invalid credentials and `403` for a missing grant or scope.
-    /// Storage errors propagate.
+    /// A storage or decoding error fails the entire response.
     #[utoipa::path(
         get, path = "/api/roles/grantable", tag = "Roles",
         operation_id = "listGrantableRoles",
+        params(("page" = Option<u64>, Query, description = "One-based page number (default 1)")),
         security(("session" = []), ("bearer" = [])),
         responses(
-            (status = 200, description = "OK", body = Vec<RoleResource>),
+            (status = 200, description = "OK", body = PageSchema<RoleResource>),
             (status = 401, description = "Authentication required"),
             (status = 403, description = "Insufficient permission"),
         )
     )]
-    pub(crate) async fn index<U, R: RolesRepository>(
-        actor: AuthorizedUser<U, ListGrantableRoles, R>,
-        action: Inject<ListGrantableRolesAction<R>>,
-    ) -> laravel::Result<Json<Vec<RoleResource>>> {
-        let choices = db::transaction(async |tx| action.execute(actor.permit(), tx).await).await?;
+    pub(crate) async fn index<U: Authenticatable<Id = Ulid>, R: RolesRepository, C: RoleCatalogRepository>(
+        actor: Actor<U, R>,
+        action: Inject<ListGrantableRolesAction<C>>,
+    ) -> laravel::Result<Json<Paginator<RoleResource>>> {
+        let permit = actor.permit::<ListGrantableRoles>(pagination::current_page()).await?;
 
-        Ok(Json(choices.into_iter().map(RoleResource::from).collect()))
+        db::transaction(async |tx| {
+            let page = action.execute(&permit, tx).await?;
+
+            page.into_json(RoleResource::from).await
+        })
+        .await
     }
 }

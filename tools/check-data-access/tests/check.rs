@@ -13,21 +13,28 @@ use std::{fs, io, path::Path, process::Command};
 /// Panics if the process status differs from the expected outcome.
 fn check(files: &[(&str, &str)], success: bool) -> io::Result<String> {
     let workspace = tempfile::tempdir()?;
+
     let crates = workspace.path().join("crates");
+
     for (path, source) in files {
         let file = crates.join(path);
+
         fs::create_dir_all(file.parent().unwrap_or(&crates))?;
         fs::write(file, source)?;
     }
+
     fs::write(
         workspace.path().join("Cargo.toml"),
         "[workspace]\nmembers = ['crates/*']\nresolver = '3'",
     )?;
+
     for entry in fs::read_dir(&crates)? {
         let package = entry?;
         let manifest = package.path().join("Cargo.toml");
+
         if !manifest.exists() {
             let name = package.file_name();
+
             fs::write(
                 manifest,
                 format!(
@@ -37,6 +44,7 @@ fn check(files: &[(&str, &str)], success: bool) -> io::Result<String> {
             )?;
         }
     }
+
     run(workspace.path(), success)
 }
 
@@ -55,9 +63,11 @@ fn discovers_new_packages_and_uses_their_declared_targets() -> io::Result<()> {
         ],
         false,
     )?;
+
     assert!(diagnostics.contains("reports/src/bin/export.rs:1:1"), "{diagnostics}");
     assert!(!diagnostics.contains("report.rs:"), "{diagnostics}");
     assert!(!diagnostics.contains("details.rs:"), "{diagnostics}");
+
     Ok(())
 }
 
@@ -74,8 +84,11 @@ fn run(workspace: &Path, success: bool) -> io::Result<String> {
     let output = Command::new(env!("CARGO_BIN_EXE_check-data-access"))
         .current_dir(workspace)
         .output()?;
+
     let diagnostics = String::from_utf8_lossy(&output.stderr).into_owned();
+
     assert_eq!(output.status.success(), success, "{diagnostics}");
+
     Ok(diagnostics)
 }
 
@@ -83,6 +96,7 @@ fn run(workspace: &Path, success: bool) -> io::Result<String> {
 #[test]
 fn rejects_a_directory_export_in_a_new_file() -> io::Result<()> {
     let handler = "app/src/http/handlers/export.rs";
+
     let diagnostics = check(
         &[
             ("app/src/lib.rs", "mod http { mod handlers {} }"),
@@ -95,11 +109,13 @@ fn rejects_a_directory_export_in_a_new_file() -> io::Result<()> {
         ],
         false,
     )?;
+
     assert!(diagnostics.contains(&format!("crates/{handler}:1:1")), "{diagnostics}");
     assert!(diagnostics.contains("export/storage.rs:1:1"), "{diagnostics}");
     assert!(diagnostics.contains("export/src/lib.rs:1:1"), "{diagnostics}");
     assert!(diagnostics.contains("unregistered"), "{diagnostics}");
     assert!(diagnostics.contains("mod"), "{diagnostics}");
+
     Ok(())
 }
 
@@ -129,6 +145,7 @@ fn follows_conventional_modules_test_fixtures_and_path_overrides() -> io::Result
         ],
         true,
     )?;
+
     Ok(())
 }
 
@@ -143,6 +160,7 @@ fn follows_children_of_a_module_with_an_explicit_path() -> io::Result<()> {
         ],
         true,
     )?;
+
     Ok(())
 }
 
@@ -162,6 +180,7 @@ fn follows_both_module_bases_when_a_source_is_shared() -> io::Result<()> {
         ],
         true,
     )?;
+
     Ok(())
 }
 
@@ -170,18 +189,27 @@ fn follows_both_module_bases_when_a_source_is_shared() -> io::Result<()> {
 fn rejects_missing_unreadable_or_invalid_sources() -> io::Result<()> {
     let empty = tempfile::tempdir()?;
     let missing = run(empty.path(), false)?;
+
     assert!(missing.contains("Cargo.toml"), "{missing}");
+
     fs::create_dir_all(empty.path().join("crates/app/src"))?;
     fs::write(empty.path().join("Cargo.toml"), "[workspace]\nmembers=['crates/app']")?;
+
     fs::write(
         empty.path().join("crates/app/Cargo.toml"),
         "[package]\nname='app'\nversion='0.1.0'",
     )?;
+
     fs::write(empty.path().join("crates/app/src/lib.rs"), "")?;
     fs::write(empty.path().join("crates/app/src/broken.rs"), [0xff])?;
+
     let unreadable = run(empty.path(), false)?;
+
     assert!(unreadable.contains("broken.rs"), "{unreadable}");
+
     let invalid = check(&[("roles/src/lib.rs", ""), ("roles/src/bad.rs", "fn broken(")], false)?;
+
     assert!(invalid.contains("bad.rs:1"), "{invalid}");
+
     Ok(())
 }

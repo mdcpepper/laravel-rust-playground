@@ -1,8 +1,9 @@
 //! JSON fields shared by user listing, registration and invitation creation.
 
 use laravel::str::Ulid;
-use roles::RoleKey;
 use serde::Serialize;
+
+use roles::RoleKey;
 
 use crate::UserData;
 

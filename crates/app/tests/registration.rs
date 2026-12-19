@@ -2,10 +2,12 @@
 
 pub mod common;
 
-use common::session_app;
 use laravel::{db, mail, prelude::*, testing::prelude::*};
+
 use test_accounts::{Account, PASSWORD};
 use users::http::handlers::{Users, sessions};
+
+use common::session_app;
 
 /// A guest chooses a password and must sign in separately to use the account.
 #[laravel::test(app = session_app)]
@@ -76,6 +78,7 @@ async fn a_signed_in_caller_keeps_their_session_and_cannot_register(app: Applica
     assert_eq!(stored.email, email);
     assert!(stored.email_verified_at.is_none());
     assert!(stored.invitation_accepted_at.is_none());
+
     app.assert_database_empty("user_roles").await;
 
     let login = user.sign_in(&app).await?;
@@ -141,6 +144,7 @@ async fn invalid_registration_details_create_no_account(app: Application) {
             vec!["password"],
         ),
     ];
+
     for (client, (body, fields)) in (1u8..).zip(cases) {
         app.post("/api/register")
             .with_ip([192, 0, 2, client])

@@ -2,7 +2,6 @@
 
 pub mod common;
 
-use common::{inviter, locks, postgres};
 use laravel::{
     config::mail::{MailerConfig, Resend},
     db,
@@ -11,7 +10,10 @@ use laravel::{
     testing::prelude::*,
     time::Timestamp,
 };
+
 use users::invitations::deliver_pending;
+
+use common::{inviter, locks, postgres};
 
 /// Configures the actual mail transport for the test's in-process HTTP provider.
 fn with_resend(builder: ApplicationBuilder) -> ApplicationBuilder {
@@ -34,9 +36,11 @@ fn nested_failover_app() -> Application {
     with_resend(common::configure())
         .with_config(|config, _| {
             config.mail.add_mailer("fallback", MailerConfig::failover(["log"]));
+
             config
                 .mail
                 .add_mailer("primary", MailerConfig::failover(["resend", "fallback"]));
+
             config.mail.default = "primary".into();
         })
         .create()
@@ -98,8 +102,10 @@ async fn a_mail_failure_retries_the_same_code_after_restart(app: Application) ->
     let failed: serde_json::Value = worker
         .scope(async || {
             let http = client::fake().with("api.resend.com/emails", 503);
+
             assert!(deliver_pending().await.is_err());
             http.assert_sent_count(1);
+
             Ok::<_, laravel::Error>(http.sent().first().unwrap().json()?)
         })
         .await?;
@@ -201,6 +207,7 @@ async fn delivery_cannot_claim_a_code_that_expired_while_waiting(fixture: Applic
     let expires_at = issued_at.checked_add(48.hours())?;
 
     let login = inviter().await?.sign_in(&fixture).await?;
+
     fixture
         .post("/api/invitations")
         .with_cookies_from(&login)
@@ -225,7 +232,9 @@ async fn delivery_cannot_claim_a_code_that_expired_while_waiting(fixture: Applic
 
             let (delivery, released) = tokio::join!(deliver_pending(), async {
                 locks::wait_for_blocked_sessions(&pool, 1).await?;
+
                 worker.travel_to(expires_at);
+
                 Ok::<_, laravel::Error>(lock.commit().await?)
             });
 

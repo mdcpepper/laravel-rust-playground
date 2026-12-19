@@ -2,8 +2,9 @@
 
 use laravel::{auth::Authenticatable, container::Registrar, str::Ulid};
 
-use super::authentication;
 use crate::User;
+
+use super::authentication;
 
 /// A sibling can register the guard and identify its account. Referring to a
 /// writer by name must fail regardless of whether it accepts an ID or a user.

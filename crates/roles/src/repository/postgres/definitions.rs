@@ -1,28 +1,88 @@
 //! The role catalog and transactional changes to definitions, permission mappings and grant rules.
 
-use kernel::database::postgres_transaction;
-use laravel::{db::Transaction, validation::Sometimes};
+use laravel::{
+    db::Transaction,
+    stream::{BoxStream, TryStreamExt, try_stream},
+    validation::Sometimes,
+};
+
+use kernel::{database::postgres_transaction, pagination::PageOptions};
 
 use crate::{
     EditRole, PermissionCatalog, Permit, RoleKey,
-    data::{RoleChanges, RoleDefinition},
+    actions::ListGrantableRoles,
+    data::{RoleChanges, RoleDefinition, RolesPage},
 };
 
-/// Reads the full configured policy of every role.
+/// Counts all roles and streams one page with each role's complete policy.
 ///
 /// # Errors
 ///
-/// Returns a storage error if the catalog cannot be read.
-pub(super) async fn list(tx: &mut Transaction<'_>) -> laravel::Result<Vec<RoleDefinition>> {
-    kernel::query_file!(
-        tx,
-        "database/queries/role_definitions.sql",
-        None::<&str>;
-        select_as RoleDefinition {
-            key, name, permissions, grantable_roles,
+/// Returns a count error immediately. The page yields storage and decoding errors.
+pub(super) async fn list<'tx>(tx: &'tx mut Transaction<'_>, page: u64) -> laravel::Result<RolesPage<'tx>> {
+    let count = kernel::query_file!(tx, "database/queries/count_roles.sql"; scalar<i64>)
+        .await?
+        .ok_or_else(|| laravel::Error::msg("Expected a row from count_roles"))?;
+
+    role_page(page, count, |limit, offset| {
+        kernel::query_file!(
+            tx,
+            "database/queries/role_definitions.sql",
+            None::<&str>, limit, offset;
+            cursor_as RoleDefinition {
+                key, name, permissions, grantable_roles,
+            }
+        )
+    })
+}
+
+/// Counts each eligible target once, even when several assignments lead to it.
+///
+/// # Errors
+///
+/// Returns a count error immediately. The page yields storage and decoding errors.
+pub(super) async fn grantable<'tx>(
+    tx: &'tx mut Transaction<'_>,
+    target: &ListGrantableRoles,
+) -> laravel::Result<RolesPage<'tx>> {
+    let actor = target.actor_id.to_string();
+    let count = kernel::query_file!(tx, "database/queries/count_grantable_roles.sql", &actor; scalar<i64>)
+        .await?
+        .ok_or_else(|| laravel::Error::msg("Expected a row from count_grantable_roles"))?;
+
+    role_page(target.page, count, |limit, offset| {
+        kernel::query_file!(
+            tx,
+            "database/queries/grantable_roles.sql",
+            actor, limit, offset;
+            cursor_as RoleDefinition {
+                key, name, permissions, grantable_roles,
+            }
+        )
+    })
+}
+
+/// Adapts PostgreSQL's signed count, limit and offset to the shared page.
+///
+/// # Errors
+///
+/// Returns an error for a negative count. The stream propagates cursor errors.
+fn role_page<'tx>(
+    options: impl Into<PageOptions>,
+    count: i64,
+    fetch: impl FnOnce(i64, i64) -> BoxStream<'tx, laravel::Result<RoleDefinition>> + Send + 'tx,
+) -> laravel::Result<RolesPage<'tx>> {
+    let total = u64::try_from(count)?;
+
+    Ok(RolesPage::paginate_with(options.into(), total, |limit, offset| {
+        try_stream! {
+            let mut rows = fetch(i64::try_from(limit)?, i64::try_from(offset)?);
+
+            while let Some(role) = rows.try_next().await? {
+                yield role;
+            }
         }
-    )
-    .await
+    }))
 }
 
 /// Inserts an unassigned role with its permissions and grant rules.
@@ -126,7 +186,7 @@ impl<'tx, 'conn, 'request> LockedRoleEdit<'tx, 'conn, 'request> {
         kernel::query_file!(
             tx,
             "database/queries/role_definitions.sql",
-            key.as_str();
+            key.as_str(), 1_i64, 0_i64;
             select_one_as RoleDefinition {
                 key, name, permissions, grantable_roles,
             }

@@ -11,6 +11,8 @@ crate-type = ["cdylib"]
 test = false
 
 [dependencies]
+proc-macro2 = "1"
+syn = { version = "3", features = ["full"] }
 dylint_linting = "=6.7.0"
 
 [dev-dependencies]

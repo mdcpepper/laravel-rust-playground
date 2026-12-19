@@ -112,7 +112,6 @@ pub struct OwnedInvitation {
 
 impl Policy for CancelInvitation {
     type Requires = InviteUsers;
-
     type Input = laravel::Result<Params<String>>;
     type Target = OwnedInvitation;
 
@@ -355,7 +354,9 @@ mod tests {
     #[laravel::test(app = users_app)]
     async fn rolling_back_a_claim_leaves_the_same_code_due(_fixture: Application) -> laravel::Result<()> {
         let app = crate::testing::independent_users_app().await?;
+
         app.boot().await?;
+
         app.scope(async || assert_dropped_claim_can_be_retried(&app).await)
             .await
     }

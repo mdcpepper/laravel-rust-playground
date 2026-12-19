@@ -2,13 +2,14 @@
 
 use std::fmt;
 
-use kernel::parse_ulid;
 use laravel::{
     auth::{Auth, Authenticatable, RememberToken},
     hash::PasswordHash,
     str::Ulid,
     validation::InvalidInput,
 };
+
+use kernel::parse_ulid;
 
 use crate::{AccountPassword, access_tokens::SessionTokenOwner};
 
@@ -95,8 +96,10 @@ use super::{AuthUserRow, find_login_user};
 pub struct User {
     /// Identifier of the active account.
     id: Ulid,
+
     /// Hash used for password verification and the session fingerprint.
     password: PasswordHash,
+
     /// Current persistent sign-in token, if any.
     remember_token: Option<RememberToken>,
 }

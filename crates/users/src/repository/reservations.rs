@@ -1,15 +1,20 @@
 //! Locking, resending and releasing pending account reservations.
 
+use laravel::{
+    db::{Json, Transaction},
+    str::Ulid,
+    time::Timestamp,
+};
+
 use kernel::database::postgres_transaction;
-use laravel::db::Json;
-use laravel::{db::Transaction, str::Ulid, time::Timestamp};
 use roles::{InvitationApproval, InvitationRoles, LockedRolePolicy, Permit, WritePermit};
 
-use super::database::timestamp;
 use crate::{
     CancelInvitation, ResendInvitation, UserEmail,
     invitations::{Delivery, OwnedInvitation},
 };
+
+use super::database::timestamp;
 
 /// Original delivery address, deadline and approved powers read under the reservation lock.
 #[derive(Debug)]
@@ -38,6 +43,7 @@ impl<'tx, 'conn> PendingInvitation<'tx, 'conn> {
     /// Returns 404 for a retired reservation, 403 for another owner, or a storage error.
     async fn lock(tx: &'tx mut Transaction<'conn>, target: &OwnedInvitation) -> laravel::Result<Self> {
         let tx = postgres_transaction(tx)?;
+
         let row = kernel::query_file!(
             tx,
             "database/queries/lock_owned_invitation.sql",
@@ -201,6 +207,7 @@ impl<'tx, 'conn> ReleasableReservation<'tx, 'conn> {
     /// Propagates storage and timestamp conversion errors.
     pub(super) async fn expired(tx: &'tx mut Transaction<'conn>, email: &UserEmail) -> laravel::Result<Option<Self>> {
         let tx = postgres_transaction(tx)?;
+
         let reservation = kernel::query_file!(
             tx,
             "database/queries/lock_pending_reservation.sql",

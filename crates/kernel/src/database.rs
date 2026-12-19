@@ -18,6 +18,7 @@ pub fn postgres_transaction<'tx, 'conn>(
     tx: &'tx mut db::Transaction<'conn>,
 ) -> Result<&'tx mut db::Transaction<'conn>, UnexpectedTransactionDriver> {
     require_postgres(tx.driver())?;
+
     Ok(tx)
 }
 
@@ -46,6 +47,7 @@ mod tests {
     #[test]
     fn rejects_other_transaction_drivers() {
         assert!(require_postgres(Driver::Postgres).is_ok());
+
         for driver in [Driver::Sqlite, Driver::MySql, Driver::MariaDb] {
             assert!(matches!(require_postgres(driver), Err(error) if error.0 == driver));
         }

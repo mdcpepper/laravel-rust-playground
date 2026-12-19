@@ -17,7 +17,7 @@ laravel-rust = { version = "0.3", default-features = false, features = ["databas
 serde = { version = "1", features = ["derive"] }
 sqlx = { workspace = true, features = ["macros", "time", "json"] }
 tokio = { version = "1", features = ["rt", "sync"] }
-vstd = "=0.0.0-2026-11-22-0344"
+vstd.workspace = true
 
 [dev-dependencies]
 test-postgres.workspace = true

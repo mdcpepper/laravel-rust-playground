@@ -39,7 +39,9 @@ impl<U: Authenticatable<Id = Ulid>> Middleware for RequestBoundary<U> {
         } else {
             None
         };
+
         request.extensions_mut().insert(IncomingAccount(preset));
+
         Ok(CURRENT_REQUEST.scope(None, next.run(request)).await)
     }
 }
@@ -156,12 +158,14 @@ impl<U: Authenticatable<Id = Ulid>> Middleware for ApiCredentials<U> {
             .extensions_mut()
             .remove::<IncomingAccount<U>>()
             .ok_or_else(|| laravel::abort(403))?;
+
         // A guard resolved by earlier middleware may have cached a different account.
         request.extensions_mut().insert(AuthCache::default());
 
         if !request.headers().contains_key(header::AUTHORIZATION) {
             let user = incoming.session_user(&mut request).await?;
             let scope = RequestScope::verified(request.extensions_mut(), user, Credential::Session);
+
             return scope.run(PreventRequestForgery::new().handle(request, next)).await;
         }
 
@@ -174,6 +178,7 @@ impl<U: Authenticatable<Id = Ulid>> Middleware for ApiCredentials<U> {
             .ok_or_else(|| laravel::abort(401))?;
 
         RequestUser::insert(request.extensions_mut(), user.clone());
+
         let scope = RequestScope::verified(request.extensions_mut(), user, Credential::Bearer(scopes));
 
         Ok(scope.run(next.run(request)).await)

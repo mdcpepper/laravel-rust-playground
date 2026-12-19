@@ -147,6 +147,7 @@ mod tests {
 
     use crate::{
         actions::GrantRoleAction,
+        permit::ResolvePermissionsAction,
         repository::MockRolesRepository,
         testing::{TestAccount, allow_role_grants, mock_roles_app},
     };
@@ -185,7 +186,7 @@ mod tests {
             .once()
             .return_once(|_, _| Ok(vec![crate::GrantRoles::PERMISSION]));
 
-        app.swap(crate::permit::ResolvePermissionsAction {
+        app.swap(ResolvePermissionsAction {
             repository: permissions,
         });
 

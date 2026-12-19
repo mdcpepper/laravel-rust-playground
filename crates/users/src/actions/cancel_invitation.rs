@@ -1,6 +1,7 @@
 //! Cancelling a pending invitation on behalf of its original inviter.
 
 use laravel::db::Transaction;
+
 use roles::{Permit, WritePermit};
 
 use crate::{

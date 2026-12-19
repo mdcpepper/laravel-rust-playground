@@ -2,15 +2,16 @@
 
 pub mod common;
 
-use common::{assign_role, inviter, session_app};
 use laravel::{db, hash::PasswordHash, model::FillValue, prelude::route, testing::prelude::*};
-use test_accounts::{Account, PASSWORD};
 
 use roles::GrantRoles;
+use test_accounts::{Account, PASSWORD};
 use users::{
     AccountPassword, ListUsers,
     http::handlers::{Users, sessions},
 };
+
+use common::{assign_role, inviter, session_app};
 
 /// Only an authenticated creator may invite another user.
 #[laravel::test(app = common::create)]
@@ -39,6 +40,7 @@ async fn inviting_users_checks_permission_before_validating_fields(app: Applicat
 async fn inviting_users_requires_an_array_for_roles(app: Application) -> laravel::Result<()> {
     let inviter = inviter().await?;
     let login = inviter.sign_in(&app).await?;
+
     let mut body = json!({"name":"Recipient", "email":"recipient@example.test"});
 
     for roles in [
@@ -50,6 +52,7 @@ async fn inviting_users_requires_an_array_for_roles(app: Application) -> laravel
         json!(null),
     ] {
         body["roles"] = roles;
+
         app.post("/api/invitations")
             .with_cookies_from(&login)
             .json(&body)
@@ -184,6 +187,7 @@ async fn creation_preserves_the_inviters_session(app: Application) -> laravel::R
         .with_cookies_from(&created)
         .json(json!({"name": "Replacement", "email": " RECIPIENT@Example.Test "}))
         .await;
+
     rejected.assert_unprocessable().assert_invalid(&["email"]);
     inviter.assert_authenticated(&rejected);
 
@@ -300,6 +304,7 @@ async fn pending_accounts_are_excluded_from_sign_in_listing_and_role_grants(app:
         .filter(db::col("id").eq(pending.id))
         .update(db::values! { password: password, invitation_accepted_at: laravel::now().timestamp() })
         .await?;
+
     let old_session = pending.sign_in(&app).await?;
 
     db::table("users")

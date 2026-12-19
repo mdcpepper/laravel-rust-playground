@@ -29,25 +29,19 @@ mod authentication {
     }
 }
 
-/// Private helpers may return executable queries inside the repository.
-mod statements {
-    /// Expose a query to the enclosing repository only.
-    pub(super) fn accounts() -> sqlx::RawSql {
-        let build: fn(&'static str) -> sqlx::RawSql = sqlx::raw_sql;
-        build("SELECT * FROM users")
-    }
+/// The canonical macro is recognized through a re-export.
+pub fn checked(tx: &mut laravel::db::Transaction<'_>) {
+    let _ = crate::facade::checked!(tx, "../../crates/roles/database/queries/rename_role.sql", "staff", "Staff");
 }
 
-/// Keep a raw statement private.
-fn accounts() -> sqlx::RawSql {
-    statements::accounts()
-}
-
-/// Querying in a trusted module is allowed.
-pub fn list(pool: &sqlx::PgPool) {
-    let _ = User::query();
-    let _ = laravel::db::table("users");
-    let _ = accounts().fetch_all(pool);
+/// A SQL file alone cannot establish that the kernel checked and executed the query.
+#[cfg(feature = "violations")]
+pub fn bypass(tx: &mut laravel::db::Transaction<'_>, pool: &sqlx::PgPool, query: sqlx::RawSql) {
+    let _ = tx.query(include_str!("../../database/accounts.sql")).statement();
+    let _ = sqlx::raw_sql(include_str!("../../database/accounts.sql")).fetch_all(pool);
+    let _ = sqlx::query_file!("../../crates/roles/database/queries/rename_role.sql", "staff", "Staff");
+    let _ = query.fetch_all(pool);
+    let _ = tx.schema();
 }
 
 /// A function accepting a statement does not hand the caller an executable query.
@@ -75,4 +69,23 @@ impl DirectoryRecord {
     pub(crate) async fn count_query() -> sqlx::Result<Option<Count>> {
         Ok(Some(sqlx::query_scalar("SELECT count(*) FROM users")))
     }
+}
+
+/// Trusted locations still require SQL files, even through aliases and callbacks.
+#[cfg(feature = "violations")]
+pub fn inline(tx: &mut laravel::db::Transaction<'_>, pool: &sqlx::PgPool, sql: &'static str) {
+    use crate::facade::{Builder, Executor, read};
+
+    let _ = tx.query("LOCK TABLE role_permissions, role_grant_rules IN SHARE MODE");
+    let _ = laravel::db::Transaction::query(tx, sql);
+    let _ = tx.query(include_str!("mod.rs"));
+    let _ = User::query();
+    let _ = read::<sqlx::Postgres, (i64,)>("SELECT 1");
+    let _ = Builder::<sqlx::Postgres>::new("SELECT 1");
+    let _ = Builder::<sqlx::Postgres>::default().push("SELECT 1");
+    let _ = sqlx::query!("UPDATE roles SET name = $2 WHERE key = $1\n", "staff", "Staff");
+    let _ = crate::facade::checked!(tx, "database/rename_role.txt", "staff", "Staff");
+    let _ = sqlx::query_file!("database/rename_role.txt", "staff", "Staff");
+    let _ = pool.execute(sql);
+    let _ = Some(sql).map(sqlx::raw_sql);
 }

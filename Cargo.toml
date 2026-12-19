@@ -10,6 +10,7 @@ members = [
 resolver = "3"
 
 [workspace.dependencies]
+vstd = "=0.0.0-2026-11-22-0344"
 test-accounts = { path = "tests/accounts" }
 test-postgres = { path = "tests/postgres" }
 test-roles = { path = "tests/roles" }

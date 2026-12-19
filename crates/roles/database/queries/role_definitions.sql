@@ -6,3 +6,4 @@ SELECT r.key, r.name,
 FROM roles r
 WHERE $1::text IS NULL OR r.key = $1
 ORDER BY r.key COLLATE "C"
+LIMIT $2 OFFSET $3

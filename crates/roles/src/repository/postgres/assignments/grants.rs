@@ -1,7 +1,8 @@
 //! Direct grant choices and role assignment under a locked grant path.
 
-use kernel::database::postgres_transaction;
 use laravel::{db::Transaction, str::Ulid, validation};
+
+use kernel::database::postgres_transaction;
 
 use crate::{GrantRoles, Permit, RequestedRole, RoleGrantData, RoleKey};
 
@@ -36,6 +37,7 @@ impl<'tx, 'conn> LockedGrant<'tx, 'conn> {
     ) -> laravel::Result<Self> {
         let target = permit.require_in(tx).await?;
         let tx = postgres_transaction(tx)?;
+
         if !super::lock_recipient(tx, target.recipient_id).await? {
             return Err(laravel::abort(404));
         }

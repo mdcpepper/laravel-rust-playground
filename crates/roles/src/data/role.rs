@@ -9,6 +9,8 @@ use laravel::{
 };
 use serde::{Deserialize, Serialize};
 
+use kernel::database::checked::Column;
+
 use crate::{Permission, PermissionKey, Policy, UserPermissions};
 
 /// Stable identifier used by role routes and assignments. Renaming a role
@@ -20,7 +22,7 @@ use crate::{Permission, PermissionKey, Policy, UserPermissions};
 #[sqlx(transparent)]
 pub struct RoleKey(String);
 
-impl kernel::database::checked::Column<String> for RoleKey {}
+impl Column<String> for RoleKey {}
 
 impl RoleKey {
     /// Wraps a key without validating it or looking it up.
@@ -239,30 +241,35 @@ mod tests {
     use laravel::testing::prelude::*;
     use sqlx::{Connection, PgConnection};
 
-    use super::RoleKey;
     use crate::testing::roles_app;
     use test_postgres::database_url;
+
+    use super::*;
 
     /// Direct `SQLx` callers can bind and decode both a role key and a PostgreSQL array of keys.
     #[laravel::test(app = roles_app)]
     async fn role_keys_round_trip_through_sqlx(_app: Application) -> laravel::Result<()> {
         let mut connection = PgConnection::connect(&database_url().await?).await?;
+
         let key = RoleKey::new("reviewers");
         let keys = [key.clone(), RoleKey::new("coordinators")];
+
         let (stored_key, stored_keys): (RoleKey, Vec<RoleKey>) = sqlx::query_as("SELECT $1::text, $2::text[]")
             .bind(&key)
             .bind(keys.as_slice())
             .fetch_one(&mut connection)
             .await?;
+
         assert_eq!(stored_key, key);
         assert_eq!(stored_keys, keys);
+
         Ok(())
     }
 
     /// The display-name limit counts Unicode characters and includes the 255th.
     #[test]
     fn display_name_character_limit_is_inclusive() {
-        assert!(super::RoleDefinition::validate_name(&"é".repeat(255)).is_ok());
-        assert!(super::RoleDefinition::validate_name(&"é".repeat(256)).is_err());
+        assert!(RoleDefinition::validate_name(&"é".repeat(255)).is_ok());
+        assert!(RoleDefinition::validate_name(&"é".repeat(256)).is_err());
     }
 }

@@ -30,9 +30,11 @@ async fn the_database_rejects_equivalent_account_emails(_app: Application) -> la
     tx.query("DROP INDEX users_normalized_email_unique").statement().await?;
 
     let legacy = "\u{a0}\tStraße@Example.test\n";
+
     let stored = tx
         .scope(async |_| Account::verified().email(legacy).create().await)
         .await?;
+
     assert_eq!(stored.email, legacy);
 
     email_index::migrate(&mut tx).await?;

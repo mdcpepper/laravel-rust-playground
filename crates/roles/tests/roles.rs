@@ -3,12 +3,48 @@
 mod common;
 mod revocation;
 
+use laravel::{config::Config, db, testing::prelude::*};
+
+use roles::{GrantRoles, Permission, PermissionCatalog};
+
 use common::{
     TestAccount, account_with_role_management, allow_role_grants, assert_management_grant_locked, assign_role,
     seeded_account,
 };
-use laravel::{db, testing::prelude::*};
-use roles::{GrantRoles, PermissionCatalog};
+
+/// Providers can register prefixes and Unicode keys in any order.
+#[test]
+fn registration_keeps_declarations_in_lexical_order() {
+    let mut config = Config::default();
+
+    let mut keys = [
+        "reports.view",
+        "équipe",
+        "reports",
+        "reports.edit",
+        "accounts",
+        "équipe.list",
+    ];
+
+    for key in keys {
+        Permission::new(key).register(&mut config);
+    }
+
+    keys.sort_unstable();
+
+    assert_eq!(config.section::<PermissionCatalog>().keys().collect::<Vec<_>>(), keys);
+}
+
+/// A second provider cannot silently redeclare an existing key.
+#[test]
+#[should_panic(expected = "Duplicate permission key: reports")]
+fn registration_rejects_a_duplicate_between_other_keys() {
+    let mut config = Config::default();
+
+    for key in ["reports.view", "reports", "accounts", "reports"] {
+        Permission::new(key).register(&mut config);
+    }
+}
 
 /// Installing the package registers its permissions and leaves the choice of roles to the host.
 #[laravel::test(app = common::unseeded_app)]
@@ -54,7 +90,112 @@ async fn role_management_exposes_the_hosts_declared_permissions(app: Application
         .acting_as(&actor)
         .await
         .assert_ok()
-        .assert_exact_json(json!(["reports.view", "roles.grant", "roles.manage"]));
+        .assert_json_path("total", 3)
+        .assert_json_path("data", json!(["reports.view", "roles.grant", "roles.manage"]));
+
+    Ok(())
+}
+
+/// Only declarations from the host contribute to page boundaries and totals.
+#[laravel::test(app = common::paginated_permissions_app)]
+async fn permission_catalog_pages_the_declared_keys_in_order(app: Application) -> laravel::Result<()> {
+    let actor = account_with_role_management().await?;
+
+    app.get("/api/permissions?page=0")
+        .acting_as(&actor)
+        .await
+        .assert_ok()
+        .assert_json_path("current_page", 1)
+        .assert_json_path("total", 16)
+        .assert_json_path("per_page", 15)
+        .assert_json_path_where("next_page_url", |url: String| url.ends_with("/api/permissions?page=2"))
+        .assert_json_count_at("data", 15)
+        .assert_json_path("data.0", "audit.read")
+        .assert_json_path("data.14", "roles.grant");
+
+    app.get("/api/permissions?page=2")
+        .acting_as(&actor)
+        .await
+        .assert_ok()
+        .assert_json_path("data", json!(["roles.manage"]))
+        .assert_json_path("total", 16)
+        .assert_json_path("next_page_url", json!(null));
+
+    app.get("/api/permissions?page=3")
+        .acting_as(&actor)
+        .await
+        .assert_ok()
+        .assert_json_path("data", json!([]))
+        .assert_json_path("total", 16);
+
+    Ok(())
+}
+
+/// The catalog pages whole definitions in stable key order, including unassigned roles.
+#[laravel::test(app = common::management_app)]
+async fn role_catalog_paginates_by_key(app: Application) -> laravel::Result<()> {
+    let actor = account_with_role_management().await?;
+
+    for number in (1..=15).rev() {
+        let key = format!("role-{number:02}");
+        db::table("roles")
+            .insert(db::values! { key: key, name: "Role" })
+            .await?;
+    }
+
+    app.get("/api/roles")
+        .acting_as(&actor)
+        .await
+        .assert_ok()
+        .assert_json_path("current_page", 1)
+        .assert_json_path("per_page", 15)
+        .assert_json_path("total", 16)
+        .assert_json_path("last_page", 2)
+        .assert_json_path_where("next_page_url", |url: String| url.ends_with("/api/roles?page=2"))
+        .assert_json_count_at("data", 15)
+        .assert_json_path("data.0.key", "curators")
+        .assert_json_path("data.14.key", "role-14");
+
+    app.get("/api/roles?page=2")
+        .acting_as(&actor)
+        .await
+        .assert_ok()
+        .assert_json_path("current_page", 2)
+        .assert_json_path("total", 16)
+        .assert_json_path("from", 16)
+        .assert_json_path("to", 16)
+        .assert_json_path("next_page_url", json!(null))
+        .assert_json_path(
+            "data",
+            json!([
+                {"key":"role-15", "name":"Role", "permissions":[], "grantable_roles":[]}
+            ]),
+        );
+
+    app.get("/api/roles?page=3")
+        .acting_as(&actor)
+        .await
+        .assert_ok()
+        .assert_json_path("current_page", 3)
+        .assert_json_path("total", 16)
+        .assert_json_path("data", json!([]));
+
+    Ok(())
+}
+
+/// The catalog accepts the same page numbers as the user directory.
+#[laravel::test(app = common::management_app)]
+async fn role_catalog_normalizes_requested_pages(app: Application) -> laravel::Result<()> {
+    let actor = account_with_role_management().await?;
+
+    for (requested, current) in [("invalid", 1), ("0", 1), ("4294967296", u32::MAX)] {
+        app.get(format!("/api/roles?page={requested}"))
+            .acting_as(&actor)
+            .await
+            .assert_ok()
+            .assert_json_path("current_page", current)
+            .assert_json_path("total", 1);
+    }
 
     Ok(())
 }
@@ -65,7 +206,12 @@ async fn grantable_roles_require_grant_permission_even_with_role_management(app:
     let actor = account_with_role_management().await?;
     let choices = "/api/roles/grantable";
 
-    app.get(choices).acting_as(&actor).await.assert_forbidden();
+    app.get(choices)
+        .acting_as(&actor)
+        .await
+        .assert_forbidden()
+        .assert_json_missing_path("total")
+        .assert_json_missing_path("data");
 
     allow_role_grants("curators").await?;
 
@@ -73,15 +219,72 @@ async fn grantable_roles_require_grant_permission_even_with_role_management(app:
         .acting_as(&actor)
         .await
         .assert_ok()
-        .assert_exact_json(json!([]));
+        .assert_json_path("total", 0)
+        .assert_json_path("data", json!([]));
 
     app.get("/api/roles")
         .acting_as(&actor)
         .await
         .assert_ok()
-        .assert_json_count(1);
+        .assert_json_count_at("data", 1);
 
     app.get("/api/permissions").acting_as(&actor).await.assert_ok();
+
+    Ok(())
+}
+
+/// Pagination counts distinct direct choices before applying the limit and offset.
+#[laravel::test(app = common::create)]
+async fn grantable_roles_page_only_the_actors_distinct_targets(app: Application) -> laravel::Result<()> {
+    let actor = TestAccount::persist().await?;
+    for source in ["coordinators", "reviewers"] {
+        assign_role(&actor, source).await?;
+        allow_role_grants(source).await?;
+    }
+
+    for number in (1..=16).rev() {
+        let key = format!("choice-{number:02}");
+        db::table("roles")
+            .insert(db::values! { key: &key, name: "Choice" })
+            .await?;
+        db::table("role_grant_rules")
+            .insert(db::values! { source: "reviewers", target: key })
+            .await?;
+    }
+
+    db::table("role_grant_rules")
+        .insert(db::values! { source: "coordinators", target: "choice-01" })
+        .await?;
+
+    app.get("/api/roles/grantable")
+        .acting_as(&actor)
+        .await
+        .assert_ok()
+        .assert_json_path("total", 16)
+        .assert_json_path("per_page", 15)
+        .assert_json_path("last_page", 2)
+        .assert_json_path_where("next_page_url", |url: String| {
+            url.ends_with("/api/roles/grantable?page=2")
+        })
+        .assert_json_count_at("data", 15)
+        .assert_json_path("data.0.key", "choice-01")
+        .assert_json_path("data.14.key", "choice-15");
+
+    app.get("/api/roles/grantable?page=2")
+        .acting_as(&actor)
+        .await
+        .assert_ok()
+        .assert_json_path("current_page", 2)
+        .assert_json_path("total", 16)
+        .assert_json_count_at("data", 1)
+        .assert_json_path("data.0.key", "choice-16");
+
+    app.get("/api/roles/grantable?page=3")
+        .acting_as(&actor)
+        .await
+        .assert_ok()
+        .assert_json_path("total", 16)
+        .assert_json_path("data", json!([]));
 
     Ok(())
 }
@@ -90,6 +293,7 @@ async fn grantable_roles_require_grant_permission_even_with_role_management(app:
 #[laravel::test(app = common::management_app)]
 async fn grantable_roles_show_direct_choices_and_their_current_powers(app: Application) -> laravel::Result<()> {
     let actor = account_with_role_management().await?;
+
     let grantor = TestAccount::persist().await?;
 
     let choices = "/api/roles/grantable";
@@ -113,13 +317,12 @@ async fn grantable_roles_show_direct_choices_and_their_current_powers(app: Appli
         assign_role(&grantor, source).await?;
     }
 
-    app.get(choices)
-        .acting_as(&grantor)
-        .await
-        .assert_ok()
-        .assert_exact_json(json!([
+    app.get(choices).acting_as(&grantor).await.assert_ok().assert_json_path(
+        "data",
+        json!([
             {"key":"leads", "name":"leads", "permissions":["roles.grant"], "grantable_roles":["readers"]}
-        ]));
+        ]),
+    );
 
     assign_role(&grantor, "agents").await?;
 
@@ -129,7 +332,7 @@ async fn grantable_roles_show_direct_choices_and_their_current_powers(app: Appli
         .await
         .assert_ok();
 
-    app.get(choices).acting_as(&grantor).await.assert_ok().assert_exact_json(json!([
+    app.get(choices).acting_as(&grantor).await.assert_ok().assert_json_path("data", json!([
         {"key":"agents", "name":"agents", "permissions":["roles.grant"], "grantable_roles":["agents","leads","observers"]},
         {"key":"leads", "name":"Team leads", "permissions":["reports.view","roles.grant"], "grantable_roles":["agents","readers"]},
         {"key":"observers", "name":"observers", "permissions":[], "grantable_roles":[]}
@@ -152,7 +355,7 @@ async fn grantable_roles_show_direct_choices_and_their_current_powers(app: Appli
     app.assert_database_missing("user_roles", json!({"user_id": recipient.id}))
         .await;
 
-    app.get(choices).acting_as(&grantor).await.assert_ok().assert_exact_json(json!([
+    app.get(choices).acting_as(&grantor).await.assert_ok().assert_json_path("data", json!([
         {"key":"leads", "name":"Team leads", "permissions":["reports.view","roles.grant"], "grantable_roles":["agents","readers"]}
     ]));
 
@@ -214,11 +417,14 @@ async fn role_management_allows_creating_and_listing_runtime_roles(app: Applicat
         .acting_as(&actor)
         .await
         .assert_ok()
-        .assert_exact_json(json!([
-            definition,
-            { "key": "curators", "name": "Curators", "permissions": ["roles.manage"], "grantable_roles": [] },
-            {"key":"visitors","name":"Visitors","permissions":[],"grantable_roles":[]}
-        ]));
+        .assert_json_path(
+            "data",
+            json!([
+                definition,
+                { "key": "curators", "name": "Curators", "permissions": ["roles.manage"], "grantable_roles": [] },
+                {"key":"visitors","name":"Visitors","permissions":[],"grantable_roles":[]}
+            ]),
+        );
 
     let target = TestAccount::persist().await?;
 
@@ -324,7 +530,7 @@ async fn rejected_edits_preserve_the_original_policy(app: Application) -> larave
         .acting_as(&actor)
         .await
         .assert_ok()
-        .assert_exact_json(json!([
+        .assert_json_path("data", json!([
             { "key": "curators", "name": "Curators", "permissions": ["roles.manage"], "grantable_roles": ["curators"] }
         ]));
 
@@ -350,9 +556,12 @@ async fn malformed_role_edits_check_permission_before_the_key_and_body(app: Appl
         .acting_as(&actor)
         .await
         .assert_ok()
-        .assert_exact_json(json!([
-            {"key": "curators", "name": "Curators", "permissions": ["roles.manage"], "grantable_roles": []}
-        ]));
+        .assert_json_path(
+            "data",
+            json!([
+                {"key": "curators", "name": "Curators", "permissions": ["roles.manage"], "grantable_roles": []}
+            ]),
+        );
 
     Ok(())
 }
@@ -383,9 +592,12 @@ async fn failed_permission_writes_roll_back_the_whole_definition(app: Applicatio
         .acting_as(&actor)
         .await
         .assert_ok()
-        .assert_exact_json(json!([
-            { "key": "curators", "name": "Curators", "permissions": ["roles.manage"], "grantable_roles": [] }
-        ]));
+        .assert_json_path(
+            "data",
+            json!([
+                { "key": "curators", "name": "Curators", "permissions": ["roles.manage"], "grantable_roles": [] }
+            ]),
+        );
 
     app.assert_database_has("user_roles", json!({"user_id":actor.id, "role":"curators"}))
         .await;
@@ -421,9 +633,14 @@ async fn management_requires_its_own_permission(app: Application) -> laravel::Re
     assign_role(&actor, "coordinators").await?;
     allow_role_grants("coordinators").await?;
 
-    for url in ["/api/roles", "/api/permissions"] {
-        app.get(url).acting_as(&actor).await.assert_forbidden();
-    }
+    app.get("/api/roles?page=2")
+        .acting_as(&actor)
+        .await
+        .assert_forbidden()
+        .assert_json_missing_path("data")
+        .assert_json_missing_path("total");
+
+    app.get("/api/permissions").acting_as(&actor).await.assert_forbidden();
 
     app.post("/api/roles")
         .acting_as(&actor)
@@ -609,6 +826,7 @@ async fn a_custom_role_with_grant_permission_can_assign_roles(app: Application) 
 
     app.assert_database_missing("user_roles", json!({ "user_id": actor.id, "role": "reviewers" }))
         .await;
+
     app.assert_database_count("user_roles", 4).await;
 
     Ok(())
@@ -804,18 +1022,22 @@ async fn only_direct_rules_on_an_authorizing_role_allow_assignments(app: Applica
 #[laravel::test(app = common::create)]
 async fn grant_permission_precedes_recipient_decoding(app: Application) -> laravel::Result<()> {
     let grantor = TestAccount::persist().await?;
+
     let url = "/api/users/80000000000000000000000000/roles";
     let body = json!({ "role": "reviewers" });
 
     app.post(url).json(&body).await.assert_unauthorized();
 
     assign_role(&grantor, "coordinators").await?;
+
     app.post(url).acting_as(&grantor).json(&body).await.assert_forbidden();
 
     allow_role_grants("coordinators").await?;
+
     app.post(url).acting_as(&grantor).json(&body).await.assert_not_found();
 
     app.assert_database_count("user_roles", 1).await;
+
     app.assert_database_has("user_roles", json!({ "user_id": grantor.id, "role": "coordinators" }))
         .await;
 

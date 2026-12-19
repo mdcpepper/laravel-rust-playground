@@ -81,7 +81,6 @@ where
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> laravel::Result<Self> {
         let actor = Actor::<U, R>::from_request_parts(parts, state).await?;
-
         let input = P::Input::from_request_parts(parts, state).await.map_err(Into::into)?;
 
         let permit = Permit::<P>::issue(&actor.scope, actor.snapshot().await?, input).await?;
@@ -98,6 +97,7 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository, S: Send + Sync> FromRequ
             .extensions
             .get::<VerifiedAccount<U>>()
             .ok_or_else(|| laravel::abort(403));
+
         ready(account.and_then(Self::new))
     }
 }
@@ -124,6 +124,7 @@ mod tests {
     #[laravel::test(app = roles_app)]
     async fn permits_stay_with_the_verified_account_and_model(app: Application) -> laravel::Result<()> {
         let manager = management_account().await?;
+
         app.get("/api/selected-actor")
             .acting_as(&manager)
             .await
@@ -135,6 +136,7 @@ mod tests {
             password: None,
             remember_token: None,
         };
+
         app.get("/api/other-model")
             .acting_as(&manager)
             .acting_as(&other)
@@ -156,6 +158,7 @@ mod tests {
             .assert_json_missing(manager.id);
 
         let role = json!({"key": "operators", "name": "Operators", "permissions": []});
+
         for body in [json!({}), role.clone()] {
             app.post("/api/unverified-roles")
                 .acting_as(&manager)
@@ -164,6 +167,7 @@ mod tests {
                 .assert_forbidden()
                 .assert_json_missing_path("errors");
         }
+
         app.assert_database_missing("roles", json!({"key": "operators"})).await;
 
         app.post("/api/roles")
@@ -171,6 +175,7 @@ mod tests {
             .json(role)
             .await
             .assert_created();
+
         app.assert_database_has("roles", json!({"key": "operators"})).await;
 
         Ok(())

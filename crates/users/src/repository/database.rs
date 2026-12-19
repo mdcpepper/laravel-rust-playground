@@ -1,21 +1,18 @@
 //! PostgreSQL storage for user accounts.
 
-use kernel::{database::postgres_transaction, parse_ulid};
 use laravel::{
     db::{self, Transaction},
-    stream::{StreamExt, TryStreamExt, empty, try_stream},
+    stream::{TryStreamExt, try_stream},
     time::{SignedDuration, Timestamp},
     validation::InvalidInput,
 };
 
+use kernel::{database::postgres_transaction, parse_ulid};
 use roles::ReadPermit;
 
 use crate::{ListUsers, NewAccount, UserData, UsersPage};
 
 use super::{UsersRepository, reservations::ReleasableReservation};
-
-/// Number of users requested per page.
-const PER_PAGE: u64 = 15;
 
 /// PostgreSQL timestamps count microseconds from 2000-01-01 00:00:00 UTC.
 const POSTGRES_EPOCH: Timestamp = Timestamp::constant(946_684_800, 0);
@@ -36,9 +33,11 @@ impl UsersRepository for DatabaseUsersRepository {
         // SQLx sent whole microseconds since PostgreSQL's epoch. Bind them as UTC text
         // so only the column rounds the value to its declared precision.
         let micros = laravel::now().timestamp().duration_since(POSTGRES_EPOCH).as_micros();
+
         let created_at = POSTGRES_EPOCH
             .checked_add(SignedDuration::from_micros_i128(micros))?
             .to_string();
+
         let result = kernel::query_file!(
             tx,
             "database/queries/create_user.sql",
@@ -76,45 +75,34 @@ impl UsersRepository for DatabaseUsersRepository {
     async fn list<'tx>(&self, read: ReadPermit<'tx, '_, '_, ListUsers>) -> laravel::Result<UsersPage<'tx>> {
         let (tx, target) = read.into_parts()?;
         let tx = postgres_transaction(tx)?;
-        let current_page = target.page;
+
         let count = kernel::query_file!(tx, "database/queries/count_users.sql"; scalar<i64>)
             .await?
             .ok_or_else(|| laravel::Error::msg("Expected a row from count_users"))?;
 
         let total = u64::try_from(count)?;
-        let offset = (current_page - 1) * PER_PAGE;
-
-        let rows = if offset < total {
-            let limit = i64::try_from(PER_PAGE)?;
-            let offset = i64::try_from(offset)?;
-
-            let mut rows = kernel::query_file!(
-                tx,
-                "database/queries/list_users.sql",
-                limit,
-                offset;
-                cursor_as {
-                    id: String = "id!",
-                    name: String = "name!",
-                    email: String = "email!",
-                }
-            );
+        Ok(UsersPage::paginate(target.page, total, |limit, offset| {
             try_stream! {
+                let limit = i64::try_from(limit)?;
+                let offset = i64::try_from(offset)?;
+
+                let mut rows = kernel::query_file!(
+                    tx,
+                    "database/queries/list_users.sql",
+                    limit,
+                    offset;
+                    cursor_as {
+                        id: String = "id!",
+                        name: String = "name!",
+                        email: String = "email!",
+                    }
+                );
+
                 while let Some(row) = rows.try_next().await? {
                     yield user_data(&row.id, row.name, row.email)?;
                 }
             }
-            .boxed()
-        } else {
-            empty().boxed()
-        };
-
-        Ok(UsersPage {
-            rows,
-            current_page,
-            per_page: PER_PAGE,
-            total,
-        })
+        }))
     }
 }
 
@@ -157,6 +145,7 @@ mod tests {
     #[laravel::test(app = millisecond_users_app)]
     async fn account_insert_preserves_column_rounding(app: Application) -> laravel::Result<()> {
         let create = app.resolve::<CreateAccountAction>().await;
+
         for (index, (instant, expected)) in [
             ("2026-01-01T00:00:00.123900789Z", "2026-01-01T00:00:00.124Z"),
             ("2026-01-01T00:00:00.123499999Z", "2026-01-01T00:00:00.123Z"),
@@ -166,17 +155,21 @@ mod tests {
         .enumerate()
         {
             app.travel_to(instant.parse::<Timestamp>()?);
+
             let account = NewAccount {
                 name: "Reader".into(),
                 email: format!("reader{index}@example.test").into(),
                 password: "unusable".into(),
             };
+
             let user = db::transaction(async |tx| create.execute(tx, account).await).await?;
             let stored = db::table("users").filter(db::col("id").eq(user.id));
             let expected = expected.parse::<Timestamp>()?;
+
             assert_eq!(stored.clone().value::<Timestamp>("created_at").await?, Some(expected));
             assert_eq!(stored.value::<Timestamp>("updated_at").await?, Some(expected));
         }
+
         Ok(())
     }
 

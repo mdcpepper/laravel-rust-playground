@@ -1,7 +1,8 @@
 //! Leases one queued invitation for the delivery worker.
 
-use crate::repository::{DatabaseInvitationRepository, DeliveryClaim, InvitationRepository};
 use laravel::db::Transaction;
+
+use crate::repository::{DatabaseInvitationRepository, DeliveryClaim, InvitationRepository};
 
 /// Leases one queued invitation for the delivery worker.
 #[derive(Debug, Default)]

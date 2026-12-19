@@ -10,7 +10,7 @@ use crate::{
     ActingUser, And, Authorized, GrantRoles, ManageRoles, Or, Permission, PermissionKey, PermissionRequirement, Permit,
     Policy, UserPermissions,
     permit::Credential,
-    testing::{TestAccount, VIEW_REPORTS},
+    testing::{self, TestAccount, VIEW_REPORTS},
 };
 
 /// A report accessible to role managers with grant authority or holders of a dedicated reporting key.
@@ -88,7 +88,7 @@ async fn report_roles() -> laravel::Result<()> {
 
 /// Hosts the report policy on the same request extractor as package routes.
 fn reports_app() -> laravel::Application {
-    crate::testing::configure()
+    testing::configure()
         .with_routing(|routes, _| {
             routes.api(|route| {
                 route
@@ -189,6 +189,7 @@ async fn compound_permits_recheck_and_lock_a_current_branch(app: Application) ->
 #[laravel::test(app = reports_app)]
 async fn scoped_compound_permit_rejects_an_unscoped_alternative(_app: Application) -> laravel::Result<()> {
     let account = TestAccount::persist().await?;
+
     for role in ["managers", "grantors", "auditors"] {
         db::table("user_roles")
             .insert(db::values! { user_id: account.id, role: role })
@@ -196,6 +197,7 @@ async fn scoped_compound_permit_rejects_an_unscoped_alternative(_app: Applicatio
     }
 
     let scopes = vec![ManageRoles::PERMISSION, GrantRoles::PERMISSION];
+
     ActingUser::with_credential(account, Credential::Bearer(scopes), async |actor| {
         let target = laravel::str::ulid();
         let permit = actor.permit::<ViewReport>(Ok(Params(target))).await?;
@@ -207,6 +209,7 @@ async fn scoped_compound_permit_rejects_an_unscoped_alternative(_app: Applicatio
             .await?;
 
         let denied = Some(StatusCode::FORBIDDEN);
+
         assert_eq!(
             actor
                 .permit::<ViewReport>(Ok(Params(target)))
@@ -217,8 +220,10 @@ async fn scoped_compound_permit_rejects_an_unscoped_alternative(_app: Applicatio
         );
 
         let mut tx = db::begin().await?;
+
         assert_eq!(permit.require_in(&mut tx).await.err().map(|e| e.status()), denied);
         assert_eq!(permit.lock_in(&mut tx).await.err().map(|e| e.status()), denied);
+
         tx.rollback().await
     })
     .await

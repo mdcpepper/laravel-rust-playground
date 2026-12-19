@@ -93,21 +93,16 @@ impl<S: Send + Sync> FromRequestParts<S> for ListUsers {
 /// Checks JSON pagination and how the endpoint handles a failed row read.
 #[cfg(test)]
 mod tests {
-    use laravel::{
-        auth::Authenticatable,
-        prelude::route,
-        stream::{StreamExt, iter},
-        testing::prelude::*,
-    };
+    use laravel::{auth::Authenticatable, prelude::route, stream::iter, testing::prelude::*};
 
     use kernel::parse_ulid;
+    use test_accounts::Account;
 
     use crate::{
         ListUsersAction, UserData, UsersPage,
         repository::MockUsersRepository,
         testing::{assign_reader, mock_accounts_app, verified_user},
     };
-    use test_accounts::Account;
 
     /// The user handler registered by the mock account provider.
     type Users = super::Users<ListUsersAction<MockUsersRepository>>;
@@ -132,12 +127,8 @@ mod tests {
             }),
         ];
 
-        app.swap(ListUsersAction::with_page(UsersPage {
-            rows: iter(users).boxed(),
-            current_page: 2,
-            per_page: 15,
-            total: 17,
-        }));
+        let page = UsersPage::paginate(2, 17, |_, _| iter(users));
+        app.swap(ListUsersAction::with_page(page));
 
         app.get(route!(Users::index, page = 2)?)
             .acting_as(&reader)
@@ -168,6 +159,7 @@ mod tests {
         assign_reader(&reader).await?;
 
         let account = Account::by_id(reader.auth_id()).await?;
+
         let rows = vec![
             Ok(UserData {
                 id: account.id,
@@ -177,12 +169,8 @@ mod tests {
             Err(laravel::Error::msg("row read failed")),
         ];
 
-        app.swap(ListUsersAction::with_page(UsersPage {
-            rows: iter(rows).boxed(),
-            current_page: 1,
-            per_page: 15,
-            total: 2,
-        }));
+        let page = UsersPage::paginate(1, 2, |_, _| iter(rows));
+        app.swap(ListUsersAction::with_page(page));
 
         app.get(route!(Users::index)?)
             .acting_as(&reader)

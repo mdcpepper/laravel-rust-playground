@@ -6,6 +6,7 @@ use laravel::{
     foundation::{ApplicationBuilder, ServiceProvider},
     str::Ulid,
 };
+
 use roles::RolesServiceProvider;
 
 /// Installs the selected users provider and the roles provider for the same identity.

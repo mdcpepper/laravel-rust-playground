@@ -11,6 +11,7 @@ use laravel::{
     testing::prelude::*,
     time::Timestamp,
 };
+
 use test_accounts::Account;
 use users::{
     AccountPassword, User,
@@ -37,15 +38,20 @@ fn password_app() -> Application {
 struct PasswordRecord {
     /// Account receiving the credential.
     id: Ulid,
+
     /// Name supplied by the test handler.
     name: String,
+
     /// Login address supplied by the test handler.
     email: String,
+
     /// Hash written by the validated password.
     #[serde(skip)]
     password: PasswordHash,
+
     /// Creation timestamp set by Laravel.
     created_at: Timestamp,
+
     /// Last credential change.
     updated_at: Timestamp,
 }
@@ -102,6 +108,7 @@ async fn the_entire_unicode_password_authenticates_a_session(app: Application) -
         .await;
 
     let account = Account::by_email("reader@example.test").await?;
+
     login.assert_no_content();
     account.assert_authenticated(&login);
 
@@ -130,10 +137,12 @@ async fn account_creation_enforces_the_character_boundaries(app: Application) ->
         .assert_ok();
 
     let account = Account::by_email("reader@example.test").await?;
+
     let login = app
         .post(route!(sessions::store)?)
         .json(json!({ "email": account.email, "password": password }))
         .await;
+
     login.assert_no_content();
     account.assert_authenticated(&login);
 
@@ -145,6 +154,7 @@ async fn account_creation_enforces_the_character_boundaries(app: Application) ->
 async fn setting_an_accounts_password_makes_it_usable_for_sign_in(app: Application) -> laravel::Result<()> {
     let account = Account::verified().email("reader@example.test").create().await?;
     let previous = account.sign_in(&app).await?;
+
     app.get(route!(Users::index)?)
         .with_cookies_from(&previous)
         .await
@@ -167,6 +177,7 @@ async fn setting_an_accounts_password_makes_it_usable_for_sign_in(app: Applicati
         .post(route!(sessions::store)?)
         .json(json!({ "email": "reader@example.test", "password": password }))
         .await;
+
     login.assert_no_content();
     account.assert_authenticated(&login);
 

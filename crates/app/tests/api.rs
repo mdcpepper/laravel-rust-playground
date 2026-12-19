@@ -2,8 +2,9 @@
 
 pub mod common;
 
-use common::{assign_role, locks, postgres, session_app};
 use laravel::{db, http::Method, prelude::route, testing::prelude::*};
+
+use common::{assign_role, locks, postgres, session_app};
 use roles::{GrantRoles, ManageRoles, PermissionCatalog};
 use test_accounts::Account;
 use users::{InviteUsers, ListUsers, http::handlers::Users};
@@ -42,6 +43,7 @@ async fn the_api_host_exposes_its_health_check(app: Application) {
     app.get("/api/version").await.assert_not_found();
 
     app.post("/api/staff").json(json!({})).await.assert_not_found();
+
     app.post("/api/staff-invitations/accept")
         .json(json!({}))
         .await
@@ -107,6 +109,7 @@ async fn a_grantor_can_assign_a_role_using_the_listed_account_id(app: Applicatio
         .assert_header("X-CSRF-Error", "token-mismatch");
 
     let assignment = json!({ "user_id": recipient.id, "role": "readers" });
+
     for status in [201, 200] {
         app.post(&grants)
             .with_cookies_from(&login)
@@ -120,6 +123,7 @@ async fn a_grantor_can_assign_a_role_using_the_listed_account_id(app: Applicatio
     }
 
     let recipient_login = recipient.sign_in(&app).await?;
+
     app.get(route!(Users::index)?)
         .with_cookies_from(&recipient_login)
         .await
@@ -152,7 +156,10 @@ async fn management_requires_a_session_and_rejects_forged_writes(app: Applicatio
         .with_cookies_from(&login)
         .await
         .assert_ok()
-        .assert_exact_json(json!(["roles.grant", "roles.manage", "users.invite", "users.list"]));
+        .assert_json_path(
+            "data",
+            json!(["roles.grant", "roles.manage", "users.invite", "users.list"]),
+        );
 
     app.post("/api/roles")
         .with_cookies_from(&login)
@@ -174,7 +181,8 @@ async fn management_requires_a_session_and_rejects_forged_writes(app: Applicatio
         .with_cookies_from(&login)
         .await
         .assert_ok()
-        .assert_exact_json(
+        .assert_json_path(
+            "data",
             json!([{"key":"editors","name":"editors","permissions":["roles.manage"],"grantable_roles":[]}]),
         );
 
@@ -202,6 +210,7 @@ async fn granted_permissions_follow_a_role_through_rename_and_revocation(app: Ap
         .await?;
 
     let delegator_login = delegator.sign_in(&app).await?;
+
     app.post("/api/roles")
         .with_cookies_from(&delegator_login)
         .json(json!({"key":"operators","name":"Operators","permissions":["roles.grant"],"grantable_roles":["readers"]}))
@@ -231,9 +240,25 @@ async fn granted_permissions_follow_a_role_through_rename_and_revocation(app: Ap
 
     app.patch(url)
         .with_cookies_from(&delegator_login)
-        .json(json!({"permissions":["roles.grant","users.list"]}))
+        .json(json!({"permissions":["users.list","roles.grant","users.list"]}))
         .await
-        .assert_ok();
+        .assert_ok()
+        .assert_json_path("permissions", json!(["roles.grant", "users.list"]));
+
+    app.patch(url)
+        .with_cookies_from(&delegator_login)
+        .json(json!({"permissions":["users.invite","unknown"]}))
+        .await
+        .assert_unprocessable()
+        .assert_invalid(&["permissions"]);
+
+    let permissions = db::table("role_permissions")
+        .filter(db::col("role").eq("operators"))
+        .order_by("permission")
+        .pluck::<String>("permission")
+        .await?;
+
+    assert_eq!(permissions, ["roles.grant", "users.list"]);
 
     app.get(route!(Users::index)?)
         .with_cookies_from(&login)
@@ -379,6 +404,7 @@ async fn a_directory_reader_can_list_users_but_cannot_invite(app: Application) -
     assign_role(&user, "readers", &[ListUsers::PERMISSION]).await?;
 
     let login = user.sign_in(&app).await?;
+
     app.get(route!(Users::index)?)
         .with_cookies_from(&login)
         .await

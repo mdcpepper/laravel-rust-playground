@@ -5,8 +5,7 @@ use laravel::db::Transaction;
 use crate::{
     EditRole, Permit,
     data::{RoleChanges, RoleDefinition},
-    repository::LockedRoleEdit,
-    repository::{DatabaseRolesRepository, RolesRepository},
+    repository::{DatabaseRolesRepository, LockedRoleEdit, RolesRepository},
 };
 
 /// Edits the definition named by a management permit.

@@ -6,3 +6,4 @@ SELECT r.key, r.name,
 FROM roles r
 WHERE r.key IN (SELECT target FROM role_grant_paths WHERE user_id = $1::text)
 ORDER BY r.key COLLATE "C"
+LIMIT $2 OFFSET $3

@@ -1,6 +1,7 @@
 //! HTTP test hosts and role management fixtures.
 
 use laravel::{Application, db, foundation::ApplicationBuilder};
+
 use roles::RolesServiceProvider;
 
 pub(super) use test_roles::{TestAccount, allow_role_grants};
@@ -27,6 +28,32 @@ pub(super) fn unseeded_app() -> Application {
 pub(super) fn management_app() -> Application {
     configure()
         .with_config(|config, _| roles::Permission::new("reports.view").register(config))
+        .create()
+}
+
+/// Adds enough declared keys to push the last built-in permission onto a second page.
+pub(super) fn paginated_permissions_app() -> Application {
+    configure()
+        .with_config(|config, _| {
+            for key in [
+                "audit.read",
+                "audit.write",
+                "billing.read",
+                "billing.write",
+                "files.read",
+                "files.write",
+                "groups.read",
+                "groups.write",
+                "notes.read",
+                "notes.write",
+                "orders.read",
+                "orders.write",
+                "projects.read",
+                "projects.write",
+            ] {
+                roles::Permission::new(key).register(config);
+            }
+        })
         .create()
 }
 

@@ -5,13 +5,14 @@ pub mod common;
 mod resends;
 mod role_invitations;
 
-use common::{locks::wait_for_blocked_sessions, postgres};
 use laravel::{
     db, mail,
     prelude::route,
     testing::{TestResponse, prelude::*},
 };
 use sqlx::{PgPool, Postgres};
+
+use common::{locks::wait_for_blocked_sessions, postgres};
 use test_accounts::{Account, PASSWORD};
 use users::{
     AcceptInvitationAction, AccountPassword, RegisterUserAction,
@@ -50,6 +51,7 @@ fn invitation_app() -> Application {
 /// Panics if sign-in or invitation creation fails an assertion, or the email has no code.
 async fn invite(app: &Application) -> laravel::Result<String> {
     let login = common::inviter().await?.sign_in(app).await?;
+
     invite_as(app, &login).await
 }
 
@@ -204,6 +206,7 @@ async fn a_signed_in_caller_cannot_accept_for_someone_else(app: Application) -> 
             .with_cookies_from(&login)
             .json(json!({ "token": code, "password": password }))
             .await;
+
         denied.assert_forbidden();
         caller.assert_authenticated(&denied);
     }
@@ -464,6 +467,7 @@ async fn concurrent_acceptances_allow_only_the_winning_password(fixture: Applica
             .post(route!(sessions::store)?)
             .json(json!({ "email": EMAIL, "password": winner }))
             .await;
+
         login.assert_no_content();
         recipient.assert_authenticated(&login);
 
@@ -496,6 +500,7 @@ async fn cancellation_and_acceptance_have_one_winner(fixture: Application) -> la
 
     app.scope(async || {
         let login = inviter.sign_in(&app).await?;
+
         let (accepted, cancelled) = race_on_pending_account(accept(&app, &code, PASSWORD), async {
             app.delete(&path).with_cookies_from(&login).await
         })
@@ -629,7 +634,9 @@ async fn assert_expiry_after_lock_wait(fixture: &Application, lock_query: &'stat
 
         let (response, released) = tokio::join!(accept(&app, &code, PASSWORD), async {
             wait_for_blocked_sessions(&pool, 1).await?;
+
             app.travel_to(expires_at);
+
             Ok::<_, laravel::Error>(lock.commit().await?)
         });
 

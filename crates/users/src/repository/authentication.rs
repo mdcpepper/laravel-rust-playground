@@ -1,9 +1,5 @@
 //! Active account lookups and credential persistence for the session guard.
 
-pub(super) mod session;
-mod user;
-
-use kernel::database::postgres_transaction;
 use laravel::{
     auth::{Authenticatable, RememberToken},
     db,
@@ -11,7 +7,13 @@ use laravel::{
     str::Ulid,
 };
 
+pub(super) mod session;
+mod user;
+
+use kernel::database::postgres_transaction;
+
 use super::database::timestamp;
+
 pub use session::configure_session_auth;
 pub(crate) use session::register_session_provider;
 pub use user::{TokenOwner, User};
@@ -134,6 +136,7 @@ struct AuthUserRow {
 #[cfg(test)]
 pub(crate) async fn verified_user() -> laravel::Result<User> {
     let account = test_accounts::Account::verified().create().await?;
+
     find_login_user(&account.email)
         .await?
         .ok_or_else(|| laravel::Error::msg("expected an active account"))

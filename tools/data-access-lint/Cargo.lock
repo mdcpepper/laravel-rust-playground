@@ -79,6 +79,8 @@ name = "data_access_lint"
 version = "0.1.0"
 dependencies = [
  "dylint_linting",
+ "proc-macro2",
+ "syn",
  "tempfile",
 ]
 

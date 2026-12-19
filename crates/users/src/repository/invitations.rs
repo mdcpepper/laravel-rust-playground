@@ -7,17 +7,15 @@
 
 mod mail;
 
-use kernel::database::postgres_transaction;
-use laravel::db::Json;
-
 use laravel::{
-    db::Transaction,
+    db::{Json, Transaction},
     hash::PasswordHash,
     str::Ulid,
     time::{Timestamp, ToSpan},
     validation::Validate,
 };
 
+use kernel::database::postgres_transaction;
 use roles::{InvitationRoles, Permit, RoleKey, WritePermit};
 
 use crate::{
@@ -280,6 +278,7 @@ impl InvitationRepository for DatabaseInvitationRepository {
             .flat_map(InvitationRoles::requested)
             .cloned()
             .collect();
+
         Ok((issue.user, roles))
     }
 
@@ -330,6 +329,7 @@ impl InvitationRepository for DatabaseInvitationRepository {
             kernel::query_file!(tx, "database/queries/prune_resend_limits.sql").await?;
 
             transaction.commit().await?;
+
             return Ok(DeliveryClaim::Empty);
         };
 
@@ -379,12 +379,11 @@ mod tests {
 
     use crate::{
         InviteUsers,
+        actions::{AcknowledgeInvitationDeliveryAction, ClaimInvitationDeliveryAction},
+        invitations::claim_due,
         testing::{assign_reader, users_app, verified_user},
     };
     use test_accounts::PASSWORD;
-
-    use crate::actions::{AcknowledgeInvitationDeliveryAction, ClaimInvitationDeliveryAction};
-    use crate::invitations::claim_due;
 
     /// Even a valid code digest cannot open the role writer outside the validated activation transaction.
     #[laravel::test(app = users_app)]
@@ -434,6 +433,7 @@ mod tests {
     #[laravel::test(app = users_app)]
     async fn an_old_acknowledgement_cannot_clear_a_resent_code(app: Application) -> laravel::Result<()> {
         app.freeze_second();
+
         let _mail = laravel::mail::fake();
 
         let owner = verified_user().await?;
@@ -515,6 +515,7 @@ mod tests {
     /// Retires a claimed invitation and interleaves its acknowledgement with the replacement's lease.
     async fn assert_replacement_survives_delivery(app: &Application, cancel: bool) -> laravel::Result<()> {
         app.freeze_second();
+
         let _mail = laravel::mail::fake();
 
         let first_inviter = verified_user().await?;

@@ -10,3 +10,6 @@ pub use role::{EditRole, KeyArray, ManageRoles, RoleKey};
 pub(crate) use role::{RoleChanges, RoleDefinition, RolePolicy};
 pub use role_grant::{GrantRecipient, GrantRoles, RequestedRole, RoleGrantData};
 pub use role_revocation::RevokeRole;
+
+/// Role definitions streamed in ascending key order on the reader's transaction.
+pub(crate) type RolesPage<'tx> = kernel::pagination::Page<'tx, RoleDefinition>;

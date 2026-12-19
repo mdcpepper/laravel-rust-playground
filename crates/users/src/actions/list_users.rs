@@ -3,10 +3,12 @@
 use std::future;
 
 use laravel::db::Transaction;
+
 use roles::{Permission, PermissionKey, Permit, Policy, ReadPermit, UserPermissions};
 
 #[cfg(test)]
 use crate::repository::MockUsersRepository;
+
 use crate::{
     UsersPage,
     repository::{DatabaseUsersRepository, UsersRepository},
@@ -38,6 +40,7 @@ impl<R: UsersRepository> ListUsersAction<R> {
     /// let page = action.execute(&permit, tx).await?;
     ///
     /// assert_eq!(page.current_page(), 2);
+    ///
     /// # Ok(())
     /// # }
     /// ```
@@ -99,7 +102,7 @@ impl<R: UsersRepository> ListUsersAction<R> {
 /// so a row error fails the whole response.
 ///
 /// ```no_run
-/// use laravel::{container::Inject, db, http::Json, routing::Router, str::Ulid, stream::TryStreamExt};
+/// use laravel::{container::Inject, db, http::Json, pagination::Paginator, routing::Router, str::Ulid};
 /// use roles::{Authorized, api_credentials};
 /// use users::{ListUsers, ListUsersAction, User};
 ///
@@ -110,11 +113,10 @@ impl<R: UsersRepository> ListUsersAction<R> {
 /// async fn page_ids(
 ///     reader: Authorized<User, ListUsers>,
 ///     list_users: Inject<ListUsersAction>,
-/// ) -> laravel::Result<Json<Vec<Ulid>>> {
+/// ) -> laravel::Result<Json<Paginator<Ulid>>> {
 ///     db::transaction(async |tx| {
 ///         let page = list_users.execute(reader.permit(), tx).await?;
-///         let ids = page.map_ok(|user| user.id).try_collect().await?;
-///         Ok(Json(ids))
+///         page.into_json(|user| user.id).await
 ///     }).await
 /// }
 /// ```
@@ -161,6 +163,7 @@ impl<R: UsersRepository> ListUsersAction<R> {
 /// # use users::ListUsers;
 /// async fn change_page(permit: &Permit<ListUsers>) -> laravel::Result<()> {
 ///     permit.target()?.page = 3;
+///
 ///     Ok(())
 /// }
 /// ```
@@ -214,7 +217,7 @@ impl Policy for ListUsers {
     type Target = Self;
 
     fn authorize_target(_: &UserPermissions, mut query: Self) -> impl Future<Output = laravel::Result<Self>> + Send {
-        query.page = query.page.clamp(1, u64::from(u32::MAX));
+        query.page = kernel::pagination::page_number(query.page);
 
         future::ready(Ok(query))
     }
@@ -240,11 +243,12 @@ impl ListUsersAction<MockUsersRepository> {
 mod tests {
     use laravel::{auth::Authenticatable, db, stream::TryStreamExt, testing::prelude::*};
 
+    use test_accounts::Account;
+
     use crate::{
         InviteUsers, IssueInvitationAction,
         testing::{assign_reader, mock_accounts_app, users_app, verified_user, with_actor},
     };
-    use test_accounts::Account;
 
     use super::{ListUsers, ListUsersAction, MockUsersRepository};
 
@@ -328,7 +332,9 @@ mod tests {
     #[laravel::test(app = users_app)]
     async fn list_users_stops_after_an_invalid_id(app: Application) -> laravel::Result<()> {
         let reader = verified_user().await?;
+
         assign_reader(&reader).await?;
+
         // Sort the malformed ID before the reader's valid ULID.
         db::table("users")
             .insert(db::values! { id: "0000000000000000000000000I", name: "Invalid", email: "invalid@example.test", password: "unusable" })
@@ -337,13 +343,17 @@ mod tests {
         with_actor(&app, &reader, async move |app, actor| {
             let permit = actor.permit::<ListUsers>(ListUsers { page: 1 }).await?;
             let list_users = app.resolve::<ListUsersAction>().await;
+
             let mut tx = db::begin().await?;
             let mut page = list_users.execute(&permit, &mut tx).await?;
 
             assert_eq!(page.total(), 2);
+
             let error = page.try_next().await.err().map(|err| err.to_string());
+
             assert_eq!(error.as_deref(), Some("Enter a valid 26-character ULID."));
             assert!(page.try_next().await?.is_none(), "an invalid ID must end the stream");
+
             Ok(())
         })
         .await
@@ -359,6 +369,7 @@ mod tests {
                 let reader = verified_user().await?;
 
                 assign_reader(&reader).await?;
+
                 db::table("role_permissions")
                     .insert(db::values! { role: "reader", permission: InviteUsers::PERMISSION.key() })
                     .await?;

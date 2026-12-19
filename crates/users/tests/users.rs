@@ -4,13 +4,15 @@ pub mod common;
 
 use std::sync::Arc;
 
-use common::{REVOCATION_READER, assign_new_role, with_actor};
 use laravel::{
     auth::Authenticatable, axum::http::Uri, db, http::StatusCode, prelude::route, str::Ulid, stream::TryStreamExt,
     testing::prelude::*,
 };
 use sqlx::{Connection, PgConnection};
+
 use test_accounts::Account;
+
+use common::{REVOCATION_READER, assign_new_role, with_actor};
 
 use users::{ListUsers, ListUsersAction, http::handlers::Users};
 
@@ -139,10 +141,12 @@ async fn a_custom_role_with_users_list_can_read_consecutive_pages(app: Applicati
 
     assert!(reader.email_verified_at.is_some());
     assert_eq!(Account::by_email("reader@example.com").await?, reader);
+
     app.assert_database_empty("user_roles").await;
     app.assert_database_empty("sessions").await;
 
     assign_custom_reader(reader.id, "night-auditor").await?;
+
     let login = reader.sign_in(&app).await?;
 
     accounts.push(reader);
@@ -189,7 +193,9 @@ async fn an_empty_page_stays_empty_after_an_insert(app: Application) -> laravel:
     let reader = Account::verified().create().await?;
 
     assign_custom_reader(reader.id, "auditor").await?;
+
     Account::create_verified(14).await?;
+
     let login = reader.sign_in(&app).await?;
 
     with_actor(&app, &login, async move |app, actor| {
@@ -204,7 +210,7 @@ async fn an_empty_page_stays_empty_after_an_insert(app: Application) -> laravel:
 
             assert_eq!(
                 format!("{page:?}"),
-                "UsersPage { current_page: 2, per_page: 15, total: 15, .. }"
+                "Page { current_page: 2, per_page: 15, total: 15, .. }"
             );
 
             Account::verified().create().await?;
@@ -227,6 +233,7 @@ async fn directory_authority_belongs_to_the_authenticated_request(app: Applicati
     let other = Account::verified().create().await?;
 
     assign_custom_reader(reader.id, "auditor").await?;
+
     let reader_login = reader.sign_in(&app).await?;
     let other_login = other.sign_in(&app).await?;
 
@@ -244,7 +251,9 @@ async fn directory_authority_belongs_to_the_authenticated_request(app: Applicati
     .await?;
 
     let denied = Some(StatusCode::FORBIDDEN);
+
     assert_eq!(permit.target().err().map(|error| error.status()), denied);
+
     assert_eq!(
         reader_actor.permissions().await.err().map(|error| error.status()),
         denied
@@ -258,6 +267,7 @@ async fn directory_authority_belongs_to_the_authenticated_request(app: Applicati
             let mut tx = db::begin().await?;
 
             assert_eq!(permit.target().err().map(|error| error.status()), denied);
+
             let result = list_users.execute(&permit, &mut tx).await;
             assert_eq!(result.err().map(|error| error.status()), denied);
 
@@ -290,6 +300,7 @@ async fn an_unknown_permission_after_issuance_fails_the_list_users_read(app: App
     let reader = Account::verified().create().await?;
 
     assign_custom_reader(reader.id, "auditor").await?;
+
     let login = reader.sign_in(&app).await?;
 
     with_actor(&app, &login, async move |app, actor| {

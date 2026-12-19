@@ -1,9 +1,11 @@
 //! Resending a private code for an existing reservation.
 
-use crate::common;
 use laravel::{db, mail, testing::prelude::*};
+
 use test_accounts::{Account, PASSWORD};
 use users::invitations::deliver_pending;
+
+use crate::common;
 
 use super::{EMAIL, accept, invitation_app, invite_as, role_invitations};
 
@@ -23,7 +25,9 @@ async fn resend_rotates_the_code_and_preserves_the_inviters_session(app: Applica
 
     let response = app.post(&path).with_cookies_from(&login).await;
     response.assert_status(202);
+
     inviter.assert_authenticated(&response);
+
     assert!(response.text().is_empty());
 
     mailbox.assert_nothing_sent();
@@ -70,7 +74,9 @@ async fn resend_one_second_before_expiry_keeps_the_deadline(app: Application) ->
     let path = format!("/api/invitations/{}/resend", pending.id);
 
     app.travel_to(expires.checked_sub(1.seconds())?);
+
     let login = inviter.sign_in(&app).await?;
+
     app.post(&path).with_cookies_from(&login).await.assert_status(202);
 
     let mailbox = mail::fake();
@@ -138,6 +144,7 @@ async fn resend_checks_authority_before_fields(app: Application) -> laravel::Res
         .assert_header("X-CSRF-Error", "token-mismatch");
 
     let other_login = other.sign_in(&app).await?;
+
     for field in ["email", "inviter_id", "roles", "expires_at"] {
         app.post(&path)
             .with_cookies_from(&login)
@@ -150,6 +157,7 @@ async fn resend_checks_authority_before_fields(app: Application) -> laravel::Res
             .with_cookies_from(&other_login)
             .json(json!({field:"override"}))
             .await;
+
         denied.assert_forbidden();
         other.assert_authenticated(&denied);
     }
@@ -176,6 +184,7 @@ async fn resend_checks_authority_before_fields(app: Application) -> laravel::Res
         .with_cookies_from(&login)
         .json(json!({"roles":[]}))
         .await;
+
     revoked.assert_forbidden();
     owner.assert_authenticated(&revoked);
 
@@ -489,6 +498,7 @@ async fn resend_races_acceptance_of_the_original_code(fixture: Application) -> l
 
     app.scope(async || {
         let login = owner.sign_in(&app).await?;
+
         let (resend, accepted) = super::race_on_pending_account(
             async { app.post(&path).with_cookies_from(&login).await },
             accept(&app, &code, PASSWORD),
@@ -505,6 +515,7 @@ async fn resend_races_acceptance_of_the_original_code(fixture: Application) -> l
             app.assert_database_has("users", json!({"id":id,"invitation_accepted_at":null}))
                 .await;
         }
+
         Ok(())
     })
     .await
@@ -528,6 +539,7 @@ async fn resend_races_cancellation(fixture: Application) -> laravel::Result<()> 
     app.scope(async || {
         let login = owner.sign_in(&app).await?;
         let cancellation_login = owner.sign_in(&app).await?;
+
         let (rotated, cancelled) =
             super::race_on_pending_account(async { app.post(&resend).with_cookies_from(&login).await }, async {
                 app.delete(&path).with_cookies_from(&cancellation_login).await

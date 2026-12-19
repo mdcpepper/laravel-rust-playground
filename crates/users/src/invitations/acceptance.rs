@@ -28,6 +28,7 @@ impl<'tx, 'conn> InvitationAcceptance<'tx, 'conn> {
     /// Returns the generic token error for unusable invitations, or a storage failure.
     pub(crate) async fn prepare(tx: &'tx mut Transaction<'conn>, token_hash: Vec<u8>) -> laravel::Result<Self> {
         let tx = postgres_transaction(tx)?;
+
         let user_id = kernel::query_file!(
             tx,
             "database/queries/lock_invited_account.sql",

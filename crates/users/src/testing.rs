@@ -53,8 +53,10 @@ fn users_app_with(provider: impl ServiceProvider) -> Application {
 /// Opens the leased database without the test harness's surrounding transaction.
 pub(crate) async fn independent_users_app() -> laravel::Result<Application> {
     let url = test_postgres::database_url().await?;
+
     // Commit the lease marker deletion so Laravel rebuilds this database before reusing it.
     db::query!("COMMIT").statement().await?;
+
     Ok(users_builder(UsersServiceProvider::default())
         .with_env("DATABASE_URL", url)
         .create())

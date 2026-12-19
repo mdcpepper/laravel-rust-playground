@@ -2,10 +2,12 @@
 
 pub mod common;
 
-use common::{locks, postgres, session_app};
 use laravel::{db, prelude::route, str::ulid, testing::prelude::*};
+
 use test_accounts::{Account, PASSWORD};
 use users::http::handlers::Users;
+
+use common::{locks, postgres, session_app};
 
 /// On a fresh install the first registrant gains only the authority the operator assigns.
 #[laravel::test(app = session_app)]
@@ -48,7 +50,8 @@ async fn bootstrap_gives_a_roleless_registrant_only_management(app: Application)
         .with_cookies_from(&session)
         .await
         .assert_ok()
-        .assert_exact_json(
+        .assert_json_path(
+            "data",
             json!([{"key":"Ops.v2", "name":"Policy editors", "permissions":["roles.manage"], "grantable_roles":[]}]),
         );
 
@@ -111,6 +114,7 @@ async fn recovery_preserves_the_original_role_and_assignment(app: Application) -
         .assert_successful();
 
     let login = user.sign_in(&app).await?;
+
     app.patch("/api/roles/original")
         .with_cookies_from(&login)
         .json(json!({"permissions":["users.invite", "users.list", "roles.grant"]}))
@@ -121,6 +125,7 @@ async fn recovery_preserves_the_original_role_and_assignment(app: Application) -
         .with_cookies_from(&login)
         .await
         .assert_ok();
+
     app.get("/api/permissions")
         .with_cookies_from(&login)
         .await
@@ -141,7 +146,7 @@ async fn recovery_preserves_the_original_role_and_assignment(app: Application) -
         .with_cookies_from(&login)
         .await
         .assert_ok()
-        .assert_exact_json(json!([
+        .assert_json_path("data", json!([
             {"key":"original", "name":"Original", "permissions":["roles.grant", "users.invite", "users.list"], "grantable_roles":[]},
             {"key":"recovered", "name":"New editors", "permissions":["roles.manage"], "grantable_roles":[]}
         ]));

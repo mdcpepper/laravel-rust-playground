@@ -41,12 +41,16 @@ pub struct Permission(&'static str);
 
 impl Permission {
     /// Declares a permission using its database key.
-    pub const fn new(key: &'static str) -> Self {
+    pub const fn new(key: &'static str) -> (permission: Self)
+        ensures name(permission) == key@,
+    {
         Self(key)
     }
 
     /// Returns the key used in the database catalog.
-    pub const fn key(self) -> &'static str {
+    pub const fn key(self) -> (key: &'static str)
+        ensures key@ == name(self),
+    {
         self.0
     }
 }
@@ -65,7 +69,7 @@ pub enum PermissionRule {
 }
 
 /// String contents identify a permission across declarations and database snapshots.
-spec fn name(p: Permission) -> Seq<char> { p.0@ }
+pub closed spec fn name(p: Permission) -> Seq<char> { p.0@ }
 
 /// Permission names in snapshot order.
 spec fn key_names(keys: Seq<Permission>) -> Seq<Seq<char>> { keys.map_values(|p| name(p)) }
@@ -96,6 +100,7 @@ proof fn names_push(keys: Seq<Permission>, key: Permission)
     ensures names(keys.push(key)) == names(keys).insert(name(key)),
 {
     assert(key_names(keys.push(key)) =~= key_names(keys).push(name(key)));
+
     key_names(keys).lemma_push_to_set_commute(name(key));
 }
 
@@ -215,6 +220,7 @@ impl PermissionRule {
             out.is_some() ==> names(out.unwrap()@).subset_of(effective_names(grants@, scopes)),
     {
         restrict_to_scopes(&mut grants, scopes);
+
         self.supporting_keys(Some(&grants))
     }
 

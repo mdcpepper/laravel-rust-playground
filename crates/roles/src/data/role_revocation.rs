@@ -1,7 +1,8 @@
 //! The authorization policy for revoking an individual role assignment.
 
-use kernel::parse_ulid;
 use laravel::{routing::Params, str::Ulid};
+
+use kernel::parse_ulid;
 
 use crate::{ManageRoles, Policy, RoleKey, UserPermissions};
 

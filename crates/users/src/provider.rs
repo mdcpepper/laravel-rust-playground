@@ -74,6 +74,7 @@ impl<R: UsersRepository + Default, I: InvitationRepository + Default, T: AccessT
         app.instance(AuthenticateAccessTokenAction::<T>::default());
         app.instance(IssueAccessTokenAction::<T>::default());
         app.instance(RevokeAccessTokenAction::<T>::default());
+
         register_session_provider(app);
 
         app.migrations().add(migrations());

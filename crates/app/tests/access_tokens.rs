@@ -8,6 +8,7 @@ use laravel::{
     str::Ulid,
     testing::{TestResponse, prelude::*},
 };
+
 use roles::GrantRoles;
 use test_accounts::{Account, PASSWORD};
 use users::{
@@ -77,6 +78,7 @@ async fn cli_token_lists_users_without_a_session(app: Application) -> laravel::R
         .assert_forbidden();
 
     let login = owner.sign_in(&app).await?;
+
     app.delete(format!("{PERSONAL_TOKENS}/{id}"))
         .with_cookies_from(&login)
         .await
@@ -109,6 +111,13 @@ async fn tokens_are_scoped_and_independently_revocable(app: Application) -> lara
         .await
         .assert_status(403)
         .assert_header("X-CSRF-Error", "token-mismatch");
+
+    app.post(PERSONAL_TOKENS)
+        .with_cookies_from(&login)
+        .json(json!({"scopes":["users.list","unknown"]}))
+        .await
+        .assert_unprocessable()
+        .assert_invalid(&["scopes"]);
 
     for invalid in [json!({}), json!({"scopes":["unknown"]}), json!({"scopes":"users.list"})] {
         app.post(PERSONAL_TOKENS)
@@ -226,12 +235,14 @@ async fn token_management_rejects_missing_or_invalid_credentials(app: Applicatio
     let owner = Account::verified().create().await?;
     let login = owner.sign_in(&app).await?;
     let scopes = json!({ "scopes": ["users.list"] });
+
     let issued = app.post(PERSONAL_TOKENS).with_cookies_from(&login).json(&scopes).await;
     issued.assert_created();
 
     let path = format!("{PERSONAL_TOKENS}/{}", issued.json()["id"].as_str().unwrap());
 
     app.post(PERSONAL_TOKENS).json(&scopes).await.assert_unauthorized();
+
     app.delete(&path).await.assert_unauthorized();
 
     app.post(PERSONAL_TOKENS)
@@ -240,6 +251,7 @@ async fn token_management_rejects_missing_or_invalid_credentials(app: Applicatio
         .json(scopes)
         .await
         .assert_unauthorized();
+
     app.delete(&path)
         .with_cookies_from(&login)
         .token("invalid")
@@ -247,11 +259,46 @@ async fn token_management_rejects_missing_or_invalid_credentials(app: Applicatio
         .assert_unauthorized();
 
     app.assert_database_count("personal_access_tokens", 1).await;
+
     app.assert_database_has(
         "access_token_scopes",
         json!({ "token_id": issued.json()["id"], "permission": "users.list" }),
     )
     .await;
+
+    Ok(())
+}
+
+/// A stale stored scope fails authentication even when another scope grants access.
+#[laravel::test(app = common::create)]
+async fn an_undeclared_stored_scope_fails_the_entire_lookup(app: Application) -> laravel::Result<()> {
+    let owner = Account::verified().create().await?;
+
+    common::assign_role(&owner, "readers", &[ListUsers::PERMISSION]).await?;
+
+    let login = owner.sign_in(&app).await?;
+
+    let issued = app
+        .post(PERSONAL_TOKENS)
+        .with_cookies_from(&login)
+        .json(json!({"scopes":["users.list"]}))
+        .await;
+
+    issued.assert_created();
+
+    let token = issued.json();
+    let id = token["id"].as_str().unwrap();
+
+    db::table("permissions").insert(db::values! { key: "unknown" }).await?;
+
+    db::table("access_token_scopes")
+        .insert(db::values! { token_id: id, permission: "unknown" })
+        .await?;
+
+    app.get(route!(Users::index)?)
+        .token(token["token"].as_str().unwrap())
+        .await
+        .assert_internal_server_error();
 
     Ok(())
 }
@@ -277,10 +324,12 @@ async fn a_failed_scope_insert_leaves_no_token_or_scopes(app: Application) -> la
     response
         .assert_internal_server_error()
         .assert_json_missing_path("token");
+
     assert!(
         response.error().is_some_and(db::is_foreign_key_violation),
         "expected PostgreSQL to reject the missing permission"
     );
+
     assert_no_stored_tokens(&app).await;
 
     Ok(())
@@ -311,21 +360,25 @@ async fn assert_reader_token(issued: &TestResponse, owner: &Account) -> laravel:
     let body = issued.json();
     let id = body["id"].as_str().unwrap().parse::<Ulid>()?;
     let token = body["token"].as_str().unwrap();
+
     issued.assert_exact_json(json!({ "id": id, "token": token }));
 
     let user_id = owner.id;
+
     let digest_matches = db::query!(
         "SELECT digest = sha256(convert_to({token}, 'UTF8'))
          FROM personal_access_tokens WHERE id = {id} AND user_id = {user_id}"
     )
     .scalar::<bool>()
     .await?;
+
     assert_eq!(digest_matches, Some(true));
 
     let scopes = db::table("access_token_scopes")
         .filter(db::col("token_id").eq(id))
         .pluck::<String>("permission")
         .await?;
+
     assert_eq!(scopes, ["users.list"]);
 
     Ok((id, token.to_owned()))

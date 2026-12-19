@@ -215,6 +215,7 @@ mod tests {
                 assignment.created,
                 "the coordinators role still allows granting reviewers"
             );
+
             assert_eq!(assignment.user_id, target.id);
 
             grant.rollback().await

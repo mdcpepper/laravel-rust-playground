@@ -33,14 +33,15 @@ impl<R: RolesRepository> ResolvePermissionsAction<R> {
 mod tests {
     use laravel::{db, http::StatusCode, prelude::route, testing::prelude::*};
 
-    use super::ResolvePermissionsAction;
     use crate::{
         GrantRoles, ManageRoles,
         http::handlers::GrantableRoles,
         permit::Actor,
-        repository::{DatabaseRolesRepository, MockRolesRepository},
+        repository::{DatabaseRoleCatalog, DatabaseRolesRepository, MockRolesRepository},
         testing::{TestAccount, VIEW_REPORTS, allow_role_grants, mock_roles_app, roles_app},
     };
+
+    use super::ResolvePermissionsAction;
 
     /// A mocked request grant still requires a real grant in the protected transaction.
     #[laravel::test(app = mock_roles_app)]
@@ -63,6 +64,7 @@ mod tests {
             let mut tx = db::begin().await?;
 
             let denied = Some(StatusCode::FORBIDDEN);
+
             assert_eq!(permit.require_in(&mut tx).await.err().map(|e| e.status()), denied);
             assert_eq!(permit.lock_in(&mut tx).await.err().map(|e| e.status()), denied);
 
@@ -112,7 +114,8 @@ mod tests {
     #[laravel::test(app = roles_app)]
     async fn resolves_permissions_across_assigned_roles(app: Application) -> laravel::Result<()> {
         let account = TestAccount::persist().await?;
-        let grantable_roles = route!(GrantableRoles::index::<TestAccount, DatabaseRolesRepository>)?;
+        let grantable_roles =
+            route!(GrantableRoles::index::<TestAccount, DatabaseRolesRepository, DatabaseRoleCatalog>)?;
 
         let action = app.resolve::<ResolvePermissionsAction>().await;
         let stored_permissions = || db::transaction(async |tx| action.execute(tx, account.id).await);

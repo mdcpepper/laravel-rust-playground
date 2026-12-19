@@ -1,5 +1,7 @@
 //! JSON representations of user accounts, invitations and personal access tokens.
 
+use laravel::str::Ulid;
+
 mod user;
 
 pub(crate) use user::{CreatedAccount, CreatedInvitation, UserResource};
@@ -10,7 +12,7 @@ use crate::access_tokens::IssuedToken;
 #[derive(utoipa::ToSchema, serde::Serialize)]
 pub(crate) struct CreatedToken {
     /// Identifier the owner can use to revoke the credential.
-    id: laravel::str::Ulid,
+    id: Ulid,
 
     /// Plaintext bearer secret returned on creation.
     token: String,

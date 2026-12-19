@@ -20,6 +20,10 @@
 //! with `#[path]` cannot claim the exception. Library modules directly under the
 //! package's `database/migrations/` and `database/seeders/` may run setup queries.
 //!
+//! Production queries must originate in `kernel::query_file!`, including in seeders.
+//! Migrations may use file-backed SQL and schema builders. Test-support packages
+//! under `tests/` retain the location checks but can build fixture queries directly.
+//!
 //! Repository functions and methods with declared visibility beyond the repository
 //! must execute queries internally and return domain data. The pass checks for
 //! Laravel's `Builder` and `Query` and SQLx's `RawSql`, `Query`, `Map`, `QueryAs`
@@ -31,7 +35,7 @@
 //! those generated calls and checks application references to the methods,
 //! including references from another workspace member.
 //!
-//! Keep exceptions in `trusted`. Document the proof consumed by each new storage
+//! Keep exceptions in `query_policy`. Document the proof consumed by each new storage
 //! boundary and include a fixture that fails in adjacent code. Review what a permit
 //! authorizes separately. This lint cannot trace a pointer after its identity has
 //! been erased or inspect arbitrary wrappers for hidden queries. Review transaction
@@ -59,10 +63,10 @@ use rustc_structures::CrateType;
 use std::path::{Path, PathBuf};
 
 dylint_linting::declare_late_lint! {
-    /// Database calls and function references outside storage, or exposed repository queries.
+    /// Database access outside storage, unchecked queries or exposed repository queries.
     pub PROTECTED_DATA_ACCESS,
     Deny,
-    "database access outside reviewed persistence modules or a repository returning an executable query"
+    "database access outside reviewed persistence modules, queries bypassing kernel::query_file! or an exposed executable query"
 }
 
 impl<'tcx> LateLintPass<'tcx> for ProtectedDataAccess {
@@ -78,18 +82,24 @@ impl<'tcx> LateLintPass<'tcx> for ProtectedDataAccess {
         if matches!(kind, FnKind::Closure) {
             return;
         }
+
         let tcx = cx.tcx;
+
         let output = tcx.fn_sig(id).instantiate_identity().skip_binder().output();
         let output = tcx.get_impl_future_output_ty(output).unwrap_or(output);
+
         let Some(query) = returned_query(tcx, output) else {
             return;
         };
+
         let Some(file) = library_file(tcx, span.source_callsite()) else {
             return;
         };
+
         if !repository(&path(tcx, tcx.parent_module_from_def_id(id).to_def_id()), &file) {
             return;
         }
+
         if let ty::Visibility::Restricted(scope) = tcx.visibility(id)
             && repository(&path(tcx, scope.to_def_id()), &file)
         {
@@ -97,10 +107,13 @@ impl<'tcx> LateLintPass<'tcx> for ProtectedDataAccess {
         }
 
         let name = tcx.item_name(id.to_def_id());
+
         if name.as_str() == "query" && generated_by_model(tcx, tcx.def_span(id)) {
             return;
         }
+
         let ty = tcx.item_name(query);
+
         cx.emit_span_lint(
             PROTECTED_DATA_ACCESS,
             decl.output.span().source_callsite(),
@@ -115,32 +128,49 @@ impl<'tcx> LateLintPass<'tcx> for ProtectedDataAccess {
         let Some((access, span)) = access(cx, expr) else {
             return;
         };
+
         // The model macro implements its own methods using other generated methods.
         if generated_by_model(cx.tcx, span) {
             return;
         }
+
         let span = span.source_callsite();
 
-        if trusted(cx.tcx, expr, span, &access) {
-            return;
-        }
         if matches!(access, Access::Execution(_)) && receiver_has_storage_access(cx, expr) {
             return;
         }
 
-        let label = match access {
-            Access::KernelQuery => "kernel::query_file!",
-            Access::Direct(ref label) | Access::Execution(ref label) => label,
+        let policy = query_policy(cx.tcx, expr, span, &access);
+        let label = access.label();
+
+        let (message, help) = match policy {
+            QueryPolicy::Forbidden => (
+                format!("direct data access via {label}"),
+                "pass the permit and transaction to ListUsersAction for the approved page \
+                 or GrantRoleAction for assignments",
+            ),
+            _ if test_package() => return,
+            QueryPolicy::Checked if !matches!(access, Access::KernelQuery(_)) => (
+                format!("{label} bypasses kernel::query_file!"),
+                "use kernel::query_file! on the PostgreSQL transaction so SQLx checks the query",
+            ),
+            _ if file_backed(cx, expr, &access) => return,
+            QueryPolicy::Migration => (
+                format!("{label} requires a .sql file"),
+                r#"pass include_str!("path.sql") directly to the migration query"#,
+            ),
+            QueryPolicy::Checked => (
+                format!("{label} requires a .sql file"),
+                "pass a literal .sql path to kernel::query_file!",
+            ),
         };
+
         cx.emit_span_lint(
             PROTECTED_DATA_ACCESS,
             span,
             DiagDecorator(|diag| {
-                diag.primary_message(format!("direct data access via {label}"));
-                diag.help(
-                    "pass the permit and transaction to ListUsersAction for the approved page \
-                     or GrantRoleAction for assignments",
-                );
+                diag.primary_message(message);
+                diag.help(help);
             }),
         );
     }
@@ -149,11 +179,124 @@ impl<'tcx> LateLintPass<'tcx> for ProtectedDataAccess {
 /// Only a checked kernel invocation can use the invitation writer exception.
 enum Access {
     /// The same statement is checked by SQLx and executed on the Laravel transaction.
-    KernelQuery,
+    KernelQuery(Span),
+
+    /// SQLx file macros take a path after an optional record type.
+    FileQuery(String, Span, Prefix),
+
+    /// Laravel generates the DDL for a migration schema builder.
+    Schema(String),
+
+    /// Connection configuration can specify startup SQL without opening a connection.
+    Initialize,
+
+    /// The SQL argument follows the receiver on methods and comes first on free functions.
+    Sql(String, usize),
+
     /// A query can be executed without its constructor appearing in this body.
     Execution(String),
+
     /// Any other entry point, with its canonical operation name for diagnostics.
     Direct(String),
+}
+
+impl Access {
+    /// Canonical operation name, even for aliases and re-exports.
+    fn label(&self) -> &str {
+        match self {
+            Self::KernelQuery(_) => "kernel::query_file!",
+            Self::Initialize => "ConnectionConfig::initialize",
+            Self::Schema(label)
+            | Self::FileQuery(label, ..)
+            | Self::Sql(label, _)
+            | Self::Direct(label)
+            | Self::Execution(label) => label,
+        }
+    }
+}
+
+/// Workspace test-support libraries compile without cfg(test). Their location checks still apply.
+fn test_package() -> bool {
+    let lint = Path::new(env!("CARGO_MANIFEST_DIR"));
+
+    let Some(root) = lint.ancestors().nth(2) else {
+        return false;
+    };
+
+    std::env::var_os("CARGO_MANIFEST_DIR").is_some_and(|dir| Path::new(&dir).starts_with(root.join("tests")))
+}
+
+/// Check the SQL source at construction. Never infer safety from the contents of a string.
+fn file_backed(cx: &LateContext<'_>, expr: &Expr<'_>, access: &Access) -> bool {
+    match access {
+        Access::Execution(_) | Access::Schema(_) => true,
+        Access::KernelQuery(span) => sql_path(cx, *span, Prefix::Transaction),
+        Access::FileQuery(_, span, prefix) => sql_path(cx, *span, *prefix),
+        Access::Direct(_) => false,
+        Access::Initialize => includes_sql(cx, expr, 1),
+        Access::Sql(_, index) => includes_sql(cx, expr, *index),
+    }
+}
+
+/// A method call has an implicit receiver. In a fully qualified call it occupies slot zero.
+fn includes_sql(cx: &LateContext<'_>, expr: &Expr<'_>, index: usize) -> bool {
+    let arg = if let ExprKind::MethodCall(_, _, args, _) = expr.kind {
+        args.first()
+    } else if let Node::Expr(parent) = cx.tcx.parent_hir_node(expr.hir_id)
+        && let ExprKind::Call(callee, args) = parent.kind
+        && callee.hir_id == expr.hir_id
+    {
+        args.get(index)
+    } else {
+        None
+    };
+
+    arg.is_some_and(|arg| {
+        arg.span.macro_backtrace().any(|expansion| {
+            expansion.macro_def_id.is_some_and(|id| {
+                cx.tcx.item_name(id).as_str() == "include_str" && cx.tcx.crate_name(id.krate).as_str() == "core"
+            }) && sql_path(cx, expansion.call_site, Prefix::None)
+        })
+    })
+}
+
+/// Arguments preceding the path in each supported file macro.
+#[derive(Clone, Copy)]
+enum Prefix {
+    None,
+    Transaction,
+    Record,
+}
+
+/// Expansion replaces the path with SQL text. Read the original invocation to check its extension.
+fn sql_path(cx: &LateContext<'_>, span: Span, prefix: Prefix) -> bool {
+    let Ok(source) = cx.sess().source_map().span_to_snippet(span) else {
+        return false;
+    };
+
+    let Ok(call) = syn::parse_str::<syn::Macro>(&source) else {
+        return false;
+    };
+
+    call.parse_body_with(|args: syn::parse::ParseStream<'_>| {
+        match prefix {
+            Prefix::None => {}
+            Prefix::Transaction => {
+                args.parse::<syn::Expr>()?;
+                args.parse::<syn::Token![,]>()?;
+            }
+            Prefix::Record => {
+                args.parse::<syn::Type>()?;
+                args.parse::<syn::Token![,]>()?;
+            }
+        }
+
+        let path = args.parse::<syn::LitStr>()?;
+        args.parse::<proc_macro2::TokenStream>()?;
+
+        Ok(path.value().ends_with(".sql"))
+    })
+    .unwrap_or(false)
 }
 
 /// Resolve the method or function path once, before coercion to a pointer or callback.
@@ -171,6 +314,7 @@ fn access<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) -> Option<(Acces
         ),
         _ => return None,
     };
+
     Some((storage_macro(cx.tcx, span).or_else(|| operation(cx.tcx, id))?, span))
 }
 
@@ -187,10 +331,12 @@ fn receiver_has_storage_access<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'t
     } else {
         return false;
     };
+
     loop {
         if storage_macro(cx.tcx, query.span).is_some() {
             return true;
         }
+
         match query.kind {
             ExprKind::Call(callee, _) => return access(cx, callee).is_some(),
             ExprKind::MethodCall(_, receiver, ..) if access(cx, query).is_none() => query = receiver,
@@ -209,39 +355,57 @@ fn path(tcx: TyCtxt<'_>, id: DefId) -> String {
     )
 }
 
-/// Repositories persist data under their actions' permission checks.
-/// The invitation writer may run checked queries when it locks and activates the
-/// pending account in the transaction holding its approved grants.
-fn trusted(tcx: TyCtxt<'_>, expr: &Expr<'_>, span: Span, access: &Access) -> bool {
+/// The source location determines which query constructors are permitted.
+enum QueryPolicy {
+    /// Application code delegates database work to storage.
+    Forbidden,
+
+    /// Runtime queries must use the SQLx-checked kernel macro.
+    Checked,
+
+    /// Migrations run before the target schema exists.
+    Migration,
+}
+
+/// The invitation writer locks and activates the pending account in the transaction
+/// holding its approved grants. Only its two checked operations have this exception.
+fn query_policy(tcx: TyCtxt<'_>, expr: &Expr<'_>, span: Span, access: &Access) -> QueryPolicy {
     let Some(file) = library_file(tcx, span) else {
-        return false;
+        return QueryPolicy::Forbidden;
     };
-    // Laravel loads package migrations and development seeders into the library.
-    if ["database/migrations", "database/seeders"]
-        .iter()
-        .any(|dir| file.parent() == Some(Path::new(dir)))
-    {
-        return true;
+
+    if file.parent() == Some(Path::new("database/migrations")) {
+        return QueryPolicy::Migration;
     }
 
     let name = path(tcx, tcx.parent_module(expr.hir_id).to_def_id());
-    if repository(&name, &file) {
-        return true;
+
+    if repository(&name, &file)
+        || file.parent() == Some(Path::new("database/seeders"))
+        || matches!(access, Access::Initialize)
+    {
+        return QueryPolicy::Checked;
     }
 
     let owner = expr.hir_id.owner.def_id.to_def_id();
 
-    name == "users::invitations::acceptance"
+    if name == "users::invitations::acceptance"
         && file == Path::new("src/invitations/acceptance.rs")
-        && matches!(access, Access::KernelQuery)
+        && matches!(access, Access::KernelQuery(_))
         && inherent_owner(tcx, owner)
             .is_some_and(|ty| path(tcx, ty) == "users::invitations::acceptance::InvitationAcceptance")
         && matches!(tcx.item_name(owner).as_str(), "prepare" | "activate")
+    {
+        return QueryPolicy::Checked;
+    }
+
+    QueryPolicy::Forbidden
 }
 
 /// Match both the repository's module tree and its source directory.
 fn repository(name: &str, file: &Path) -> bool {
     let mut segments = name.split("::");
+
     match (segments.next(), segments.next()) {
         (Some("roles"), Some("repository")) => {
             segments.next() == Some("postgres") && file.starts_with("src/repository/postgres")
@@ -260,6 +424,7 @@ fn library_file(tcx: TyCtxt<'_>, span: Span) -> Option<PathBuf> {
 
     let file = tcx.sess.source_map().span_to_filename(span).into_local_path()?;
     let manifest = std::env::var_os("CARGO_MANIFEST_DIR")?;
+
     Some(file.canonicalize().ok()?.strip_prefix(manifest).ok()?.to_owned())
 }
 
@@ -271,9 +436,18 @@ fn storage_macro(tcx: TyCtxt<'_>, span: Span) -> Option<Access> {
             let name = tcx.item_name(id);
 
             let label = match (tcx.crate_name(id.krate).as_str(), name.as_str()) {
-                ("kernel", "query_file") => return Some(Access::KernelQuery),
+                ("kernel", "query_file") => return Some(Access::KernelQuery(expansion.call_site)),
                 ("laravel_rust_database_macros", "query" | "raw") => "laravel::db",
                 ("laravel_rust_model_macros", "create" | "update" | "save") => "laravel::model",
+                ("sqlx", n) if n.starts_with("query_file") => {
+                    let prefix = if n.starts_with("query_file_as") {
+                        Prefix::Record
+                    } else {
+                        Prefix::None
+                    };
+
+                    return Some(Access::FileQuery(format!("sqlx::{name}!"), expansion.call_site, prefix));
+                }
                 ("sqlx", "query") => "sqlx",
                 ("sqlx", n) if n.starts_with("query_") => "sqlx",
                 _ => return None,
@@ -295,18 +469,33 @@ fn operation(tcx: TyCtxt<'_>, id: DefId) -> Option<Access> {
     let name = tcx.item_name(id);
 
     let label = match (path(tcx, owner).as_str(), name.as_str()) {
+        ("laravel::config::database::ConnectionConfig", "initialize") => return Some(Access::Initialize),
+        ("laravel::db::connection::Connection" | "laravel::db::transaction::Transaction", "query") => {
+            return Some(Access::Sql(format!("{}::{name}", tcx.item_name(owner)), 1));
+        }
+        ("laravel::db::connection::Connection" | "laravel::db::transaction::Transaction", "schema") => {
+            return Some(Access::Schema(format!("{}::{name}", tcx.item_name(owner))));
+        }
+        ("laravel::db::builder::Builder", "new") => "Builder",
         ("laravel::db::builder", "table") => "laravel::db",
-        ("laravel::db::connection::Connection", "table" | "query") => "Connection",
-        ("laravel::db::transaction::Transaction", "query" | "table") => "Transaction",
+        ("laravel::db::connection::Connection", "table") => "Connection",
+        ("laravel::db::transaction::Transaction", "table") => "Transaction",
         ("sqlx_core::query" | "sqlx_core::query_as" | "sqlx_core::query_scalar", _)
             if name.as_str().starts_with("query") =>
         {
-            "sqlx"
+            return Some(Access::Sql(format!("sqlx::{name}"), 0));
         }
-        ("sqlx_core::raw_sql", "raw_sql") => "sqlx",
+        ("sqlx_core::raw_sql", "raw_sql") => return Some(Access::Sql("sqlx::raw_sql".into(), 0)),
         ("sqlx_core::statement::Statement", method) if method.starts_with("query") => "Statement",
-        ("sqlx_core::query_builder::QueryBuilder", "new" | "with_arguments") => "QueryBuilder",
-        ("sqlx_core::executor::Executor", method) if sqlx_execution(method) => "Executor",
+        (
+            "sqlx_core::query_builder::QueryBuilder",
+            "new" | "with_arguments" | "push" | "build" | "build_query_as" | "build_query_scalar",
+        ) => "QueryBuilder",
+        ("sqlx_core::executor::Executor", method)
+            if sqlx_execution(method) || matches!(method, "prepare" | "prepare_with" | "describe") =>
+        {
+            return Some(Access::Sql(format!("Executor::{name}"), 1));
+        }
         (owner_path, method)
             if (sqlx_query(owner_path) && sqlx_execution(method))
                 || (laravel_query(owner_path) && laravel_execution(tcx, id, method)) =>
@@ -331,6 +520,7 @@ fn laravel_query(owner: &str) -> bool {
 /// named awaitable for pagination and model writes. Builder refinements return builders.
 fn laravel_execution(tcx: TyCtxt<'_>, id: DefId, method: &str) -> bool {
     let output = tcx.fn_sig(id).instantiate_identity().skip_binder().output();
+
     tcx.get_impl_future_output_ty(output).is_some()
         || output.ty_adt_def().is_some_and(|def| def.is_pin())
         || matches!(
@@ -371,11 +561,15 @@ fn returned_query<'tcx>(tcx: TyCtxt<'tcx>, output: Ty<'tcx>) -> Option<DefId> {
     let ty::Adt(def, args) = *output.kind() else {
         return None;
     };
+
     let id = def.did();
+
     if tcx.is_diagnostic_item(sym::Option, id) || tcx.is_diagnostic_item(sym::Result, id) {
         return args.types().find_map(|ty| returned_query(tcx, ty));
     }
+
     let owner = path(tcx, id);
+
     (laravel_query(&owner) || sqlx_query(&owner)).then_some(id)
 }
 

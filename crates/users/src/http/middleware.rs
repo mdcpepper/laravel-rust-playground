@@ -74,6 +74,7 @@ impl Middleware for GuestAttemptLimit {
                 }
             }
         }
+
         Err(laravel::abort(429).with_header(header::RETRY_AFTER, retry_after.to_string()))
     }
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.key, r.name,\n       to_jsonb(ARRAY(SELECT permission::text FROM role_permissions\n             WHERE role = r.key ORDER BY permission COLLATE \"C\")) AS \"permissions!\",\n       to_jsonb(ARRAY(SELECT target::text FROM active_role_grant_rules\n             WHERE source = r.key ORDER BY target COLLATE \"C\")) AS \"grantable_roles!\"\nFROM roles r\nWHERE r.key IN (SELECT target FROM role_grant_paths WHERE user_id = $1::text)\nORDER BY r.key COLLATE \"C\"\n",
+  "query": "SELECT r.key, r.name,\n       to_jsonb(ARRAY(SELECT permission::text FROM role_permissions\n             WHERE role = r.key ORDER BY permission COLLATE \"C\")) AS \"permissions!\",\n       to_jsonb(ARRAY(SELECT target::text FROM role_grant_rules\n             WHERE source = r.key ORDER BY target COLLATE \"C\")) AS \"grantable_roles!\"\nFROM roles r\nWHERE $1::text IS NULL OR r.key = $1\nORDER BY r.key COLLATE \"C\"\nLIMIT $2 OFFSET $3\n",
   "describe": {
     "columns": [
       {
@@ -40,7 +40,9 @@
     ],
     "parameters": {
       "Left": [
-        "Text"
+        "Text",
+        "Int8",
+        "Int8"
       ]
     },
     "nullable": [
@@ -50,5 +52,5 @@
       null
     ]
   },
-  "hash": "30cb44f49d71ecd926b0bc0e7154eefb6644e7fa3e16e5536ac0fcd3d560788e"
+  "hash": "70648e8380c8c69c1fc9b410dfa9a53ae77181309ef0e7873615192750749176"
 }

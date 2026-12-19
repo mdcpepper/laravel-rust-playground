@@ -6,6 +6,7 @@ use laravel::{
     Application,
     foundation::{ApplicationBuilder, ServiceProvider},
 };
+
 pub use repository::{TestAccount, allow_role_grants, seed_roles};
 
 laravel::db::migrations!(fn migrations = "database/migrations");

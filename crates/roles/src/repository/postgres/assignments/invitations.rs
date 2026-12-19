@@ -1,14 +1,15 @@
 //! Approving the role powers offered to an invitee and applying them during activation.
 
-use kernel::database::postgres_transaction;
 use std::collections::{BTreeMap, BTreeSet};
 
-use laravel::db::Json;
+use laravel::{
+    db::{Json, Transaction},
+    str::Ulid,
+    validation,
+};
 use serde::{Deserialize, Serialize};
 
-use laravel::{db::Transaction, str::Ulid, validation};
-
-use kernel::parse_ulid;
+use kernel::{database::postgres_transaction, parse_ulid};
 
 use crate::{
     And, GrantRoles, Permission, PermissionKey, Permit, Policy, RoleKey,
@@ -245,6 +246,7 @@ impl<'tx, 'conn> InvitationGrantPermit<'tx, 'conn> {
     /// Returns a storage or decoding error. Missing or no longer approved invitations yield `None`.
     pub async fn lock(tx: &'tx mut Transaction<'conn>, digest: &[u8]) -> laravel::Result<Option<Self>> {
         let tx = postgres_transaction(tx)?;
+
         let row = kernel::query_file!(
             tx,
             "database/queries/activating_invitation.sql",
@@ -311,9 +313,8 @@ impl<'tx, 'conn> LockedRolePolicy<'tx, 'conn> {
     /// Propagates a PostgreSQL lock failure.
     pub async fn lock(tx: &'tx mut Transaction<'conn>) -> laravel::Result<Self> {
         let tx = postgres_transaction(tx)?;
-        tx.query("LOCK TABLE role_permissions, role_grant_rules IN SHARE MODE")
-            .statement()
-            .await?;
+
+        kernel::query_file!(tx, "database/queries/lock_role_policy.sql").await?;
 
         Ok(Self { tx })
     }

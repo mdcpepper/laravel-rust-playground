@@ -10,9 +10,11 @@ use sqlx::{ConnectOptions, postgres::PgConnectOptions};
 /// Returns an error if the connection has no URL or the leased database name cannot be read.
 pub async fn database_url() -> laravel::Result<String> {
     let connection = db::default_connection()?;
+
     let Source::Url(url) = &connection.configuration().source else {
         return Err(laravel::Error::msg("Expected a URL for the PostgreSQL test database"));
     };
+
     let name = db::query!("SELECT current_database()")
         .scalar::<String>()
         .await?

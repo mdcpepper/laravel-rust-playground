@@ -1,10 +1,12 @@
 //! Account eligibility and role assignments for direct grants, invitations and operator bootstrap.
 
-use kernel::database::postgres_transaction;
 use laravel::{db::Transaction, str::Ulid};
 
-use super::definitions;
+use kernel::database::postgres_transaction;
+
 use crate::{ManageRoles, RoleKey, actions::BootstrapRoleRequest, data::RoleDefinition};
+
+use super::definitions;
 
 pub(super) mod grants;
 pub(crate) mod invitations;

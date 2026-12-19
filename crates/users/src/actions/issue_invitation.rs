@@ -1,11 +1,13 @@
 //! Issuing a pending invitation for an account and its optional role assignments.
 
+use std::{collections::BTreeSet, future};
+
 use laravel::{db::Transaction, str::Ulid};
+
 use roles::{
     And, GrantRoles, InvitationPermission, InvitationRoles, Permission, PermissionKey, Permit, Policy, RoleKey,
     UserPermissions,
 };
-use std::{collections::BTreeSet, future};
 
 use crate::{
     UserData, UserEmail, UserName,
@@ -35,6 +37,7 @@ impl<R: UsersRepository, I: InvitationRepository> IssueInvitationAction<R, I> {
     /// # use users::{InviteUsers, IssueInvitationAction, User, UserData, UserEmail, UserName};
     /// # async fn invite(inviter: Authorized<User, InviteUsers>, issue: &IssueInvitationAction, tx: &mut laravel::db::Transaction<'_>, name: UserName, email: UserEmail) -> laravel::Result<UserData> {
     /// let (user, _) = issue.execute(inviter.permit(), tx, Ok((name, email))).await?;
+    ///
     /// Ok(user)
     /// # }
     /// ```
@@ -50,6 +53,7 @@ impl<R: UsersRepository, I: InvitationRepository> IssueInvitationAction<R, I> {
     ///     type Requires = InviteUsers;
     ///     type Input = ();
     ///     type Target = Ulid;
+    ///
     ///     async fn authorize_target(actor: &UserPermissions, (): ()) -> laravel::Result<Ulid> {
     ///         Ok(actor.id())
     ///     }

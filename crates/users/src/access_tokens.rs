@@ -120,6 +120,7 @@ mod tests {
         type Scopes = &'static [String];
 
         let _: fn(&'static Repository, Tx, Ulid, TokenOwner, Digest, Scopes) -> _ = Repository::create;
+
         assert_rejects_call!(Repository::create, &'static Repository, Tx, Ulid, Ulid, Digest, Scopes);
     }
 
@@ -127,6 +128,7 @@ mod tests {
     #[test]
     fn token_revocation_requires_a_session_owner() {
         let _: fn(&'static Repository, Tx, SessionTokenOwner, Ulid) -> _ = Repository::revoke;
+
         assert_rejects_call!(Repository::revoke, &'static Repository, Tx, Ulid, Ulid);
         assert_rejects_call!(Repository::revoke, &'static Repository, Tx, TokenOwner, Ulid);
     }

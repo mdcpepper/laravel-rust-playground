@@ -155,11 +155,12 @@ mod tests {
 
     use laravel::{db, testing::prelude::*};
 
-    use super::lock;
     use crate::{
         GrantRoles, ManageRoles,
         testing::{management_account, roles_app},
     };
+
+    use super::lock;
 
     /// An unrelated grant must not keep the retry loop alive after a missed lock.
     #[laravel::test(app = roles_app)]

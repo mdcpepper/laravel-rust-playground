@@ -2,10 +2,12 @@
 
 pub mod common;
 
-use common::{assign_role, inviter, session_app};
 use laravel::testing::prelude::*;
+
 use roles::ManageRoles;
 use test_accounts::Account;
+
+use common::{assign_role, inviter, session_app};
 
 /// The session retains `roles.manage` until the account revokes its last supporting assignment.
 #[laravel::test(app = session_app)]

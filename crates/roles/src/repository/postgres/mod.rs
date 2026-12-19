@@ -9,8 +9,9 @@
     expect(clippy::unused_async_trait_impl, reason = "Mockall generates ready futures")
 )]
 
-use kernel::database::postgres_transaction;
 use laravel::{db::Transaction, str::Ulid};
+
+use kernel::database::postgres_transaction;
 
 pub(crate) mod assignments;
 mod definitions;
@@ -21,15 +22,36 @@ pub(crate) use definitions::LockedRoleEdit;
 
 use crate::{
     ManageRoles, Permission, ReadPermit, RoleGrantData, RoleKey, WritePermit,
-    actions::{BootstrapRoleRequest, ListGrantableRoles},
-    data::{RoleChanges, RoleDefinition},
+    actions::{BootstrapRoleRequest, ListGrantableRoles, ListRoles},
+    data::{RoleChanges, RoleDefinition, RolesPage},
 };
 
-use super::RolesRepository;
+use super::{RoleCatalogRepository, RolesRepository};
 
 /// Stores role policy and grants in PostgreSQL.
 #[derive(Debug, Default)]
 pub struct DatabaseRolesRepository;
+
+/// Streams the role catalog from PostgreSQL.
+#[derive(Debug, Default)]
+pub struct DatabaseRoleCatalog;
+
+impl RoleCatalogRepository for DatabaseRoleCatalog {
+    async fn definitions<'tx>(&self, read: ReadPermit<'tx, '_, '_, ListRoles>) -> laravel::Result<RolesPage<'tx>> {
+        let (tx, page) = read.into_parts()?;
+
+        definitions::list(postgres_transaction(tx)?, *page).await
+    }
+
+    async fn grantable_roles<'tx>(
+        &self,
+        read: ReadPermit<'tx, '_, '_, ListGrantableRoles>,
+    ) -> laravel::Result<RolesPage<'tx>> {
+        let (tx, target) = read.into_parts()?;
+
+        definitions::grantable(postgres_transaction(tx)?, target).await
+    }
+}
 
 #[expect(
     clippy::elidable_lifetime_names,
@@ -43,32 +65,6 @@ impl RolesRepository for DatabaseRolesRepository {
         request: BootstrapRoleRequest,
     ) -> laravel::Result<RoleKey> {
         assignments::bootstrap_management(tx, request).await
-    }
-
-    async fn definitions<'tx, 'conn, 'request>(
-        &self,
-        read: ReadPermit<'tx, 'conn, 'request, ManageRoles>,
-    ) -> laravel::Result<Vec<RoleDefinition>> {
-        let (tx, _) = read.into_parts()?;
-
-        definitions::list(postgres_transaction(tx)?).await
-    }
-
-    async fn grantable_roles<'tx, 'conn, 'request>(
-        &self,
-        read: ReadPermit<'tx, 'conn, 'request, ListGrantableRoles>,
-    ) -> laravel::Result<Vec<RoleDefinition>> {
-        let (tx, actor) = read.into_parts()?;
-
-        kernel::query_file!(
-            postgres_transaction(tx)?,
-            "database/queries/grantable_roles.sql",
-            actor.to_string();
-            select_as RoleDefinition {
-                key, name, permissions, grantable_roles,
-            }
-        )
-        .await
     }
 
     async fn create<'tx, 'conn, 'request>(

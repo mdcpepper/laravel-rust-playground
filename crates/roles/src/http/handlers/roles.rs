@@ -2,15 +2,23 @@
 
 use std::marker::PhantomData;
 
-use laravel::{auth::Authenticatable, db, prelude::*, str::Ulid};
+use laravel::{
+    auth::Authenticatable,
+    db,
+    pagination::{self, Paginator},
+    prelude::*,
+    str::Ulid,
+};
+
+use kernel::pagination::PageSchema;
 
 use crate::{
     EditRole, ManageRoles, RoleKey,
-    actions::{CreateRoleAction, EditRoleAction, ListRolesAction},
+    actions::{CreateRoleAction, EditRoleAction, ListRoles, ListRolesAction},
     data::{RoleChanges, RoleDefinition},
     http::resources::RoleResource,
     permit::{Actor, AuthorizedUser},
-    repository::RolesRepository,
+    repository::{RoleCatalogRepository, RolesRepository},
 };
 
 /// JSON endpoints for managing runtime roles.
@@ -27,7 +35,10 @@ pub(crate) struct Roles<U, R>(PhantomData<(U, R)>);
 impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, R> {
     /// List role definitions.
     ///
-    /// `GET /api/roles` returns `200` with an array of role definitions sorted by key.
+    /// `GET /api/roles` returns `200` with up to 15 role definitions in `data`, sorted
+    /// by key. Use `?page=2` or follow `next_page_url` to read the next page.
+    /// Missing, invalid and zero page numbers select page 1. Page numbers are capped
+    /// at 4,294,967,295. A page past the end keeps the catalog total and has empty `data`.
     ///
     /// Requires `roles.manage` on the account and, for bearer requests, in the token's scopes.
     /// Each definition contains `key`, `name`, and the sorted sets `permissions` and `grantable_roles`.
@@ -36,24 +47,30 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, R> {
     /// # Errors
     ///
     /// Returns `401` for missing or invalid credentials and `403` for a missing grant or scope.
-    /// Storage and permission decoding errors propagate.
+    /// A storage or decoding error fails the entire response.
     #[utoipa::path(
         get, path = "/api/roles", tag = "Roles",
         operation_id = "listRoles",
+        params(("page" = Option<u64>, Query, description = "One-based page number (default 1)")),
         security(("session" = []), ("bearer" = [])),
         responses(
-            (status = 200, description = "OK", body = Vec<RoleResource>),
+            (status = 200, description = "OK", body = PageSchema<RoleResource>),
             (status = 401, description = "Authentication required"),
             (status = 403, description = "Insufficient permission"),
         )
     )]
-    pub(crate) async fn index(
-        actor: AuthorizedUser<U, ManageRoles, R>,
-        action: Inject<ListRolesAction<R>>,
-    ) -> laravel::Result<Json<Vec<RoleResource>>> {
-        let roles = db::transaction(async |tx| action.execute(actor.permit(), tx).await).await?;
+    pub(crate) async fn index<C: RoleCatalogRepository>(
+        actor: Actor<U, R>,
+        action: Inject<ListRolesAction<C>>,
+    ) -> laravel::Result<Json<Paginator<RoleResource>>> {
+        let permit = actor.permit::<ListRoles>(pagination::current_page()).await?;
 
-        Ok(Json(roles.into_iter().map(RoleResource::from).collect()))
+        db::transaction(async |tx| {
+            let page = action.execute(&permit, tx).await?;
+
+            page.into_json(RoleResource::from).await
+        })
+        .await
     }
 
     /// Create a role.

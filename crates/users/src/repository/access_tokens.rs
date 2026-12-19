@@ -1,9 +1,8 @@
 //! PostgreSQL storage for independently revocable account credentials.
 
-use kernel::database::postgres_transaction;
 use laravel::{db::Transaction, str::Ulid};
 
-use kernel::parse_ulid;
+use kernel::{database::postgres_transaction, parse_ulid};
 
 use crate::{
     User,
@@ -99,6 +98,7 @@ impl AccessTokenRepository for DatabaseAccessTokenRepository {
         let owner = parse_ulid(&row.owner).map_err(laravel::Error::msg)?;
 
         let scopes = row.scopes.0;
+
         Ok(find_active_user_in(tx, owner).await?.map(|user| (user, scopes)))
     }
 

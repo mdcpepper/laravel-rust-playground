@@ -50,6 +50,7 @@ def matches(error, code, symbol, package):
 def compile_sibling(package, probes, probe):
     """Pass flags only to the selected library, keeping dependencies and features identical."""
     values = ", ".join(f'"{name}"' for name in ["control", *probes])
+
     result = subprocess.run(
         [
             "cargo", "rustc", "--locked", "-p", package, "--lib",
@@ -62,9 +63,11 @@ def compile_sibling(package, probes, probe):
         capture_output=True,
         text=True,
     )
+
     if result.returncode == 0:
         if probe == "control":
             return
+
         sys.exit(f"A sibling in {package} compiled the forbidden {probe} operation.")
 
     errors = [
@@ -72,11 +75,13 @@ def compile_sibling(package, probes, probe):
         for event in map(json.loads, result.stdout.splitlines())
         if event["reason"] == "compiler-message" and event["message"]["level"] == "error"
     ]
+
     if probe in probes and len(errors) == 1 and matches(errors[0], *probes[probe], package):
         return
 
     for error in errors:
         print(error["rendered"], file=sys.stderr)
+
     sys.exit(f"{result.stderr}Privacy check failed for {package}/{probe}, expected {probes.get(probe, 'success')}")
 
 

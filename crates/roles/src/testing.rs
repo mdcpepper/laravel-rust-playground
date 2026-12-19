@@ -15,7 +15,7 @@ use crate::{
     http::handlers::Roles,
     permit::{AuthorizedUser, testing::other_accounts_snapshot},
     provider::Provider,
-    repository::{DatabaseRolesRepository, MockRolesRepository},
+    repository::{DatabaseRolesRepository, MockRoleCatalogRepository, MockRolesRepository},
 };
 
 /// Permission contributed by this test host.
@@ -45,11 +45,11 @@ pub(crate) async fn management_account() -> laravel::Result<TestAccount> {
     Ok(account)
 }
 
-/// Registers the mock repository for role grant and authorization tests.
+/// Registers mock repositories for role catalog, grant and authorization tests.
 pub(crate) fn mock_roles_app() -> Application {
     type Check = AuthorizedUser<TestAccount, GrantRoles, MockRolesRepository>;
 
-    let provider = Provider::<MockRolesRepository>::for_user::<TestAccount>();
+    let provider = Provider::<MockRolesRepository, MockRoleCatalogRepository>::for_user::<TestAccount>();
 
     test_roles::package_app(env!("CARGO_MANIFEST_DIR"), provider)
         .with_config(|config, _| VIEW_REPORTS.register(config))
@@ -115,6 +115,7 @@ pub(crate) fn configure() -> ApplicationBuilder {
                 "/unverified-actor",
                 async |_: Authenticated<TestAccount>, actor: ActingUser<TestAccount>| http::Json(actor.user().id),
             );
+
             route.post(
                 "/unverified-roles",
                 async |_: Authenticated<TestAccount>,
@@ -124,10 +125,12 @@ pub(crate) fn configure() -> ApplicationBuilder {
                     Roles::<TestAccount, DatabaseRolesRepository>::store(actor, action, input).await
                 },
             );
+
             route
                 .get("/preset-actor", async |_: ActingUser<TestAccount>| {})
                 .middleware(replace_framework_user)
                 .middleware(crate::api_credentials::<TestAccount>());
+
             route
                 .middleware(crate::api_credentials::<TestAccount>())
                 .group(|route| {
@@ -150,8 +153,10 @@ pub(crate) fn configure() -> ApplicationBuilder {
 pub(crate) struct OtherAccount {
     /// The ID also used by the verified account.
     pub(crate) id: Ulid,
+
     /// Unused session authentication fields.
     pub(crate) password: Option<laravel::hash::PasswordHash>,
+
     /// Unused persistent sign-in token.
     pub(crate) remember_token: Option<laravel::auth::RememberToken>,
 }
@@ -170,6 +175,7 @@ async fn selected_actor(
     actor: Authorized<TestAccount, ManageRoles>,
 ) -> laravel::Result<http::Json<(Ulid, Ulid)>> {
     assert_ne!(replacement.id, actor.user().id);
+
     Ok(http::Json((actor.user().id, actor.permit().target()?.actor_id)))
 }
 
@@ -178,5 +184,6 @@ async fn selected_actor(
 async fn replace_framework_user(mut request: http::Request, next: http::Next) -> http::Response {
     request.extensions_mut().insert(AuthCache::default());
     RequestUser::insert(request.extensions_mut(), TestAccount::new());
+
     next.run(request).await
 }

@@ -19,7 +19,7 @@ use crate::{
     api_credentials,
     http::handlers::{GrantableRoles, Permissions, RoleAssignments, RoleGrants, Roles},
     permit::{ResolvePermissionsAction, register_request_scope},
-    repository::{DatabaseRolesRepository, RolesRepository},
+    repository::{DatabaseRoleCatalog, DatabaseRolesRepository, RoleCatalogRepository, RolesRepository},
 };
 
 laravel::db::migrations!(fn migrations = "database/migrations");
@@ -31,24 +31,26 @@ laravel::db::migrations!(fn migrations = "database/migrations");
 /// The provider starts each request without authority and protects its own
 /// routes with [`api_credentials`](crate::api_credentials()). Other packages
 /// must attach that middleware to their own permit-protected routes.
-pub type RolesServiceProvider<U = ()> = Provider<DatabaseRolesRepository, U>;
+pub type RolesServiceProvider<U = ()> = Provider<DatabaseRolesRepository, DatabaseRoleCatalog, U>;
 
-/// Pairs the guard identity type with the repository used by role actions.
+/// Pairs the guard identity with the repositories used for role management and catalog reads.
 #[derive(Debug)]
-pub struct Provider<R, U = ()>(PhantomData<(R, U)>);
+pub struct Provider<R, C, U = ()>(PhantomData<(R, C, U)>);
 
-impl<R> Provider<R> {
+impl<R, C> Provider<R, C> {
     /// Uses the application's guard identity for role checks.
     ///
     /// The host supplies a `users` table with a ULID key and a lockable `role_grant_recipients` view
     /// exposing the IDs of accounts eligible for direct grants.
     #[must_use]
-    pub fn for_user<U: Authenticatable<Id = Ulid>>() -> Provider<R, U> {
+    pub fn for_user<U: Authenticatable<Id = Ulid>>() -> Provider<R, C, U> {
         Provider(PhantomData)
     }
 }
 
-impl<U: Authenticatable<Id = Ulid>, R: RolesRepository + Default> ServiceProvider for Provider<R, U> {
+impl<U: Authenticatable<Id = Ulid>, R: RolesRepository + Default, C: RoleCatalogRepository + Default> ServiceProvider
+    for Provider<R, C, U>
+{
     fn config(&self, config: &mut Config, _: &Env) {
         GrantRoles::PERMISSION.register(config);
         ManageRoles::PERMISSION.register(config);
@@ -57,10 +59,10 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository + Default> ServiceProvide
     fn register(&self, app: &mut Registrar) {
         register_request_scope::<U>(app);
 
-        app.instance(ListRolesAction::<R>::default());
+        app.instance(ListRolesAction::<C>::default());
         app.instance(CreateRoleAction::<R>::default());
         app.instance(EditRoleAction::<R>::default());
-        app.instance(ListGrantableRolesAction::<R>::default());
+        app.instance(ListGrantableRolesAction::<C>::default());
         app.instance(GrantRoleAction::<R>::default());
         app.instance(RevokeRoleAction::<R>::default());
         app.instance(ResolvePermissionsAction::<R>::default());
@@ -71,8 +73,8 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository + Default> ServiceProvide
         app.routing().api(|route| {
             route.middleware(api_credentials::<U>()).group(|route| {
                 route.get("/permissions", Permissions::index::<U, R>);
-                route.get("/roles", Roles::<U, R>::index);
-                route.get("/roles/grantable", GrantableRoles::index::<U, R>);
+                route.get("/roles", Roles::<U, R>::index::<C>);
+                route.get("/roles/grantable", GrantableRoles::index::<U, R, C>);
                 route.post("/roles", Roles::<U, R>::store);
                 route.patch("/roles/{role}", Roles::<U, R>::update);
                 route.patch("/roles/grantable", Roles::<U, R>::update_grantable);

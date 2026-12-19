@@ -1,8 +1,9 @@
 //! Creation and withdrawal of pending invitations.
 
 use laravel::{db, http::NoContent, prelude::*};
-use roles::{ActingUser, Authorized, KeyArray, RoleKey};
 use serde_json::Value;
+
+use roles::{ActingUser, Authorized, KeyArray, RoleKey};
 
 use crate::{
     CancelInvitation, CancelInvitationAction, InviteUsers, InviteWithRoles, IssueInvitationAction, User, UserEmail,

@@ -5,10 +5,20 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[package.metadata.verus]
+verify = true
+
 [dependencies]
+vstd.workspace = true
 laravel-rust = { version = "0.3", default-features = false, features = ["database-postgres"] }
 sqlx = { workspace = true, features = ["time", "json"] }
 thiserror = "2"
+utoipa.workspace = true
+
+[dev-dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt"] }
 
 [lints]
 workspace = true

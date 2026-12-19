@@ -5,6 +5,8 @@ use laravel::{
     str::ulid,
 };
 
+use kernel::database::postgres_transaction;
+
 use crate::AccountPassword;
 
 /// Creates the verified `test@example.com` sample account with no roles.
@@ -21,19 +23,22 @@ use crate::AccountPassword;
 #[seeder(without_events)]
 pub async fn users() -> laravel::Result<()> {
     let password = AccountPassword::from("factory password").hash().await?;
+
     let now = laravel::now().timestamp();
 
-    db::table("users")
-        .insert(db::values! {
-            id: ulid(),
-            name: "Test User",
-            email: "test@example.com",
-            email_verified_at: now,
-            password: password.0,
-            created_at: now,
-            updated_at: now,
-        })
+    db::transaction(async |tx| {
+        let tx = postgres_transaction(tx)?;
+
+        kernel::query_file!(
+            tx,
+            "database/queries/seed_user.sql",
+            ulid().to_string(),
+            password.0.as_str(),
+            now,
+        )
         .await?;
 
-    Ok(())
+        Ok(())
+    })
+    .await
 }

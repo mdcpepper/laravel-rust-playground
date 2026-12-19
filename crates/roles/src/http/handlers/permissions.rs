@@ -1,8 +1,13 @@
 //! Discovery of the permission keys declared by the installed packages.
 
-use std::future::{Ready, ready};
+use std::convert::identity;
 
-use laravel::http::Json;
+use laravel::{
+    http::Json,
+    pagination::{self, Paginator},
+};
+
+use kernel::pagination::{Page, PageSchema};
 
 use crate::{ManageRoles, PermissionCatalog, permit::AuthorizedUser};
 
@@ -13,15 +18,20 @@ pub(crate) struct Permissions;
 impl Permissions {
     /// List permission keys.
     ///
-    /// `GET /api/permissions` returns `200` with a sorted JSON array of permission keys.
+    /// `GET /api/permissions` returns up to 15 permission keys in lexical order in `data`.
+    /// Follow `next_page_url` or request `?page=2` to continue.
     ///
     /// Requires `roles.manage` on the account and, for bearer requests, in the token's scopes.
     /// The catalog lists all keys available when creating or editing a role.
     /// It includes keys the caller cannot exercise with their own roles or token.
-    /// The workspace application declares these keys.
+    /// The workspace application returns these keys on the first page.
+    /// This excerpt omits the links and other pagination fields.
     ///
     /// ```json
-    /// ["roles.grant", "roles.manage", "users.invite", "users.list"]
+    /// {
+    ///   "data": ["roles.grant", "roles.manage", "users.invite", "users.list"],
+    ///   "current_page": 1, "per_page": 15, "total": 4
+    /// }
     /// ```
     ///
     /// # Errors
@@ -30,14 +40,22 @@ impl Permissions {
     #[utoipa::path(
         get, path = "/api/permissions", tag = "Roles",
         operation_id = "listPermissions",
+        params(("page" = Option<u64>, Query, description = "One-based page number (default 1)")),
         security(("session" = []), ("bearer" = [])),
         responses(
-            (status = 200, description = "OK", body = Vec<String>),
+            (status = 200, description = "OK", body = PageSchema<String>),
             (status = 401, description = "Authentication required"),
             (status = 403, description = "Insufficient permission"),
         )
     )]
-    pub(crate) fn index<U, R>(_: AuthorizedUser<U, ManageRoles, R>) -> Ready<Json<Vec<&'static str>>> {
-        ready(Json(laravel::config().section::<PermissionCatalog>().keys().collect()))
+    pub(crate) async fn index<U, R>(
+        _: AuthorizedUser<U, ManageRoles, R>,
+    ) -> laravel::Result<Json<Paginator<&'static str>>> {
+        let config = laravel::config();
+        let keys = config.section::<PermissionCatalog>().keys();
+
+        Page::from_items(pagination::current_page(), keys)
+            .into_json(identity)
+            .await
     }
 }

@@ -2,15 +2,16 @@
 
 pub mod common;
 
-use common::{locks, postgres};
 use laravel::{
     db,
     testing::{TestResponse, prelude::*},
 };
-use test_accounts::{Account, PASSWORD};
 
 use roles::ManageRoles;
+use test_accounts::{Account, PASSWORD};
 use users::InviteUsers;
+
+use common::{locks, postgres};
 
 /// Issues a roleless invitation through the public endpoint.
 async fn invite(app: &Application, login: &TestResponse, email: &str) -> TestResponse {
@@ -51,6 +52,7 @@ async fn only_the_original_inviter_with_current_authority_can_cancel(app: Applic
     .await?;
 
     let other_login = other.sign_in(&app).await?;
+
     app.delete(&path)
         .with_cookies_from(&other_login)
         .await
@@ -115,6 +117,7 @@ async fn revocation_while_cancellation_waits_preserves_the_invitation(fixture: A
             },
             async {
                 locks::wait_for_blocked_sessions(&pool, 1).await?;
+
                 Ok::<_, laravel::Error>(revocation.commit().await?)
             }
         );

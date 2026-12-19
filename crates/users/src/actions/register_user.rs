@@ -41,10 +41,11 @@ impl<R: UsersRepository> RegisterUserAction<R> {
 mod tests {
     use laravel::{prelude::route, testing::prelude::*};
 
+    use test_accounts::PASSWORD;
+
     use crate::{
         http::handlers::registrations::Registrations, repository::MockUsersRepository, testing::mock_accounts_app,
     };
-    use test_accounts::PASSWORD;
 
     use super::RegisterUserAction;
 

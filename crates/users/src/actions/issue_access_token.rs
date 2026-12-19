@@ -1,6 +1,7 @@
 //! Issuance of scoped personal access tokens.
 
 use laravel::{db::Transaction, str};
+
 use roles::PermissionCatalog;
 
 use crate::{
