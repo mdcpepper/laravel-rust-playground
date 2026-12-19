@@ -7,6 +7,7 @@ The root is a virtual Cargo workspace.
 | Crate | Responsibility |
 | --- | --- |
 | `crates/app/` | Hosts the API. `src/app.rs` composes providers, auth, routing, and middleware. Application configuration lives in `src/config/`, commands and schedules in `src/console/`, and infrastructure migrations in `database/migrations/`. |
+| `crates/api-docs/` | Combines the domain OpenAPI documents and serves the Stoplight reference at `/api/docs`. |
 | `crates/users/` | Owns accounts, registration, user listing, and invitations, together with their endpoints and migrations. |
 | `crates/tenancy/` | Owns tenants, periods of account access, and tenancy discovery. |
 | `crates/roles/` | Owns role assignments, the permission catalog, authorization permits, and the role-grant endpoint. |
@@ -29,6 +30,13 @@ The root is a virtual Cargo workspace.
 - When other crates need a route URL, expose a concrete alias such as `pub type Users = list::Users<crate::ListUsersAction>;` in `http::handlers`. This lets `route!(Users::index)` name the registered handler without a forwarding function or public repository types. Keep internal actions crate-private.
 - Define which fields a client may supply. Obtain the actor from authentication and the target from the route. Carry domain types such as `Ulid`, `UserEmail`, and `RoleKey` through action calls.
 - Select public JSON fields explicitly in `src/http/resources/`. Use `src/http/responses/` when a result determines the status code or needs a pagination envelope. Define what a repeated write returns. For example, granting a role returns `201` for a new assignment and `200` for an existing one.
+
+### Stoplight API reference
+
+- Document every new or changed endpoint for integrators. Set an explicit `summary` and `description` in `#[utoipa::path]`. Explain what to send, required permissions and scopes, and what to expect on success or retry. Keep implementation details and headings such as `# Errors` in Rustdoc. Describe failures under their HTTP status codes in `responses`.
+- Register the operation in the owning crate's OpenAPI document. For a new domain, merge its document in [api-docs](crates/api-docs/src/lib.rs). Write schema descriptions for clients with `#[schema(description = ...)]`.
+- Provide a realistic JSON example for each request body and for every success and error response that returns a body. Omit body schemas and examples for empty requests and responses such as `204`. Follow [registration](crates/users/src/http/handlers/registrations.rs) and use `PageSchema::example` for [paginated responses](crates/roles/src/http/handlers/permissions.rs).
+- Match examples to actual HTTP responses. Use the [shared error schemas](crates/kernel/src/api_errors.rs) and choose a field and message the endpoint can return for each `422` example. Run `cargo test -p app --test api_docs` and check the request and response examples in Stoplight.
 
 ### Authorization and persistence
 

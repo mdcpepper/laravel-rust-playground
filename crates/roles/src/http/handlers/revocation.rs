@@ -2,6 +2,8 @@
 
 use laravel::{container::Inject, db, http::NoContent};
 
+use kernel::api_errors::ApiError;
+
 use crate::{RevokeRole, actions::RevokeRoleAction, permit::AuthorizedUser, repository::RolesRepository};
 
 /// Handles removal of a role assignment using the host's guard identity.
@@ -24,13 +26,23 @@ impl RoleAssignments {
     #[utoipa::path(
         delete, path = "/api/users/{user}/roles/{role}", tag = "Roles",
         operation_id = "revokeRole",
-        params(("user" = String, Path, description = "Account ULID"), ("role" = String, Path, description = "Stable role key")),
+        summary = "Remove a role from a user",
+        description = "Remove one assignment while keeping the role available to other users. \
+            You can remove your own assignment, which may end your access to role management.\n\n\
+            Requires `roles.manage`.",
+        params(
+            ("user" = String, Path, description = "Account ULID"),
+            ("role" = String, Path, description = "Stable role key")
+        ),
         security(("session" = []), ("bearer" = [])),
         responses(
-            (status = 204, description = "No content"),
-            (status = 401, description = "Authentication required"),
-            (status = 403, description = "Insufficient permission or request forgery check failed"),
-            (status = 404, description = "Target not found"),
+            (status = 204, description = "The assignment was removed or was already absent."),
+            (status = 401, description = "Authentication required",
+                body = ApiError, example = json!(ApiError::UNAUTHORIZED)),
+            (status = 403, description = "Missing `roles.manage` or failed session CSRF check.",
+                body = ApiError, example = json!(ApiError::PERMISSION_DENIED)),
+            (status = 404, description = "The account ID or role key is invalid or unknown.",
+                body = ApiError, example = json!(ApiError::NOT_FOUND)),
         )
     )]
     pub(crate) async fn destroy<U, R: RolesRepository>(

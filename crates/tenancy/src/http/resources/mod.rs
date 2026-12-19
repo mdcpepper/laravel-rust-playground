@@ -7,6 +7,7 @@ use crate::data::TenancyData;
 
 /// A period of access that ends when the account leaves.
 #[derive(utoipa::ToSchema, Debug, Serialize)]
+#[schema(description = "Your current membership in one organisation.")]
 pub(super) struct TenancyResource {
     /// Tenancy ULID. Rejoining creates a new ID.
     id: Ulid,
@@ -17,6 +18,7 @@ pub(super) struct TenancyResource {
 
 /// Public organisation details.
 #[derive(utoipa::ToSchema, Debug, Serialize)]
+#[schema(description = "Identify an organisation by its unique `id`. Display its `name` to users.")]
 struct TenantResource {
     /// Tenant ULID for the Tenant-Id header.
     id: Ulid,

@@ -8,6 +8,7 @@ use laravel::{
     str::Ulid,
 };
 
+use kernel::api_errors::ApiError;
 use kernel::pagination::PageSchema;
 
 use crate::{
@@ -40,12 +41,19 @@ impl GrantableRoles {
     #[utoipa::path(
         get, path = "/api/roles/grantable", tag = "Roles",
         operation_id = "listGrantableRoles",
+        summary = "List roles you can assign",
+        description = "Use each `key` as a choice when inviting someone or assigning a role. \
+            Each role appears once. Its `grantable_roles` lists the roles the recipient could assign in turn.\n\n\
+            Requires `roles.grant`. The API checks your access again when you submit the invitation or assignment.",
         params(("page" = Option<u64>, Query, description = "One-based page number (default 1)")),
         security(("session" = []), ("bearer" = [])),
         responses(
-            (status = 200, description = "OK", body = PageSchema<RoleResource>),
-            (status = 401, description = "Authentication required"),
-            (status = 403, description = "Insufficient permission"),
+            (status = 200, description = "Up to 15 roles sorted by key.", body = PageSchema<RoleResource>,
+                example = json!(PageSchema::example("/api/roles/grantable", vec![RoleResource::example()]))),
+            (status = 401, description = "Authentication required",
+                body = ApiError, example = json!(ApiError::UNAUTHORIZED)),
+            (status = 403, description = "The account or bearer token lacks `roles.grant`.",
+                body = ApiError, example = json!(ApiError::PERMISSION_DENIED)),
         )
     )]
     pub(crate) async fn index<U: Authenticatable<Id = Ulid>, R: RolesRepository, C: RoleCatalogRepository>(

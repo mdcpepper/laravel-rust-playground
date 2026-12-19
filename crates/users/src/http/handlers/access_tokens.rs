@@ -7,6 +7,7 @@
 
 use laravel::{axum::Extension, db, http::header, prelude::*};
 
+use kernel::api_errors::{ApiError, ValidationErrors};
 use roles::KeyArray;
 
 use crate::{
@@ -22,6 +23,7 @@ use crate::{
 #[derive(utoipa::ToSchema, Debug)]
 #[validate(authenticated)]
 #[serde(deny_unknown_fields)]
+#[schema(description = "List the permission keys the token can use. An empty array allows no permissions.")]
 pub(crate) struct TokenScopes {
     /// Explicit set of requested permission keys.
     #[validate(present, KeyArray)]
@@ -33,6 +35,10 @@ pub(crate) struct TokenScopes {
 #[derive(utoipa::ToSchema, Debug)]
 #[validate(anyone)]
 #[serde(deny_unknown_fields)]
+#[schema(
+    description = "Supply your sign-in credentials and the permission keys your client needs. \
+    An empty `scopes` array allows no permissions."
+)]
 pub(crate) struct CredentialInput {
     /// Address used to find the active account.
     email: UserEmail,
@@ -72,12 +78,25 @@ impl CredentialTokens {
     #[utoipa::path(
         post, path = "/api/credential-tokens", tag = "Users",
         operation_id = "issueCredentialToken",
-        request_body = CredentialInput,
+        summary = "Create a token with email and password",
+        description = "Use this from a trusted client without a browser session. \
+            Send your credentials and the `scopes` your client needs over HTTPS. \
+            The token can use only permissions your account currently has.\n\n\
+            Save `token` from this response for bearer authentication and keep `id` for revocation.",
+        request_body(
+            content = CredentialInput,
+            example = json!({"email": "alex@example.com", "password": "an example password", "scopes": ["users.list"]})
+        ),
         responses(
-            (status = 201, description = "Token issued", body = CreatedToken),
-            (status = 403, description = "Caller is already signed in"),
-            (status = 422, description = "Invalid input"),
-            (status = 429, description = "Too many attempts"),
+            (status = 201, description = "Token created. The secret is shown only once.", body = CreatedToken),
+            (status = 403, description = "Caller is already signed in",
+                body = ApiError, example = json!(ApiError::FORBIDDEN)),
+            (status = 422, description = "Check your credentials, requested scopes and field names.",
+                body = ValidationErrors,
+                example = json!(ValidationErrors::example("email", "These credentials do not match our records."))),
+            (status = 429, description = "This endpoint and `POST /api/sessions` share a limit of 10 attempts \
+                per IP per minute. `Retry-After` gives the wait in seconds.",
+                body = ApiError, example = json!(ApiError::TOO_MANY_REQUESTS)),
         )
     )]
     pub(crate) async fn store<R: AccessTokenRepository>(
@@ -112,13 +131,23 @@ impl PersonalTokens {
     #[utoipa::path(
         post, path = "/api/tokens", tag = "Users",
         operation_id = "issuePersonalToken",
-        request_body = TokenScopes,
+        summary = "Create a token from a browser session",
+        description = "Send your session cookie and a `scopes` array. Omit the `Authorization` header. \
+            The token can use only the listed permissions that your account currently has.\n\n\
+            Save `token` from this response for bearer authentication and keep `id` for revocation.",
+        request_body(content = TokenScopes, example = json!({"scopes": ["users.list"]})),
         security(("session" = [])),
         responses(
-            (status = 201, description = "Token issued", body = CreatedToken),
-            (status = 401, description = "Authentication required"),
-            (status = 403, description = "Browser session required or request forgery check failed"),
-            (status = 422, description = "Invalid input"),
+            (status = 201, description = "Token created. The secret is shown only once.", body = CreatedToken),
+            (status = 401, description = "Authentication required",
+                body = ApiError, example = json!(ApiError::UNAUTHORIZED)),
+            (status = 403, description = "A bearer token was supplied or the session CSRF check failed.",
+                body = ApiError, example = json!(ApiError::FORBIDDEN)),
+            (status = 422, description = "Send only `scopes` as an array of known permission keys.",
+                body = ValidationErrors,
+                example = json!(ValidationErrors::example(
+                    "scopes", "Choose only permissions declared by the application."
+                ))),
         )
     )]
     pub(crate) async fn store<R: AccessTokenRepository>(
@@ -144,13 +173,20 @@ impl PersonalTokens {
     #[utoipa::path(
         delete, path = "/api/tokens/{token}", tag = "Users",
         operation_id = "revokePersonalToken",
-        params(("token" = String, Path, description = "Personal access token ULID")),
+        summary = "Revoke a token",
+        description = "Use the token owner's browser session and omit the `Authorization` header. \
+            Put the `id` from the creation response in the URL. Keep the secret out of the URL.\n\n\
+            Revoking one token leaves the session and other tokens active.",
+        params(("token" = String, Path, description = "Token ID (ULID) returned at creation")),
         security(("session" = [])),
         responses(
-            (status = 204, description = "No content"),
-            (status = 401, description = "Authentication required"),
-            (status = 403, description = "Browser session required or request forgery check failed"),
-            (status = 404, description = "Target not found"),
+            (status = 204, description = "The token can no longer authenticate requests."),
+            (status = 401, description = "Authentication required",
+                body = ApiError, example = json!(ApiError::UNAUTHORIZED)),
+            (status = 403, description = "A bearer token was supplied or the session CSRF check failed.",
+                body = ApiError, example = json!(ApiError::FORBIDDEN)),
+            (status = 404, description = "The ID is invalid, unknown, already revoked or belongs to another account.",
+                body = ApiError, example = json!(ApiError::NOT_FOUND)),
         )
     )]
     pub(crate) async fn destroy<R: AccessTokenRepository>(

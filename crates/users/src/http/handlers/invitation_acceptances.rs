@@ -2,6 +2,8 @@
 
 use laravel::{db, prelude::*};
 
+use kernel::api_errors::{ApiError, ValidationErrors};
+
 use crate::{AcceptInvitationAction, AccountPassword, repository::InvitationRepository};
 
 /// Credentials supplied by the recipient of the invitation.
@@ -9,6 +11,9 @@ use crate::{AcceptInvitationAction, AccountPassword, repository::InvitationRepos
 #[derive(utoipa::ToSchema)]
 #[validate(anyone)]
 #[serde(deny_unknown_fields)]
+#[schema(
+    description = "Use the most recent code from the invitation email and choose a password of 15–128 characters."
+)]
 pub(crate) struct Acceptance {
     /// Code delivered to the invited email address.
     token: String,
@@ -56,12 +61,24 @@ impl InvitationAcceptances {
     #[utoipa::path(
         post, path = "/api/invitations/accept", tag = "Users",
         operation_id = "acceptInvitation",
-        request_body = Acceptance,
+        summary = "Accept an email invitation",
+        description = "While signed out, submit the emailed code as `token` and set your password. \
+            The code expires 48 hours after the original invitation.\n\n\
+            Acceptance verifies your email and assigns the offered roles. Sign in with `POST /api/sessions`.",
+        request_body(
+            content = Acceptance,
+            example = json!({"token": "<code from email>", "password": "an example password"})
+        ),
         responses(
-            (status = 204, description = "No content"),
-            (status = 403, description = "Caller is already signed in"),
-            (status = 422, description = "Invalid input"),
-            (status = 429, description = "Too many attempts"),
+            (status = 204, description = "Account activated and code consumed."),
+            (status = 403, description = "Caller is already signed in",
+                body = ApiError, example = json!(ApiError::FORBIDDEN)),
+            (status = 422, description = "An invalid password leaves the code usable. A `token` error indicates \
+                an invalid, expired or used code, or a change to the invitation's permissions.",
+                body = ValidationErrors,
+                example = json!(ValidationErrors::example("token", "This invitation code is invalid or expired."))),
+            (status = 429, description = "Ten attempts per IP per minute. `Retry-After` gives the wait in seconds.",
+                body = ApiError, example = json!(ApiError::TOO_MANY_REQUESTS)),
         )
     )]
     pub(crate) async fn store<I: InvitationRepository>(

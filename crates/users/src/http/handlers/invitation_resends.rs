@@ -7,6 +7,7 @@ use laravel::{
     validation::InvalidInput,
 };
 
+use kernel::api_errors::{ApiError, ValidationErrors};
 use roles::Authorized;
 
 use crate::{ResendInvitation, ResendInvitationAction, User, repository::InvitationRepository};
@@ -35,16 +36,30 @@ impl InvitationResends {
     #[utoipa::path(
         post, path = "/api/invitations/{invitation}/resend", tag = "Users",
         operation_id = "resendInvitation",
-        params(("invitation" = String, Path, description = "Pending account ULID")),
+        summary = "Resend an invitation code",
+        description = "Send an empty request with no query parameters. The new code replaces the previous one \
+            and expires at the original 48-hour deadline.\n\n\
+            Only the original inviter can resend. You still need `users.invite` and, for any offered roles, \
+            `roles.grant` and permission to assign each role.",
+        params(("invitation" = String, Path, description = "The `id` returned when you created the invitation")),
         security(("session" = []), ("bearer" = [])),
         responses(
-            (status = 202, description = "Invitation delivery queued"),
-            (status = 401, description = "Authentication required"),
-            (status = 403, description = "Insufficient permission or request forgery check failed"),
-            (status = 404, description = "Target not found"),
-            (status = 409, description = "Invitation policy has changed"),
-            (status = 422, description = "Invalid input"),
-            (status = 429, description = "Too many attempts"),
+            (status = 202, description = "Email with the replacement code queued for delivery."),
+            (status = 401, description = "Authentication required",
+                body = ApiError, example = json!(ApiError::UNAUTHORIZED)),
+            (status = 403, description = "Different inviter, insufficient permissions or scopes, \
+                or failed session CSRF check.",
+                body = ApiError, example = json!(ApiError::PERMISSION_DENIED)),
+            (status = 404, description = "The ID is invalid or the invitation is no longer pending.",
+                body = ApiError, example = json!(ApiError::NOT_FOUND)),
+            (status = 409, description = "An offered role disappeared or now grants more access. \
+                Review the roles before issuing a new invitation.",
+                body = ApiError, example = json!(ApiError::CONFLICT)),
+            (status = 422, description = "Remove the request body and all query parameters.",
+                body = ValidationErrors,
+                example = json!(ValidationErrors::example("input", "Resending an invitation takes no fields."))),
+            (status = 429, description = "One resend per address per minute. `Retry-After` gives the wait in seconds.",
+                body = ApiError, example = json!(ApiError::TOO_MANY_REQUESTS)),
         )
     )]
     pub(crate) async fn store<I: InvitationRepository>(

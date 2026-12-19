@@ -8,8 +8,9 @@ use syn::{Ident, ImplItem, ItemImpl};
 /// Lifts each method's `#[utoipa::path]` into a sibling module with the given name.
 ///
 /// Utoipa emits types and trait implementations at the attribute's location,
-/// so its path macro needs module scope. The original resource methods keep
-/// their signatures and Rustdoc for Laravel's routing and URL generation.
+/// so its path macro needs module scope. Rustdoc stays on the resource method.
+/// Set `summary` and `description` on the path for API clients and describe
+/// failures in `responses`.
 #[proc_macro_attribute]
 pub fn documented(attr: TokenStream, item: TokenStream) -> TokenStream {
     expand(attr.into(), item.into())
@@ -42,11 +43,9 @@ fn expand(attr: Tokens, item: Tokens) -> syn::Result<Tokens> {
         };
 
         let path = method.attrs.remove(index);
-        let docs = method.attrs.iter().filter(|attr| attr.path().is_ident("doc"));
         let name = &method.sig.ident;
 
         operations.push(quote! {
-            #(#docs)*
             #path
             #[allow(dead_code, reason = "utoipa reads this signature to generate the operation type")]
             fn #name() {}
@@ -70,11 +69,17 @@ mod tests {
     use quote::quote;
     use syn::Item;
 
-    /// Only the path moves. Method docs also describe the generated operation.
+    /// Only the path moves. Rustdoc stays on the method.
     #[test]
     fn lifts_paths_and_preserves_the_resource() -> syn::Result<()> {
-        let docs = quote!(#[doc = "Find one user."]);
-        let path = quote!(#[utoipa::path(get, path = "/users/{id}")]);
+        let docs = quote! {
+            #[doc = "Look up the account in storage."]
+            #[doc = "# Errors"]
+        };
+
+        let path = quote! {
+            #[utoipa::path(get, path = "/users/{id}", summary = "Find a user", description = "Use the account ID.")]
+        };
 
         let resource = |attribute: Option<&proc_macro2::TokenStream>| {
             quote! {
@@ -114,7 +119,7 @@ mod tests {
 
         assert_eq!(
             quote!(#(#attrs)* #signature).to_string(),
-            quote!(#docs #path fn show()).to_string()
+            quote!(#path fn show()).to_string()
         );
 
         Ok(())

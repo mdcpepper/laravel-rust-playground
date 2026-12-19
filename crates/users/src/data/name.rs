@@ -5,7 +5,10 @@ use serde::Deserialize;
 /// The display name on a user account.
 #[derive(utoipa::ToSchema, Clone, Debug, PartialEq, Eq, Deserialize, laravel::Newtype)]
 #[serde(transparent)]
-#[schema(max_length = 255)]
+#[schema(
+    max_length = 255,
+    description = "Display name. Enter at least one non-whitespace character."
+)]
 pub struct UserName(String);
 
 impl UserName {

@@ -3,6 +3,7 @@
 use laravel::{db, http::NoContent, prelude::*};
 use serde_json::Value;
 
+use kernel::api_errors::{ApiError, ValidationErrors};
 use roles::{ActingUser, Authorized, KeyArray, RoleKey};
 
 use crate::{
@@ -17,6 +18,7 @@ use crate::{
 #[derive(utoipa::ToSchema)]
 #[validate(authenticated)]
 #[serde(deny_unknown_fields)]
+#[schema(description = "Use the recipient's name and email. Omit `roles` or send `[]` to invite without roles.")]
 pub(crate) struct Invitation {
     /// Display name of the invitee.
     name: UserName,
@@ -99,13 +101,27 @@ impl Invitations {
     #[utoipa::path(
         post, path = "/api/invitations", tag = "Users",
         operation_id = "inviteUser",
-        request_body = Invitation,
+        summary = "Invite a user by email",
+        description = "Reserve an email address for 48 hours and send a one-time code to the recipient. \
+            Keep the returned `id` to resend or cancel the invitation.\n\n\
+            Requires `users.invite`. To offer roles, you also need `roles.grant`. \
+            Choose keys from `GET /api/roles/grantable`. The recipient gets those roles on acceptance.",
+        request_body(
+            content = Invitation,
+            example = json!({"name": "Alex Lee", "email": "alex@example.com", "roles": ["auditor"]})
+        ),
         security(("session" = []), ("bearer" = [])),
         responses(
-            (status = 201, description = "Invitation created", body = CreatedInvitation),
-            (status = 401, description = "Authentication required"),
-            (status = 403, description = "Insufficient permission or request forgery check failed"),
-            (status = 422, description = "Invalid input"),
+            (status = 201, description = "Invitation created and email queued.", body = CreatedInvitation),
+            (status = 401, description = "Authentication required",
+                body = ApiError, example = json!(ApiError::UNAUTHORIZED)),
+            (status = 403, description = "Missing invite permission, role assignment rights or token scopes, \
+                or failed session CSRF check.",
+                body = ApiError, example = json!(ApiError::PERMISSION_DENIED)),
+            (status = 422, description = "Check for an email already in use, invalid fields or unknown role keys. \
+                If supplied, `roles` must be an array.",
+                body = ValidationErrors,
+                example = json!(ValidationErrors::example("email", "This email address is already in use."))),
         )
     )]
     pub(crate) async fn store<R: UsersRepository, I: InvitationRepository>(
@@ -161,13 +177,19 @@ impl Invitations {
     #[utoipa::path(
         delete, path = "/api/invitations/{invitation}", tag = "Users",
         operation_id = "cancelInvitation",
-        params(("invitation" = String, Path, description = "Pending account ULID")),
+        summary = "Cancel an invitation",
+        description = "Withdraw a pending invitation to invalidate its code and release the email address. \
+            Only the original inviter with `users.invite` can cancel it.",
+        params(("invitation" = String, Path, description = "The `id` returned when you created the invitation")),
         security(("session" = []), ("bearer" = [])),
         responses(
-            (status = 204, description = "No content"),
-            (status = 401, description = "Authentication required"),
-            (status = 403, description = "Insufficient permission or request forgery check failed"),
-            (status = 404, description = "Target not found"),
+            (status = 204, description = "The email address is available for registration or another invitation."),
+            (status = 401, description = "Authentication required",
+                body = ApiError, example = json!(ApiError::UNAUTHORIZED)),
+            (status = 403, description = "Different inviter, missing `users.invite` or failed session CSRF check.",
+                body = ApiError, example = json!(ApiError::PERMISSION_DENIED)),
+            (status = 404, description = "The ID is invalid or the invitation is no longer pending.",
+                body = ApiError, example = json!(ApiError::NOT_FOUND)),
         )
     )]
     pub(crate) async fn destroy<I: InvitationRepository>(

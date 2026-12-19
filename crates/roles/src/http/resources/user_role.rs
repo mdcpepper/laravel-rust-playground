@@ -7,6 +7,10 @@ use crate::{RoleGrantData, RoleKey};
 
 /// The account and role associated by a grant.
 #[derive(utoipa::ToSchema, Debug, Serialize)]
+#[schema(
+    description = "The recipient's account ID and assigned role key.",
+    example = json!({"user_id": "01arz3ndektsv4rrffq69g5fav", "role": "auditor"})
+)]
 pub(crate) struct UserRoleResource {
     /// Account receiving the role.
     user_id: Ulid,

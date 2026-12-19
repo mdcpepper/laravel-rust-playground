@@ -9,6 +9,7 @@ use crate::UserData;
 
 /// Public account details, also flattened into both creation responses.
 #[derive(utoipa::ToSchema, Debug, Serialize)]
+#[schema(description = "Use the stable account `id` when assigning or removing roles.")]
 pub(crate) struct UserResource {
     /// The account's ULID.
     id: Ulid,
@@ -32,6 +33,12 @@ impl From<UserData> for UserResource {
 
 /// Public account details returned after registering a user.
 #[derive(utoipa::ToSchema, Debug, Serialize)]
+#[schema(
+    description = "A newly registered account starts with an empty `roles` array.",
+    example = json!({
+        "id": "01arz3ndektsv4rrffq69g5fav", "name": "Alex Lee", "email": "alex@example.com", "roles": []
+    })
+)]
 pub(crate) struct CreatedAccount {
     /// The new account's identity.
     #[serde(flatten)]
@@ -43,6 +50,13 @@ pub(crate) struct CreatedAccount {
 
 /// Public account details returned after creating an invitation.
 #[derive(utoipa::ToSchema, Debug, Serialize)]
+#[schema(
+    description = "Keep `id` to resend or cancel the invitation. The recipient gets the code by email.",
+    example = json!({
+        "id": "01arz3ndektsv4rrffq69g5fav", "name": "Alex Lee", "email": "alex@example.com",
+        "requested_roles": ["auditor"]
+    })
+)]
 pub(crate) struct CreatedInvitation {
     /// Identity of the pending account and its invitation.
     #[serde(flatten)]

@@ -2,6 +2,8 @@
 
 use laravel::{auth::Auth, prelude::*};
 
+use kernel::api_errors::{ApiError, ValidationErrors};
+
 use crate::{AccountPassword, User, UserEmail};
 
 /// Credentials submitted to start a session.
@@ -9,6 +11,7 @@ use crate::{AccountPassword, User, UserEmail};
 #[derive(utoipa::ToSchema, Debug)]
 #[validate(anyone)]
 #[serde(deny_unknown_fields)]
+#[schema(description = "Use the account email and exact password, including any leading or trailing spaces.")]
 pub struct Credentials {
     /// Email address identifying the account.
     email: UserEmail,
@@ -51,12 +54,25 @@ pub struct Credentials {
 #[utoipa::path(
     post, path = "/api/sessions", tag = "Users",
     operation_id = "startSession",
-    request_body = Credentials,
+    summary = "Sign in with a browser",
+    description = "Send a same-origin request or include the session's CSRF token. \
+        You can sign in after registration or after accepting an invitation.\n\n\
+        Keep the returned session cookie and omit the `Authorization` header on subsequent requests.",
+    request_body(
+        content = Credentials,
+        example = json!({"email": "alex@example.com", "password": "an example password"})
+    ),
     responses(
-        (status = 204, description = "No content"),
-        (status = 403, description = "Caller is already signed in or request forgery check failed"),
-        (status = 422, description = "Invalid input"),
-        (status = 429, description = "Too many attempts"),
+        (status = 204, description = "The response sets the session cookie and has no body."),
+        (status = 403, description = "You are already signed in or the CSRF check failed.",
+            body = ApiError, example = json!(ApiError::FORBIDDEN)),
+        (status = 422, description = "Check the submitted fields. Invalid credentials and pending invitations \
+            produce the same `email` error.",
+            body = ValidationErrors,
+            example = json!(ValidationErrors::example("email", "These credentials do not match our records."))),
+        (status = 429, description = "Sign-in and `POST /api/credential-tokens` share a limit of 10 attempts \
+            per IP per minute. `Retry-After` gives the wait in seconds.",
+            body = ApiError, example = json!(ApiError::TOO_MANY_REQUESTS)),
     )
 )]
 pub async fn store(auth: Auth<User>, Valid(input): Valid<Credentials>) -> laravel::Result<StatusCode> {

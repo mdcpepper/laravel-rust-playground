@@ -12,6 +12,7 @@ use laravel::{
 };
 use serde::de::DeserializeOwned;
 
+use kernel::api_errors::{ApiError, ValidationErrors};
 use kernel::pagination::PageSchema;
 
 use crate::{
@@ -53,12 +54,18 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, R> {
     #[utoipa::path(
         get, path = "/api/roles", tag = "Roles",
         operation_id = "listRoles",
+        summary = "List all roles",
+        description = "Review the permissions and assignment rules for every role. \
+            To show only roles you can assign, use `GET /api/roles/grantable`.\n\nRequires `roles.manage`.",
         params(("page" = Option<u64>, Query, description = "One-based page number (default 1)")),
         security(("session" = []), ("bearer" = [])),
         responses(
-            (status = 200, description = "OK", body = PageSchema<RoleResource>),
-            (status = 401, description = "Authentication required"),
-            (status = 403, description = "Insufficient permission"),
+            (status = 200, description = "Up to 15 roles sorted by key.", body = PageSchema<RoleResource>,
+                example = json!(PageSchema::example("/api/roles", vec![RoleResource::example()]))),
+            (status = 401, description = "Authentication required",
+                body = ApiError, example = json!(ApiError::UNAUTHORIZED)),
+            (status = 403, description = "The account or bearer token lacks `roles.manage`.",
+                body = ApiError, example = json!(ApiError::PERMISSION_DENIED)),
         )
     )]
     pub(crate) async fn index<C: RoleCatalogRepository>(
@@ -109,13 +116,24 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, R> {
     #[utoipa::path(
         post, path = "/api/roles", tag = "Roles",
         operation_id = "createRole",
-        request_body = RoleDefinition,
+        summary = "Create a role",
+        description = "Choose a permanent `key` and select `permissions` from `GET /api/permissions`. \
+            Use `grantable_roles` to list the roles a holder can assign when this role includes `roles.grant`. \
+            You can include the new role's own key.\n\nRequires `roles.manage`. Assign the role to users separately.",
+        request_body(
+            content = RoleDefinition,
+            example = json!({"key": "auditor", "name": "Auditor", "permissions": ["users.list"]})
+        ),
         security(("session" = []), ("bearer" = [])),
         responses(
             (status = 201, description = "Role created", body = RoleResource),
-            (status = 401, description = "Authentication required"),
-            (status = 403, description = "Insufficient permission or request forgery check failed"),
-            (status = 422, description = "Invalid input"),
+            (status = 401, description = "Authentication required",
+                body = ApiError, example = json!(ApiError::UNAUTHORIZED)),
+            (status = 403, description = "Missing `roles.manage` or failed session CSRF check.",
+                body = ApiError, example = json!(ApiError::PERMISSION_DENIED)),
+            (status = 422, description = "Check for a duplicate key, unknown permission or role, or invalid fields.",
+                body = ValidationErrors,
+                example = json!(ValidationErrors::example("key", "This role key is already in use."))),
         )
     )]
     pub(crate) async fn store(
@@ -155,15 +173,29 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, R> {
     #[utoipa::path(
         patch, path = "/api/roles/{role}", tag = "Roles",
         operation_id = "updateRole",
+        summary = "Update a role",
+        description = "Send only the fields you want to change. Each array replaces the entire list. \
+            Send `[]` to clear a list. The role key is permanent.\n\n\
+            Requires `roles.manage`. Changes apply on the next request, including to your own access.",
         params(("role" = String, Path, description = "Stable role key")),
-        request_body = RoleChanges,
+        request_body(content = RoleChanges, example = json!({"name": "Senior auditor", "grantable_roles": []})),
         security(("session" = []), ("bearer" = [])),
         responses(
-            (status = 200, description = "OK", body = RoleResource),
-            (status = 401, description = "Authentication required"),
-            (status = 403, description = "Insufficient permission or request forgery check failed"),
-            (status = 404, description = "Target not found"),
-            (status = 422, description = "Invalid input"),
+            (status = 200, description = "The complete updated role.", body = RoleResource,
+                example = json!({
+                    "key": "auditor", "name": "Senior auditor", "permissions": ["users.list"], "grantable_roles": []
+                })),
+            (status = 401, description = "Authentication required",
+                body = ApiError, example = json!(ApiError::UNAUTHORIZED)),
+            (status = 403, description = "Missing `roles.manage` or failed session CSRF check.",
+                body = ApiError, example = json!(ApiError::PERMISSION_DENIED)),
+            (status = 404, description = "The role key is invalid or unknown.",
+                body = ApiError, example = json!(ApiError::NOT_FOUND)),
+            (status = 422, description = "Check for invalid fields, unknown keys or an attempt to change `key`.",
+                body = ValidationErrors,
+                example = json!(ValidationErrors::example(
+                    "permissions", "Choose only permissions declared by the application."
+                ))),
         )
     )]
     pub(crate) async fn update(
@@ -191,14 +223,26 @@ impl<U: Authenticatable<Id = Ulid>, R: RolesRepository> Roles<U, R> {
     #[utoipa::path(
         patch, path = "/api/roles/grantable", tag = "Roles",
         operation_id = "updateGrantableRole",
-        request_body = RoleChanges,
+        summary = "Update the role with key grantable",
+        description = "This updates only the role whose key is `grantable`. To change which roles another role \
+            can assign, send `grantable_roles` to `PATCH /api/roles/{role}` using that role's key.\n\n\
+            Requires `roles.manage`. Omitted fields stay unchanged. Each array replaces the entire list.",
+        request_body(content = RoleChanges, example = json!({"name": "Grantable"})),
         security(("session" = []), ("bearer" = [])),
         responses(
-            (status = 200, description = "OK", body = RoleResource),
-            (status = 401, description = "Authentication required"),
-            (status = 403, description = "Insufficient permission or request forgery check failed"),
-            (status = 404, description = "Target not found"),
-            (status = 422, description = "Invalid input"),
+            (status = 200, description = "The complete updated role.", body = RoleResource,
+                example = json!({"key": "grantable", "name": "Grantable", "permissions": [], "grantable_roles": []})),
+            (status = 401, description = "Authentication required",
+                body = ApiError, example = json!(ApiError::UNAUTHORIZED)),
+            (status = 403, description = "Missing `roles.manage` or failed session CSRF check.",
+                body = ApiError, example = json!(ApiError::PERMISSION_DENIED)),
+            (status = 404, description = "No role has the key `grantable`.",
+                body = ApiError, example = json!(ApiError::NOT_FOUND)),
+            (status = 422, description = "Check for invalid fields, unknown keys or an attempt to change `key`.",
+                body = ValidationErrors,
+                example = json!(ValidationErrors::example(
+                    "permissions", "Choose only permissions declared by the application."
+                ))),
         )
     )]
     pub(crate) async fn update_grantable(

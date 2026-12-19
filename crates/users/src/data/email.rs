@@ -10,7 +10,11 @@ use serde::Deserialize;
 /// and preserves the address as stored.
 #[derive(utoipa::ToSchema, Clone, Debug, PartialEq, Eq, Deserialize, laravel::Newtype)]
 #[serde(transparent)]
-#[schema(format = Email)]
+#[schema(
+    format = Email,
+    description = "Sign-in and duplicate checks ignore case and surrounding whitespace. \
+        A new account or invitation requires a valid address of up to 254 characters."
+)]
 pub struct UserEmail(String);
 
 impl UserEmail {

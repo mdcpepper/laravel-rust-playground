@@ -1,7 +1,8 @@
-//! Shared pagination, ULID parsing, PostgreSQL transaction checks and verified string sets.
+//! Shared API errors, pagination, ULID parsing, PostgreSQL transaction checks and verified string sets.
 
 use laravel::str::Ulid;
 
+pub mod api_errors;
 pub mod database;
 pub mod identifiers;
 pub mod pagination;

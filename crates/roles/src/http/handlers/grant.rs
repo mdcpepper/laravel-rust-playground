@@ -2,6 +2,8 @@
 
 use laravel::{container::Inject, db, http::Request, validation::ValidationError};
 
+use kernel::api_errors::{ApiError, ValidationErrors};
+
 use crate::{
     GrantRoles, RoleKey, actions::GrantRoleAction, data::RequestedRole, http::responses::RoleGrantResponse,
     permit::AuthorizedUser, repository::RolesRepository,
@@ -12,6 +14,7 @@ use crate::{
 #[derive(utoipa::ToSchema, Debug)]
 #[validate(authenticated)]
 #[serde(deny_unknown_fields)]
+#[schema(description = "A role key from `GET /api/roles/grantable`.")]
 struct GrantRole {
     /// Role requested by the actor.
     #[validate(required)]
@@ -92,16 +95,25 @@ impl RoleGrants {
     #[utoipa::path(
         post, path = "/api/users/{user}/roles", tag = "Roles",
         operation_id = "grantRole",
-        params(("user" = String, Path, description = "Account ULID")),
-        request_body = GrantRole,
+        summary = "Assign a role to a user",
+        description = "Use the recipient's `id` from `GET /api/users` and a role key from `GET /api/roles/grantable`. \
+            You can repeat the request safely. The API checks your access on every attempt.\n\n\
+            One of your roles must both include `roles.grant` and allow you to assign the requested role directly.",
+        params(("user" = String, Path, description = "Recipient's account ULID")),
+        request_body(content = GrantRole, example = json!({"role": "auditor"})),
         security(("session" = []), ("bearer" = [])),
         responses(
             (status = 201, description = "Role assigned", body = crate::http::resources::UserRoleResource),
             (status = 200, description = "Already assigned", body = crate::http::resources::UserRoleResource),
-            (status = 401, description = "Authentication required"),
-            (status = 403, description = "Insufficient permission or request forgery check failed"),
-            (status = 404, description = "Target not found"),
-            (status = 422, description = "Invalid input"),
+            (status = 401, description = "Authentication required",
+                body = ApiError, example = json!(ApiError::UNAUTHORIZED)),
+            (status = 403, description = "Self-assignment, missing permission or scope, or failed CSRF check.",
+                body = ApiError, example = json!(ApiError::PERMISSION_DENIED)),
+            (status = 404, description = "The account ID is invalid, unknown or belongs to a pending invitee.",
+                body = ApiError, example = json!(ApiError::NOT_FOUND)),
+            (status = 422, description = "Send only `role` with an existing role key.",
+                body = ValidationErrors,
+                example = json!(ValidationErrors::example("role", "The selected role is invalid."))),
         )
     )]
     pub(crate) async fn store<U, R: RolesRepository>(

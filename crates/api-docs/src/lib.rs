@@ -14,7 +14,7 @@ use utoipa::{
     OpenApi,
     openapi::{
         self,
-        security::{ApiKey, ApiKeyValue, Http, HttpAuthScheme, SecurityScheme},
+        security::{ApiKey, ApiKeyValue, HttpAuthScheme, HttpBuilder, SecurityScheme},
     },
 };
 
@@ -22,7 +22,14 @@ use utoipa::{
 #[derive(OpenApi)]
 #[openapi(info(
     title = "Laravel for Rust API",
-    description = "Accounts, tenancies, invitations, personal access tokens and role management."
+    description = "Manage accounts, invitations and roles, and find the organisations an account can access. \
+        Send JSON request bodies with `Content-Type: application/json`.\n\n\
+        **Browser sessions** — Sign in with `POST /api/sessions` and keep the session cookie. \
+        Use the cookie alone for tenancy discovery and token management.\n\n\
+        **Bearer tokens** — Use `POST /api/credential-tokens` with your email and password or \
+        `POST /api/tokens` from a signed-in browser. Each required permission must be available \
+        to the account and included in the token's `scopes`.\n\n\
+        **Pagination** — Lists return up to 15 items in `data`. Follow `next_page_url` until it is `null`."
 ))]
 struct Api;
 
@@ -46,11 +53,19 @@ pub fn document(session_cookie: &str) -> openapi::OpenApi {
     document.merge(roles::RolesApi::openapi());
 
     let components = document.components.get_or_insert_default();
-    components.add_security_scheme("bearer", SecurityScheme::Http(Http::new(HttpAuthScheme::Bearer)));
+    let bearer = HttpBuilder::new()
+        .scheme(HttpAuthScheme::Bearer)
+        .description(Some(
+            "Send `Authorization: Bearer <token>`. This header takes precedence over the session cookie, \
+             even when the token is invalid.",
+        ))
+        .build();
+    components.add_security_scheme("bearer", SecurityScheme::Http(bearer));
 
     let cookie = ApiKeyValue::with_description(
         session_cookie,
-        "Sign in at POST /api/sessions. Cookie-authenticated writes require a same-origin request or a CSRF token.",
+        "Use the cookie from `POST /api/sessions` and omit `Authorization`. Sign-in and cookie-authenticated \
+         writes require a same-origin request or a CSRF token.",
     );
 
     components.add_security_scheme("session", SecurityScheme::ApiKey(ApiKey::Cookie(cookie)));

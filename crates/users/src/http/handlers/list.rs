@@ -8,6 +8,8 @@ use laravel::{
     db, pagination,
 };
 
+use kernel::api_errors::ApiError;
+use kernel::pagination::PageSchema;
 use roles::Authorized;
 
 use crate::{ListUsers, ListUsersAction, User, http::responses::UserListPageResponse, repository::UsersRepository};
@@ -59,12 +61,22 @@ impl<R: UsersRepository> Users<ListUsersAction<R>> {
     #[utoipa::path(
         get, path = "/api/users", tag = "Users",
         operation_id = "listUsers",
+        summary = "List active users",
+        description = "Use each account's `id` in `data` for role assignments. \
+            The list includes unverified registrations and excludes pending invitees from both `data` and `total`.\n\n\
+            Requires `users.list`. Follow `next_page_url` to read the next page.",
         params(("page" = Option<u64>, Query, description = "One-based page number (default 1)")),
         security(("session" = []), ("bearer" = [])),
         responses(
-            (status = 200, description = "OK", body = crate::http::responses::UserListPage),
-            (status = 401, description = "Authentication required"),
-            (status = 403, description = "Insufficient permission"),
+            (status = 200, description = "Up to 15 accounts sorted by ID.",
+                body = crate::http::responses::UserListPage,
+                example = json!(PageSchema::example("/api/users", vec![serde_json::json!({
+                    "id": "01arz3ndektsv4rrffq69g5fav", "name": "Alex Lee", "email": "alex@example.com"
+                })]))),
+            (status = 401, description = "Authentication required",
+                body = ApiError, example = json!(ApiError::UNAUTHORIZED)),
+            (status = 403, description = "The account or bearer token lacks `users.list`.",
+                body = ApiError, example = json!(ApiError::PERMISSION_DENIED)),
         )
     )]
     pub async fn index(

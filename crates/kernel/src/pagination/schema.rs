@@ -1,7 +1,10 @@
 //! `OpenAPI` schemas for Laravel's JSON paginator.
 
+use laravel::pagination::Paginator;
+
 /// JSON representation of Laravel's paginator.
 #[derive(Debug, utoipa::ToSchema)]
+#[schema(description = "Read results from `data` and follow `next_page_url` until it is `null`.")]
 #[expect(
     dead_code,
     reason = "Laravel serializes the paginator; this type describes its wire format"
@@ -51,8 +54,18 @@ pub struct PageSchema<R> {
     total: u64,
 }
 
+impl<R> PageSchema<R> {
+    /// Renders a single page of example results with the same links and metadata as a live response.
+    pub fn example(path: &str, items: Vec<R>) -> Paginator<R> {
+        let total = items.len() as u64;
+
+        Paginator::new(items, total, super::DEFAULT_PER_PAGE, 1).with_path(format!("https://api.example.com{path}"))
+    }
+}
+
 /// One entry in the framework paginator’s navigation links.
 #[derive(Debug, utoipa::ToSchema)]
+#[schema(description = "A pagination link. A `null` URL means the link is disabled.")]
 #[expect(
     dead_code,
     reason = "Laravel serializes the paginator; this type describes its wire format"

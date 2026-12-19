@@ -7,6 +7,7 @@ use laravel::{
     pagination::{self, Paginator},
 };
 
+use kernel::api_errors::ApiError;
 use kernel::pagination::{Page, PageSchema};
 
 use crate::{ManageRoles, PermissionCatalog, permit::AuthorizedUser};
@@ -40,12 +41,21 @@ impl Permissions {
     #[utoipa::path(
         get, path = "/api/permissions", tag = "Roles",
         operation_id = "listPermissions",
+        summary = "List permission keys",
+        description = "Use the keys in `data` to fill the `permissions` array when creating or editing a role. \
+            The catalog includes permissions your account may lack.\n\n\
+            Requires `roles.manage`. Follow `next_page_url` to read the next page.",
         params(("page" = Option<u64>, Query, description = "One-based page number (default 1)")),
         security(("session" = []), ("bearer" = [])),
         responses(
-            (status = 200, description = "OK", body = PageSchema<String>),
-            (status = 401, description = "Authentication required"),
-            (status = 403, description = "Insufficient permission"),
+            (status = 200, description = "Up to 15 permission keys in alphabetical order.", body = PageSchema<String>,
+                example = json!(PageSchema::example("/api/permissions", vec![
+                    "roles.grant", "roles.manage", "users.invite", "users.list"
+                ]))),
+            (status = 401, description = "Authentication required",
+                body = ApiError, example = json!(ApiError::UNAUTHORIZED)),
+            (status = 403, description = "The account or bearer token lacks `roles.manage`.",
+                body = ApiError, example = json!(ApiError::PERMISSION_DENIED)),
         )
     )]
     pub(crate) async fn index<U, R>(

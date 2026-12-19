@@ -20,6 +20,10 @@ use crate::{Permission, PermissionKey, Policy, UserPermissions};
 )]
 #[serde(transparent)]
 #[sqlx(transparent)]
+#[schema(
+    description = "Permanent key of up to 255 characters. Start with an ASCII letter or digit. \
+    The remaining characters can also include dots, hyphens and underscores."
+)]
 pub struct RoleKey(String);
 
 impl Column<String> for RoleKey {}
@@ -51,6 +55,10 @@ impl RoleKey {
 #[validate(authenticated)]
 #[serde(deny_unknown_fields)]
 #[derive(Debug, laravel::db::FromRow)]
+#[schema(
+    description = "Give the role a unique key and a nonblank, single-line name of up to 255 characters. \
+    Omit `grantable_roles` to start with no assignment rules."
+)]
 pub struct RoleDefinition {
     /// Stable identifier shared by assignments and API routes.
     pub key: RoleKey,
@@ -183,6 +191,10 @@ impl Policy for EditRole {
 #[validate(authenticated)]
 #[serde(deny_unknown_fields)]
 #[derive(Debug)]
+#[schema(
+    description = "Changes to the role's display name, permissions or assignment rules. \
+    Omit any field to keep its current value."
+)]
 pub struct RoleChanges {
     /// New display name, if supplied.
     #[schema(value_type = String, required = false)]

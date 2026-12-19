@@ -11,6 +11,7 @@ use laravel::{
     str::Ulid,
 };
 
+use kernel::api_errors::ApiError;
 use kernel::pagination::PageSchema;
 use roles::ActingUser;
 
@@ -50,12 +51,23 @@ impl<U: Authenticatable<Id = Ulid>, R: TenancyRepository> Tenancies<U, DiscoverT
     #[utoipa::path(
         get, path = "/api/tenancies", tag = "Tenancy",
         operation_id = "discoverTenancies",
+        summary = "List my organisations",
+        description = "Use your browser session without an `Authorization` header. No role or prior tenant selection \
+            is required.\n\nUse `tenant.id` to identify an organisation, even if names match. \
+            The outer `id` identifies your current membership and changes if you leave and rejoin.",
         params(("page" = Option<u64>, Query, description = "One-based page number (default 1)")),
         security(("session" = [])),
         responses(
-            (status = 200, description = "Current tenancies", body = PageSchema<TenancyResource>),
-            (status = 401, description = "Missing or invalid credentials"),
-            (status = 403, description = "Browser session required"),
+            (status = 200, description = "Up to 15 current memberships sorted by tenant ID.",
+                body = PageSchema<TenancyResource>,
+                example = json!(PageSchema::example("/api/tenancies", vec![serde_json::json!({
+                    "id": "01arz3ndektsv4rrffq69g5faw",
+                    "tenant": {"id": "01arz3ndektsv4rrffq69g5fav", "name": "Acme"}
+                })]))),
+            (status = 401, description = "Missing or invalid credentials",
+                body = ApiError, example = json!(ApiError::UNAUTHORIZED)),
+            (status = 403, description = "Remove the bearer token and use the session cookie alone.",
+                body = ApiError, example = json!(ApiError::FORBIDDEN)),
         )
     )]
     pub async fn index(
